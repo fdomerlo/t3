@@ -714,3 +714,171 @@ func TestCLIVersionFlagAndSubcommand(t *testing.T) {
 		t.Fatalf("expected version commands not to create db file, stat err=%v", statErr)
 	}
 }
+
+func TestCLIStatusJSONWarnAfterAndListJSON(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "json.db")
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	opts := cli.Options{
+		Clock: func() time.Time { return now },
+	}
+
+	// Empty list --json returns [].
+	emptyListOut, err := execCLI(t, opts, "--db", dbPath, "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json empty: %v", err)
+	}
+	if strings.TrimSpace(emptyListOut) != "[]" {
+		t.Fatalf("got %q, want []", emptyListOut)
+	}
+
+	// Seed tasks across statuses.
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Focus task", "-e", "1h", "--priority", "urgent"); err != nil {
+		t.Fatalf("add CORE-1: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Queued task", "-s", "todo"); err != nil {
+		t.Fatalf("add CORE-2: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Backlog task", "-s", "backlog"); err != nil {
+		t.Fatalf("add CORE-3: %v", err)
+	}
+
+	// Idle status --json (single line, no ANSI, pending_count=2).
+	idleJSON, err := execCLI(t, opts, "--db", dbPath, "status", "--json")
+	if err != nil {
+		t.Fatalf("status --json idle: %v", err)
+	}
+	if strings.Contains(idleJSON, "\x1b") || strings.Count(strings.TrimSuffix(idleJSON, "\n"), "\n") != 0 {
+		t.Fatalf("expected single-line clean JSON, got %q", idleJSON)
+	}
+	var statusPayload struct {
+		Active           bool   `json:"active"`
+		TaskCode         string `json:"task_code"`
+		TaskTitle        string `json:"task_title"`
+		ProjectKey       string `json:"project_key"`
+		ElapsedSeconds   int64  `json:"elapsed_seconds"`
+		ElapsedFormatted string `json:"elapsed_formatted"`
+		Overdue          bool   `json:"overdue"`
+		PendingCount     int    `json:"pending_count"`
+	}
+	if err := json.Unmarshal([]byte(idleJSON), &statusPayload); err != nil {
+		t.Fatalf("unmarshal idle status: %v", err)
+	}
+	if statusPayload.Active || statusPayload.PendingCount != 2 || statusPayload.ElapsedFormatted != "00:00:00" || statusPayload.Overdue {
+		t.Fatalf("unexpected idle payload: %+v", statusPayload)
+	}
+
+	// Start timer on CORE-1 (transitions CORE-1 to in_progress; pending_count stays 2).
+	if _, err := execCLI(t, opts, "--db", dbPath, "start", "CORE-1"); err != nil {
+		t.Fatalf("start CORE-1: %v", err)
+	}
+
+	// Advance 30m -> below --warn-after 50m.
+	now = now.Add(30 * time.Minute)
+	underOut, err := execCLI(t, opts, "--db", dbPath, "status", "--json", "--warn-after", "50m")
+	if err != nil {
+		t.Fatalf("status --json under warn-after: %v", err)
+	}
+	if err := json.Unmarshal([]byte(underOut), &statusPayload); err != nil {
+		t.Fatalf("unmarshal under status: %v", err)
+	}
+	if !statusPayload.Active || statusPayload.TaskCode != "CORE-1" || statusPayload.ProjectKey != "CORE" ||
+		statusPayload.ElapsedSeconds != 1800 || statusPayload.ElapsedFormatted != "00:30:00" ||
+		statusPayload.Overdue || statusPayload.PendingCount != 2 {
+		t.Fatalf("unexpected under payload: %+v", statusPayload)
+	}
+
+	// Advance another 20m -> exactly 50m => overdue=true.
+	now = now.Add(20 * time.Minute)
+	overOut, err := execCLI(t, opts, "--db", dbPath, "status", "--json", "--warn-after", "50m")
+	if err != nil {
+		t.Fatalf("status --json overdue: %v", err)
+	}
+	if strings.Count(strings.TrimSuffix(overOut, "\n"), "\n") != 0 {
+		t.Fatalf("expected single-line JSON, got %q", overOut)
+	}
+	if err := json.Unmarshal([]byte(overOut), &statusPayload); err != nil {
+		t.Fatalf("unmarshal overdue status: %v", err)
+	}
+	if !statusPayload.Overdue || statusPayload.ElapsedSeconds != 3000 || statusPayload.ElapsedFormatted != "00:50:00" {
+		t.Fatalf("unexpected overdue payload: %+v", statusPayload)
+	}
+
+	// Invalid --warn-after rejected.
+	if _, err := execCLI(t, opts, "--db", dbPath, "status", "--json", "--warn-after", "0s"); err == nil {
+		t.Fatalf("expected error for non-positive --warn-after")
+	}
+
+	// Plain text status remains intact.
+	plainOut, err := execCLI(t, opts, "--db", dbPath, "status")
+	if err != nil || plainOut != "CORE-1 [00:50:00]\n" {
+		t.Fatalf("plain status = %q err=%v", plainOut, err)
+	}
+
+	// list --json includes tracked_seconds and expected fields.
+	listOut, err := execCLI(t, opts, "--db", dbPath, "list", "--status", "in_progress", "--json")
+	if err != nil {
+		t.Fatalf("list --json: %v", err)
+	}
+	var listItems []struct {
+		ID              int64  `json:"id"`
+		Code            string `json:"code"`
+		ProjectKey      string `json:"project_key"`
+		CycleID         *int64 `json:"cycle_id"`
+		Title           string `json:"title"`
+		Status          string `json:"status"`
+		Priority        string `json:"priority"`
+		EstimateMinutes int    `json:"estimate_minutes"`
+		TrackedSeconds  int64  `json:"tracked_seconds"`
+	}
+	if err := json.Unmarshal([]byte(listOut), &listItems); err != nil {
+		t.Fatalf("unmarshal list --json: %v\nraw:\n%s", err, listOut)
+	}
+	if len(listItems) != 1 {
+		t.Fatalf("got %d items, want 1", len(listItems))
+	}
+	it := listItems[0]
+	if it.Code != "CORE-1" || it.ProjectKey != "CORE" || it.Status != "in_progress" ||
+		it.Priority != "urgent" || it.EstimateMinutes != 60 || it.TrackedSeconds != 3000 {
+		t.Fatalf("unexpected list item: %+v", it)
+	}
+
+	// list --json filtered by project and cycle=none returns all 3 CORE tasks.
+	allOut, err := execCLI(t, opts, "--db", dbPath, "list", "--project", "CORE", "--cycle", "none", "--json")
+	if err != nil {
+		t.Fatalf("list --project CORE --cycle none --json: %v", err)
+	}
+	if err := json.Unmarshal([]byte(allOut), &listItems); err != nil {
+		t.Fatalf("unmarshal all list --json: %v", err)
+	}
+	if len(listItems) != 3 {
+		t.Fatalf("got %d items for CORE/none, want 3", len(listItems))
+	}
+}
+
+func TestCLIMCPCommandStdio(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "cli-mcp.db")
+	cmd := cli.NewRootCmd(cli.Options{})
+	var inBuf, outBuf, errBuf bytes.Buffer
+	inBuf.WriteString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}` + "\n")
+	inBuf.WriteString(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
+	inBuf.WriteString(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_list_projects","arguments":{}}}` + "\n")
+
+	cmd.SetIn(&inBuf)
+	cmd.SetOut(&outBuf)
+	cmd.SetErr(&errBuf)
+	cmd.SetArgs([]string{"--db", dbPath, "mcp"})
+
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("t3 mcp failed: %v", err)
+	}
+	if errBuf.Len() != 0 {
+		t.Fatalf("unexpected stderr: %q", errBuf.String())
+	}
+	lines := strings.Split(strings.TrimSpace(outBuf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("got %d stdout lines, want 2:\n%s", len(lines), outBuf.String())
+	}
+	if !strings.Contains(lines[1], "CORE") {
+		t.Fatalf("expected CORE project in response: %s", lines[1])
+	}
+}

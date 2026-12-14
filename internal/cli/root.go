@@ -31,6 +31,7 @@ type appRuntime struct {
 	clock       service.Clock
 	location    *time.Location
 	tuiRunner   TUIRunner
+	version     string
 }
 
 type runtimeServices struct {
@@ -82,17 +83,18 @@ func NewRootCmd(opts Options) *cobra.Command {
 		runner = tui.Run
 	}
 
+	verInfo := version.Current()
+	if opts.Version != nil {
+		verInfo = *opts.Version
+	}
+
 	rt := &appRuntime{
 		pomodoroDur: tui.DefaultPomodoroDuration,
 		breakDur:    tui.DefaultBreakDuration,
 		clock:       opts.Clock,
 		location:    opts.Location,
 		tuiRunner:   runner,
-	}
-
-	verInfo := version.Current()
-	if opts.Version != nil {
-		verInfo = *opts.Version
+		version:     verInfo.Version,
 	}
 
 	rootCmd := &cobra.Command{
@@ -172,6 +174,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newImportCmd(rt),
 		newSnapshotCmd(rt),
 		newSyncCmd(rt),
+		newMCPCmd(rt),
 		newVersionCmd(verInfo),
 	)
 

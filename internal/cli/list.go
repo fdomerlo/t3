@@ -1,21 +1,36 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
-	"strconv"
+	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 )
 
+type jsonTaskListItem struct {
+	ID              int64  `json:"id"`
+	Code            string `json:"code"`
+	ProjectKey      string `json:"project_key"`
+	CycleID         *int64 `json:"cycle_id"`
+	Title           string `json:"title"`
+	Status          string `json:"status"`
+	Priority        string `json:"priority"`
+	EstimateMinutes int    `json:"estimate_minutes"`
+	TrackedSeconds  int64  `json:"tracked_seconds"`
+}
+
 func newListCmd(rt *appRuntime) *cobra.Command {
 	var (
 		statusRaw  string
 		projectKey string
 		cycleRaw   string
+		asJSON     bool
 	)
 
 	cmd := &cobra.Command{
@@ -43,29 +58,34 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 				Status:     statusPtr,
 			}
 
-			if c := strings.TrimSpace(cycleRaw); c != "" {
-				switch strings.ToLower(c) {
-				case "active":
-					activeCycle, err := svcs.cycle.GetActive(cmd.Context())
-					if err != nil {
-						return err
-					}
-					id := activeCycle.ID
-					filter.CycleID = &id
-				case "none":
-					filter.OnlyNoCycle = true
-				default:
-					id, err := strconv.ParseInt(c, 10, 64)
-					if err != nil || id <= 0 {
-						return fmt.Errorf("%w: invalid --cycle filter %q (use active, none, or cycle id)", domain.ErrInvalidInput, cycleRaw)
-					}
-					filter.CycleID = &id
-				}
+			cycleID, onlyNoCycle, err := svcs.cycle.ResolveFilter(cmd.Context(), cycleRaw)
+			if err != nil {
+				return err
 			}
+			filter.CycleID = cycleID
+			filter.OnlyNoCycle = onlyNoCycle
 
 			tasks, err := svcs.task.ListTasks(cmd.Context(), filter)
 			if err != nil {
 				return err
+			}
+
+			if asJSON {
+				projects, err := svcs.project.List(cmd.Context())
+				if err != nil {
+					return err
+				}
+				projectKeys := make(map[int64]string, len(projects))
+				for _, p := range projects {
+					projectKeys[p.ID] = p.Key
+				}
+
+				durations, err := svcs.timer.TotalDurations(cmd.Context())
+				if err != nil {
+					return err
+				}
+
+				return writeListJSON(cmd.OutOrStdout(), tasks, projectKeys, durations)
 			}
 
 			if len(tasks) == 0 {
@@ -111,6 +131,32 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().StringVarP(&statusRaw, "status", "s", "", "Filter by status (backlog|todo|in_progress|done|canceled)")
 	cmd.Flags().StringVarP(&projectKey, "project", "p", "", "Filter by project key")
 	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Filter by cycle (active|<id>|none)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output tasks as JSON")
 
 	return cmd
+}
+
+func writeListJSON(w io.Writer, tasks []domain.Task, projectKeys map[int64]string, durations map[int64]time.Duration) error {
+	items := make([]jsonTaskListItem, 0, len(tasks))
+	for _, t := range tasks {
+		d := durations[t.ID]
+		if d < 0 {
+			d = 0
+		}
+		items = append(items, jsonTaskListItem{
+			ID:              t.ID,
+			Code:            t.Code,
+			ProjectKey:      projectKeys[t.ProjectID],
+			CycleID:         t.CycleID,
+			Title:           t.Title,
+			Status:          string(t.Status),
+			Priority:        t.Priority.String(),
+			EstimateMinutes: t.EstimateMinutes,
+			TrackedSeconds:  int64(d / time.Second),
+		})
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(items)
 }

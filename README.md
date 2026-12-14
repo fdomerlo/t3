@@ -60,8 +60,11 @@ cd tui-task-traker
 # 2. Compilar el binario en ./bin/t3 (CGO_ENABLED=0, con metadatos de versión)
 make build
 
-# Opcional: indicar una versión explícita en compilación
-make build VERSION=v0.1.0
+# Opcional: generar paquetes multiplataforma + checksums.txt en ./dist/
+make dist
+
+# Opcional: incrementar SemVer (patch|minor|major), crear tag y generar ./bin/t3 + ./dist/
+make release BUMP=minor
 
 # 3. Instalar en $GOPATH/bin (o ~/.local/bin si GOPATH no está definido)
 make install
@@ -118,13 +121,13 @@ Para `t3 sync push` y `t3 sync pull`, el destino remoto se resuelve en este orde
 | :--- | :--- |
 | `t3` | Abre la interfaz interactiva (TUI) |
 | `t3 add <título...>` | Crea una nueva tarea |
-| `t3 list` | Lista tareas con filtros por estado, proyecto y ciclo |
+| `t3 list` | Lista tareas con filtros por estado, proyecto y ciclo (`--json` opcional) |
 | `t3 move <code\|id> [estado]` | Mueve una tarea de estado y/o ciclo (`--status`, `--cycle`) |
 | `t3 edit <code\|id>` | Edita título, descripción, estimación, prioridad, estado o ciclo |
 | `t3 delete <code\|id>` | Elimina una tarea y sus registros de tiempo asociados |
 | `t3 start <code\|id>` | Inicia el cronómetro en una tarea (cierra cualquier otro activo) |
 | `t3 stop` | Detiene el cronómetro activo actual |
-| `t3 status` | Muestra el timer activo en formato compacto para scripts y barras de estado |
+| `t3 status` | Muestra el timer activo en formato compacto o `--json` (con `--warn-after`) |
 | `t3 done <code\|id>` | Marca una tarea como `done` (y detiene su timer si estaba activo) |
 | `t3 project add \| list \| update \| delete` | Crea, lista, renombra o elimina proyectos vacíos |
 | `t3 cycle add \| list \| activate \| close \| update \| delete` | Gestiona ciclos/sprints, edición, cierre con migración y borrado |
@@ -134,6 +137,7 @@ Para `t3 sync push` y `t3 sync pull`, el destino remoto se resuelve en este orde
 | `t3 export \| import` | Exporta e importa proyectos, ciclos, tareas y registros en JSON o Markdown |
 | `t3 snapshot create \| restore` | Crea snapshots consistentes (`VACUUM INTO`) y restaura con verificación y `.bak` |
 | `t3 sync push \| pull` | Sube o descarga la base de datos mediante `rclone` de forma segura |
+| `t3 mcp` | Inicia el servidor Model Context Protocol (MCP) JSON-RPC 2.0 por stdio |
 | `t3 completion <shell>` | Genera autocompletado para `bash`, `zsh`, `fish` o `powershell` |
 | `t3 version` | Muestra versión, commit, fecha de compilación, Go y plataforma (`--json` opcional) |
 | `t3 help [comando]` | Muestra la ayuda integrada de cualquier comando o subcomando |

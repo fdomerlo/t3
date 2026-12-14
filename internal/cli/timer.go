@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
 )
 
 func newStartCmd(rt *appRuntime) *cobra.Command {
@@ -72,12 +75,32 @@ func newStopCmd(rt *appRuntime) *cobra.Command {
 	}
 }
 
+type statusJSONPayload struct {
+	Active           bool   `json:"active"`
+	TaskCode         string `json:"task_code"`
+	TaskTitle        string `json:"task_title"`
+	ProjectKey       string `json:"project_key"`
+	ElapsedSeconds   int64  `json:"elapsed_seconds"`
+	ElapsedFormatted string `json:"elapsed_formatted"`
+	Overdue          bool   `json:"overdue"`
+	PendingCount     int    `json:"pending_count"`
+}
+
 func newStatusCmd(rt *appRuntime) *cobra.Command {
-	return &cobra.Command{
+	var (
+		asJSON    bool
+		warnAfter time.Duration
+	)
+
+	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show active timer status for scripts and status bars",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("warn-after") && warnAfter <= 0 {
+				return fmt.Errorf("%w: --warn-after must be positive", domain.ErrInvalidInput)
+			}
+
 			svcs, closeFn, err := rt.openServices(cmd.Context())
 			if err != nil {
 				return err
@@ -87,6 +110,46 @@ func newStatusCmd(rt *appRuntime) *cobra.Command {
 			status, err := svcs.timer.Status(cmd.Context())
 			if err != nil {
 				return err
+			}
+
+			if asJSON {
+				tasks, err := svcs.task.ListTasks(cmd.Context(), domain.TaskFilter{})
+				if err != nil {
+					return err
+				}
+				pendingCount := 0
+				for _, t := range tasks {
+					if t.Status == domain.StatusTodo || t.Status == domain.StatusInProgress {
+						pendingCount++
+					}
+				}
+
+				payload := statusJSONPayload{
+					Active:           false,
+					ElapsedFormatted: FormatDurationHMS(0),
+					PendingCount:     pendingCount,
+				}
+				if status.Active && status.Task != nil {
+					proj, err := svcs.project.GetByID(cmd.Context(), status.Task.ProjectID)
+					if err != nil {
+						return err
+					}
+					elapsed := status.Elapsed
+					if elapsed < 0 {
+						elapsed = 0
+					}
+					payload.Active = true
+					payload.TaskCode = status.Task.Code
+					payload.TaskTitle = status.Task.Title
+					payload.ProjectKey = proj.Key
+					payload.ElapsedSeconds = int64(elapsed / time.Second)
+					payload.ElapsedFormatted = FormatDurationHMS(elapsed)
+					payload.Overdue = warnAfter > 0 && elapsed >= warnAfter
+				}
+
+				enc := json.NewEncoder(cmd.OutOrStdout())
+				enc.SetEscapeHTML(false)
+				return enc.Encode(payload)
 			}
 
 			if !status.Active || status.Task == nil {
@@ -103,4 +166,8 @@ func newStatusCmd(rt *appRuntime) *cobra.Command {
 			return err
 		},
 	}
+
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output status as a single-line JSON object")
+	cmd.Flags().DurationVar(&warnAfter, "warn-after", 0, "Flag session as overdue when elapsed >= duration (e.g. 50m)")
+	return cmd
 }

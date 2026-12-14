@@ -1,0 +1,257 @@
+package mcp_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fdomerlo/tui-task-traker/internal/mcp"
+	"github.com/fdomerlo/tui-task-traker/internal/service"
+	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
+)
+
+type rpcWireResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  json.RawMessage `json:"result"`
+	Error   *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func newTestMCPServices(t *testing.T, now *time.Time) mcp.Dependencies {
+	t.Helper()
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("sqlite.Open(:memory:): %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	clock := func() time.Time { return *now }
+	return mcp.Dependencies{
+		Projects: service.NewProjectService(store, service.WithProjectClock(clock)),
+		Cycles:   service.NewCycleService(store, store, service.WithCycleClock(clock)),
+		Tasks:    service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store)),
+		Timers:   service.NewTimerService(store, store, service.WithTimerClock(clock)),
+		Version:  "v0.1.0",
+	}
+}
+
+func runMCPBatch(t *testing.T, deps mcp.Dependencies, requests ...string) ([]rpcWireResponse, string) {
+	t.Helper()
+	var inBuf, outBuf, errBuf bytes.Buffer
+	for _, r := range requests {
+		inBuf.WriteString(r)
+		inBuf.WriteByte('\n')
+	}
+	deps.In = &inBuf
+	deps.Out = &outBuf
+	deps.Err = &errBuf
+
+	srv, err := mcp.NewServer(deps)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	if err := srv.Serve(context.Background()); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+
+	rawLines := strings.Split(strings.TrimSpace(outBuf.String()), "\n")
+	var responses []rpcWireResponse
+	if strings.TrimSpace(outBuf.String()) == "" {
+		return nil, errBuf.String()
+	}
+	for _, line := range rawLines {
+		var resp rpcWireResponse
+		if err := json.Unmarshal([]byte(line), &resp); err != nil {
+			t.Fatalf("invalid response JSON line %q: %v", line, err)
+		}
+		responses = append(responses, resp)
+	}
+	return responses, errBuf.String()
+}
+
+func TestMCPLifecycleToolsAndErrors(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+	ctx := context.Background()
+
+	// Seed an extra project and an active cycle.
+	if _, err := deps.Projects.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create OPS project: %v", err)
+	}
+	cy, err := deps.Cycles.Create(ctx, service.CreateCycleInput{Name: "Sprint 1", Active: true})
+	if err != nil {
+		t.Fatalf("create cycle: %v", err)
+	}
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_list_projects","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Write MCP server","project":"OPS","description":"stdio JSON-RPC","priority":"high","estimate_minutes":45,"status":"todo"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Backlog item","status":"backlog"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{"project":"OPS","cycle":"active"}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{"cycle":"none"}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"t3_timer","arguments":{"action":"start","code":"OPS-1"}}}`,
+	)
+	if errOut != "" {
+		t.Fatalf("unexpected stderr output: %q", errOut)
+	}
+	// notifications/initialized must not produce a response, so 8 requests -> 8 responses (ids 1..8).
+	if len(resps) != 8 {
+		t.Fatalf("got %d responses, want 8", len(resps))
+	}
+
+	// 1. initialize
+	var initRes struct {
+		ProtocolVersion string `json:"protocolVersion"`
+		ServerInfo      struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"serverInfo"`
+	}
+	if err := json.Unmarshal(resps[0].Result, &initRes); err != nil {
+		t.Fatalf("unmarshal initialize: %v", err)
+	}
+	if initRes.ProtocolVersion != "2024-11-05" || initRes.ServerInfo.Name != "t3" || initRes.ServerInfo.Version != "v0.1.0" {
+		t.Fatalf("unexpected initialize result: %+v", initRes)
+	}
+
+	// 2. tools/list
+	var listToolsRes struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(resps[1].Result, &listToolsRes); err != nil {
+		t.Fatalf("unmarshal tools/list: %v", err)
+	}
+	if len(listToolsRes.Tools) != 5 {
+		t.Fatalf("got %d tools, want 5", len(listToolsRes.Tools))
+	}
+
+	// Helper to unwrap tools/call text content.
+	unwrapToolText := func(resp rpcWireResponse) (string, bool) {
+		t.Helper()
+		if resp.Error != nil {
+			t.Fatalf("unexpected rpc error for id=%s: %+v", string(resp.ID), resp.Error)
+		}
+		var callRes struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		}
+		if err := json.Unmarshal(resp.Result, &callRes); err != nil {
+			t.Fatalf("unmarshal tools/call: %v", err)
+		}
+		if len(callRes.Content) != 1 || callRes.Content[0].Type != "text" {
+			t.Fatalf("unexpected content: %+v", callRes.Content)
+		}
+		return callRes.Content[0].Text, callRes.IsError
+	}
+
+	// 3. t3_list_projects
+	projText, isErr := unwrapToolText(resps[2])
+	if isErr || !strings.Contains(projText, `"CORE"`) || !strings.Contains(projText, `"OPS"`) {
+		t.Fatalf("t3_list_projects unexpected: isErr=%v text=%s", isErr, projText)
+	}
+
+	// 4. t3_create_task OPS-1
+	createText, isErr := unwrapToolText(resps[3])
+	if isErr || !strings.Contains(createText, `"code":"OPS-1"`) || !strings.Contains(createText, `"priority":"high"`) {
+		t.Fatalf("t3_create_task unexpected: isErr=%v text=%s", isErr, createText)
+	}
+
+	// 5. t3_create_task backlog default CORE-1
+	backlogText, isErr := unwrapToolText(resps[4])
+	if isErr || !strings.Contains(backlogText, `"code":"CORE-1"`) || !strings.Contains(backlogText, `"status":"backlog"`) {
+		t.Fatalf("t3_create_task backlog unexpected: isErr=%v text=%s", isErr, backlogText)
+	}
+
+	// 6. t3_list_tasks project=OPS cycle=active
+	listActiveText, isErr := unwrapToolText(resps[5])
+	if isErr || !strings.Contains(listActiveText, `"code":"OPS-1"`) || strings.Contains(listActiveText, `"CORE-1"`) {
+		t.Fatalf("t3_list_tasks active unexpected: isErr=%v text=%s", isErr, listActiveText)
+	}
+	if !strings.Contains(listActiveText, `"cycle_id":`+jsonNumber(cy.ID)) {
+		t.Fatalf("expected cycle_id %d in %s", cy.ID, listActiveText)
+	}
+
+	// 7. t3_list_tasks cycle=none
+	listNoneText, isErr := unwrapToolText(resps[6])
+	if isErr || !strings.Contains(listNoneText, `"CORE-1"`) || strings.Contains(listNoneText, `"OPS-1"`) {
+		t.Fatalf("t3_list_tasks none unexpected: isErr=%v text=%s", isErr, listNoneText)
+	}
+
+	// 8. t3_timer start OPS-1
+	startText, isErr := unwrapToolText(resps[7])
+	if isErr || !strings.Contains(startText, `"active":true`) || !strings.Contains(startText, `"task_code":"OPS-1"`) {
+		t.Fatalf("t3_timer start unexpected: isErr=%v text=%s", isErr, startText)
+	}
+
+	// Advance clock 15m30s and query status, stop, update status, and error cases.
+	now = now.Add(15*time.Minute + 30*time.Second)
+	resps2, _ := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"t3_timer","arguments":{"action":"status"}}}`,
+		`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"t3_timer","arguments":{"action":"stop"}}}`,
+		`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"t3_update_task_status","arguments":{"code":"OPS-1","status":"done"}}}`,
+		`{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"t3_timer","arguments":{"action":"start"}}}`,
+		`{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Invalid status","status":"done"}}}`,
+		`{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"unknown_tool","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":16,"method":"unknown/method"}`,
+		`{not-valid-json`,
+	)
+	if len(resps2) != 8 {
+		t.Fatalf("got %d responses, want 8", len(resps2))
+	}
+
+	statusText, isErr := unwrapToolText(resps2[0])
+	if isErr || !strings.Contains(statusText, `"elapsed_seconds":930`) || !strings.Contains(statusText, `"elapsed_formatted":"00:15:30"`) {
+		t.Fatalf("t3_timer status unexpected: isErr=%v text=%s", isErr, statusText)
+	}
+
+	stopText, isErr := unwrapToolText(resps2[1])
+	if isErr || !strings.Contains(stopText, `"active":false`) || !strings.Contains(stopText, `"elapsed_seconds":930`) {
+		t.Fatalf("t3_timer stop unexpected: isErr=%v text=%s", isErr, stopText)
+	}
+
+	updateText, isErr := unwrapToolText(resps2[2])
+	if isErr || !strings.Contains(updateText, `"status":"done"`) || !strings.Contains(updateText, `"tracked_seconds":930`) {
+		t.Fatalf("t3_update_task_status unexpected: isErr=%v text=%s", isErr, updateText)
+	}
+
+	// Tool validation errors return isError=true.
+	_, isErr = unwrapToolText(resps2[3])
+	if !isErr {
+		t.Fatalf("expected isError=true for t3_timer start without code")
+	}
+	_, isErr = unwrapToolText(resps2[4])
+	if !isErr {
+		t.Fatalf("expected isError=true for t3_create_task with status=done")
+	}
+
+	// JSON-RPC protocol errors.
+	if resps2[5].Error == nil || resps2[5].Error.Code != -32602 {
+		t.Fatalf("expected -32602 for unknown tool, got %+v", resps2[5].Error)
+	}
+	if resps2[6].Error == nil || resps2[6].Error.Code != -32601 {
+		t.Fatalf("expected -32601 for unknown method, got %+v", resps2[6].Error)
+	}
+	if resps2[7].Error == nil || resps2[7].Error.Code != -32700 {
+		t.Fatalf("expected -32700 for parse error, got %+v", resps2[7].Error)
+	}
+}
+
+func jsonNumber(v int64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}

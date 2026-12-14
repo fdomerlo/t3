@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,4 +162,30 @@ func (s *CycleService) Delete(ctx context.Context, cycleID int64) error {
 		return domain.ErrCycleNotFound
 	}
 	return s.cycles.DeleteCycle(ctx, cycleID)
+}
+
+// ResolveFilter parses a cycle filter string ("active", "none", or a positive cycle ID).
+func (s *CycleService) ResolveFilter(ctx context.Context, raw string) (*int64, bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, false, nil
+	}
+
+	switch strings.ToLower(trimmed) {
+	case "active":
+		activeCycle, err := s.GetActive(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		id := activeCycle.ID
+		return &id, false, nil
+	case "none":
+		return nil, true, nil
+	default:
+		id, err := strconv.ParseInt(trimmed, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, false, fmt.Errorf("%w: invalid cycle filter %q (use active, none, or cycle id)", domain.ErrInvalidInput, raw)
+		}
+		return &id, false, nil
+	}
 }
