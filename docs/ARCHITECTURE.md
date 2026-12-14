@@ -1,0 +1,75 @@
+# Architecture — `tui-task-traker` (`t3`)
+
+`t3` is a local-first CLI, TUI, and MCP task & time tracker written in Go. The codebase enforces strict unidirectional layering so domain rules and SQLite persistence remain completely decoupled from presentation transports.
+
+## Layer Separation & Dependency Flow
+
+All dependencies flow inward toward `internal/domain`. Charmbracelet packages (`bubbletea`, `bubbles`, `lipgloss`) are restricted exclusively to `internal/tui`, and `internal/mcp` uses only the Go standard library.
+
+```text
+cmd/t3/main.go (entrypoint)
+└── internal/cli (Cobra commands, --json outputs, flags, runtime wiring)
+    ├── internal/tui (Bubble Tea Model-Update-View, keymap, styles, Pomodoro)
+    ├── internal/mcp (JSON-RPC 2.0 stdio server & tool adapters)
+    ├── internal/sync/rclone (remote snapshot push/pull via rclone CLI)
+    ├── internal/version (ldflags + runtime/debug.BuildInfo metadata)
+    └── internal/service (application use cases & transactional orchestration)
+        ├── TaskService
+        ├── TimerService
+        ├── ProjectService
+        ├── CycleService
+        ├── ReportService
+        ├── ReviewService
+        └── TransferService
+            └── internal/storage/sqlite (SQLite repositories, migrations, snapshots)
+                └── internal/domain (entities, invariants, sentinel errors, repository interfaces)
+```
+
+### Package Responsibilities
+
+- **`internal/domain`**: Pure Go entities (`Project`, `Cycle`, `Task`, `TimeEntry`), status/priority enums, validation rules, sentinel errors (`ErrNotFound`, `ErrNoActiveTimer`, `ErrActiveCycleExists`, `ErrInvalidInput`, `ErrDuplicateKey`), and repository interfaces.
+- **`internal/storage/sqlite`**: Concrete SQLite implementation of all repository interfaces, XDG database path resolution (`--db` > `T3_DB_PATH` > `$XDG_DATA_HOME` > `~/.local/share`), embedded SQL migrations, and snapshot/restore primitives.
+- **`internal/service`**: Application services coordinating business logic, clock injection (`service.Clock` for deterministic UTC testing), local-timezone report slicing, daily review carry-over workflows, and JSON/Markdown export/import.
+- **`internal/cli`**: Thin Cobra adapters translating flags and arguments into service calls, formatting tables or clean JSON payloads (`--json`).
+- **`internal/tui`**: Interactive Elm-architecture terminal UI using `bubbletea`, `bubbles` (`table`, `viewport`, `textinput`, `help`), and `lipgloss`. Leaving the TUI does not stop active timers in SQLite.
+- **`internal/mcp`**: Stdlib-only Model Context Protocol server over `stdin`/`stdout` (`encoding/json` + `bufio.Scanner`), exposing tool calls backed directly by `ProjectService`, `CycleService`, `TaskService`, and `TimerService`.
+
+## Key Design Decisions
+
+### 1. Single Static Binary Without CGO (`modernc.org/sqlite`)
+
+`t3` compiles with `CGO_ENABLED=0` using the pure-Go `modernc.org/sqlite` driver and embeds schema migrations directly into the binary via `//go:embed migrations/*.sql`. Opening any new or empty database automatically applies `schema_migrations`, enables `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, and `PRAGMA journal_mode = WAL` (for file-backed DBs), and seeds the default `CORE` project.
+
+`sqlite.Open` configures `SetMaxOpenConns(1)` and `SetMaxIdleConns(1)` to avoid `SQLITE_BUSY` contention in pure-Go SQLite and keep `:memory:` test databases consistent across queries.
+
+### 2. Database-Enforced Invariants via Partial Unique Indexes
+
+Critical workflow invariants are enforced both transactionally in Go and structurally inside SQLite migrations (`internal/storage/sqlite/migrations/`):
+
+- **Single active timer (`001_init.sql`)**:
+  ```sql
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_time_entries_single_active
+      ON time_entries (CASE WHEN ended_at IS NULL THEN 1 END)
+      WHERE ended_at IS NULL;
+  ```
+  Starting a timer on a task atomically closes any currently running `TimeEntry` using the exact same UTC timestamp and transitions `backlog`/`todo` tasks to `in_progress` inside a single transaction.
+- **Single active cycle (`002_cycles_and_indexes.sql`)**:
+  ```sql
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_cycles_single_active
+      ON cycles (CASE WHEN status = 'active' THEN 1 END)
+      WHERE status = 'active';
+  ```
+  Guarantees at most one `active` sprint/cycle exists at any time. Closing a cycle supports migrating non-terminal tasks (`backlog`, `todo`, `in_progress`) to a target cycle while keeping `done` and `canceled` tasks archived in the closed cycle.
+
+All timestamps are stored as UTC RFC3339 strings and converted to `time.Local` (or an injected `*time.Location`) only in the reporting/presentation layers.
+
+### 3. Consistent Snapshots (`VACUUM INTO`) & Safe `rclone` Sync
+
+Because WAL-mode SQLite databases span multiple files (`data.db`, `data.db-wal`, `data.db-shm`), copying `data.db` directly while open risks torn or stale state. `internal/storage/sqlite/snapshot.go` and `internal/sync/rclone/rclone.go` solve this in two phases:
+
+- **Snapshot & `sync push`**: Runs `VACUUM INTO '<dest>'` to produce a standalone, compacted, transactionally consistent single-file SQLite snapshot without blocking readers, then uploads that temporary snapshot via `rclone copyto`.
+- **Integrity verification & `sync pull`**: Downloads the remote file to a temporary path, opens it read-only (`mode=ro`) to run `PRAGMA integrity_check` and verify required base tables (`projects`, `tasks`, `time_entries`, `schema_migrations`), creates a timestamped `.bak.<YYYYMMDD-HHMMSS>` backup of the local database if present, deletes residual `-wal` and `-shm` sidecar files, and atomically replaces the target file via `os.Rename`.
+
+### 4. Zero-Dependency MCP Server (`internal/mcp`)
+
+`t3 mcp` implements JSON-RPC 2.0 line-delimited messaging over `os.Stdin` and `os.Stdout` using only `encoding/json` and `bufio.Scanner` (10 MiB token buffer). No external MCP SDK is added to `go.mod`. Diagnostic messages are strictly routed to `os.Stderr` so `os.Stdout` remains a clean JSON-RPC channel.

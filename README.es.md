@@ -1,0 +1,230 @@
+# t3 — tui-task-traker
+
+[![CI](https://github.com/fdomerlo/tui-task-traker/actions/workflows/ci.yml/badge.svg)](https://github.com/fdomerlo/tui-task-traker/actions/workflows/ci.yml)
+
+**Idioma:** [English](README.md) | **Español**
+
+Gestor de tareas, ciclos/sprints y seguimiento de tiempo (*time tracking*) **local-first** para terminal (CLI, TUI y MCP), escrito en Go puro sin CGO. Combina flujos ágiles tipo Linear con control de tiempo persistente, modo Pomodoro e integración nativa con agentes de IA.
+
+![t3 demo](assets/demo.gif)
+
+---
+
+## Características principales
+
+- **Gestión ágil de proyectos y ciclos**: soporte multi-proyecto con códigos correlativos (`CORE-1`, `OPS-4`), ciclo de vida de sprints (`upcoming`, `active`, `closed`) y cierre transaccional con migración automática de tareas pendientes (`--next`).
+- **Time tracking persistente**: invariante en SQLite de un único cronómetro activo (iniciar un timer nuevo cierra atómicamente el anterior), registros manuales retroactivos (`t3 log add`) y edición de sesiones desde la TUI.
+- **TUI responsiva en Bubble Tea**: lista de tareas controlada por teclado con pestañas tipo botón (`Activas`, `Todas`, `Backlog`), búsqueda en vivo, panel de detalle con scroll, modo Pomodoro (`--pomodoro`, `--break`) y Resumen Diario interactivo (`r`).
+- **Salidas `--json` para scripts**: `t3 status --json` en una única línea sin códigos ANSI con detección de sesión excedida (`--warn-after`) para Waybar/tmux, además de `--json` en `list`, `report`, `review`, `import` y `version`.
+- **Respaldos seguros y sincronización remota**: snapshots consistentes en caliente vía `VACUUM INTO` (`t3 snapshot`) con verificación de integridad y sincronización con `rclone` (`t3 sync push` / `pull`).
+- **Servidor MCP nativo por stdio**: servidor JSON-RPC 2.0 sin dependencias externas (`t3 mcp`) que expone proyectos, tareas, cambios de estado y cronómetro a asistentes de IA.
+
+---
+
+## Instalación
+
+### Con `go install` (Go 1.26+)
+
+```bash
+go install github.com/fdomerlo/tui-task-traker/cmd/t3@latest
+```
+
+### Desde el código fuente
+
+```bash
+git clone https://github.com/fdomerlo/tui-task-traker.git
+cd tui-task-traker
+
+# Compilar binario estático sin CGO en ./bin/t3
+make build
+
+# Instalar en $GOPATH/bin (o ~/.local/bin si GOPATH no está definido)
+make install
+```
+
+> **Herramientas opcionales en tiempo de ejecución:**
+> - `rclone` en `$PATH` para usar `t3 sync push` / `t3 sync pull`.
+> - `notify-send` en `$PATH` para notificaciones de escritorio al completar bloques Pomodoro en la TUI.
+
+---
+
+## Inicio rápido (CLI)
+
+Ejecuta `t3` sin subcomandos para abrir la interfaz interactiva (opcionalmente con `--pomodoro 25m --break 5m`), o automatiza cualquier flujo desde consola:
+
+### Tareas y proyectos
+
+```bash
+# Crear proyectos (clave alfanumérica de 2 a 8 caracteres en mayúsculas; CORE se crea por defecto)
+t3 project add OPS "Operaciones"
+t3 project list
+
+# Crear tareas (-p proyecto, -e estimación, -s estado, -d descripción, --priority)
+t3 add "Implementar servidor MCP stdio" -p CORE -e 1h --priority high
+t3 add "Auditar restauración de backups" -p OPS -e 30m -s backlog -d "Verificar limpieza de WAL"
+
+# Listar y filtrar tareas (tabla o array JSON)
+t3 list --status todo --project CORE
+t3 list --cycle active --json
+
+# Editar, mover, completar o eliminar tareas (acepta código CORE-1 o ID numérico)
+t3 edit CORE-1 --title "Implementar servidor MCP" --estimate 90m --priority urgent
+t3 move CORE-1 --status in_progress --cycle active
+t3 done CORE-1
+t3 delete OPS-1
+```
+
+### Ciclos / Sprints
+
+```bash
+t3 cycle add "Sprint 1" --start 2026-12-01 --end 2026-12-14 --active
+t3 cycle list
+t3 cycle add "Sprint 2" --start 2026-12-15 --end 2026-12-28
+t3 cycle close 1 --next 2
+```
+
+### Cronómetro, reportes y resumen diario
+
+```bash
+# Iniciar, consultar y detener el cronómetro activo
+t3 start CORE-1 -n "Implementando handler JSON-RPC"
+t3 status
+t3 status --json --warn-after 50m
+t3 stop
+
+# Registrar tiempo manualmente
+t3 log add CORE-1 --duration 45m -n "Revisión de diseño"
+
+# Reportes de tiempo y resumen diario
+t3 report --period week --project CORE
+t3 report --from 2026-12-01 --to 2026-12-14 --json
+t3 review
+t3 review close --carry-all --json
+```
+
+### Snapshots, exportación/importación y sincronización
+
+```bash
+# Snapshots SQLite consistentes en local
+t3 snapshot create ./backups/t3.db --overwrite
+t3 snapshot restore ./backups/t3.db
+
+# Exportar / importar en JSON o Markdown
+t3 export -f md -o tasks.md
+t3 import tasks.md --on-conflict skip
+
+# Sincronización remota con rclone
+t3 sync push --remote gdrive:apps/t3/data.db
+t3 sync pull --remote gdrive:apps/t3/data.db
+```
+
+### Integración con barras de estado (`t3 status --json`)
+
+`t3 status --json` imprime una única línea JSON válida sin códigos ANSI, lista para scripts de Waybar, tmux o Polybar:
+
+```json
+{"active":true,"task_code":"CORE-1","task_title":"Implementar servidor MCP","project_key":"CORE","elapsed_seconds":3060,"elapsed_formatted":"00:51:00","overdue":true,"pending_count":4}
+```
+
+---
+
+## Atajos de teclado en la TUI
+
+Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.go) y [`internal/tui/update.go`](internal/tui/update.go):
+
+### Lista principal
+
+| Atajo | Acción |
+| :--- | :--- |
+| `j` / `↓`, `k` / `↑` | Mover selección abajo / arriba |
+| `g` / `Home`, `G` / `End` | Ir al principio / final de la lista |
+| `pgdn` / `J`, `pgup` / `K` | Bajar / subir página |
+| `1`, `2`, `3` | Cambiar de vista (`Activas`, `Todas`, `Backlog`) |
+| `Tab` | Rotar entre vistas |
+| `P` | Rotar filtro de proyecto |
+| `c` | Activar/desactivar filtro por ciclo activo |
+| `/` | Buscar por código, título o estado |
+| `n` | Crear una nueva tarea inline |
+| `Enter` / `e` | Abrir panel de detalle de la tarea |
+| `t` / `Space` | Iniciar o detener el cronómetro en la tarea seleccionada |
+| `s` | Cambiar estado de la tarea |
+| `p` | Cambiar prioridad de la tarea |
+| `d` | Marcar tarea como `done` (detiene su timer si estaba activo) |
+| `o` | Activar/desactivar modo Pomodoro (foco/descanso) |
+| `r` | Abrir modal de Resumen Diario |
+| `Esc` | Limpiar búsqueda activa o cerrar panel abierto |
+| `?` | Mostrar/ocultar ayuda completa |
+| `q` / `Ctrl+C` | Salir de la TUI (el cronómetro activo sigue corriendo en SQLite) |
+
+### Panel de detalle y Resumen Diario
+
+| Contexto | Atajo | Acción |
+| :--- | :--- | :--- |
+| Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación y ciclo |
+| Panel de detalle | `a` | Agregar registro manual de tiempo |
+| Panel de detalle | `e` | Editar registro de tiempo seleccionado |
+| Panel de detalle | `x` | Eliminar registro de tiempo seleccionado |
+| Panel de detalle | `Esc` | Volver a la lista principal |
+| Resumen Diario (`r`) | `Space` / `Enter` / `a` | Rotar acción de arrastre (`carry_over`, `backlog`, `done`, `keep`) |
+| Resumen Diario (`r`) | `d` / `b` | Marcar `done` / enviar a `backlog` |
+| Resumen Diario (`r`) | `c` | Cerrar jornada (detiene el timer activo y aplica decisiones) |
+
+---
+
+## Integración con Agentes de IA (MCP)
+
+`t3 mcp` levanta un servidor Model Context Protocol (JSON-RPC 2.0 sobre `stdin`/`stdout`) con todos los logs de diagnóstico dirigidos exclusivamente a `stderr`.
+
+### Configuración en clientes MCP (Zed, OpenCode, Claude Code, Cursor)
+
+```json
+{
+  "mcpServers": {
+    "t3": {
+      "command": "t3",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a/data.db"` antes de `"mcp"` en `args`.
+
+### Herramientas MCP expuestas
+
+| Tool | Descripción | Parámetros |
+| :--- | :--- | :--- |
+| `t3_list_projects` | Lista los proyectos disponibles (`key`, `name`) | *(ninguno)* |
+| `t3_list_tasks` | Lista tareas con filtros opcionales | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`) |
+| `t3_create_task` | Crea una nueva tarea (por defecto `CORE` / `todo`) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`) |
+| `t3_update_task_status` | Cambia el estado de una tarea por su código | `code` *(requerido)*, `status` *(requerido: `backlog\|todo\|in_progress\|done\|canceled`)* |
+| `t3_timer` | Controla el cronómetro activo | `action` *(requerido: `start\|stop\|status`)*, `code` *(requerido cuando `action == "start"`)* |
+
+---
+
+## Configuración y variables de entorno
+
+| Opción / Variable | Prioridad | Valor por defecto | Uso |
+| :--- | :--- | :--- | :--- |
+| `--db <ruta>` / `T3_DB_PATH` | 1. `--db`, 2. `T3_DB_PATH`, 3. `$XDG_DATA_HOME` | `~/.local/share/tui-task-traker/data.db` | Ruta al archivo SQLite local |
+| `XDG_DATA_HOME` | Usada si `--db` y `T3_DB_PATH` están vacías | `~/.local/share` | Directorio base XDG (`$XDG_DATA_HOME/tui-task-traker/data.db`) |
+| `--remote <destino>` / `T3_RCLONE_REMOTE` | 1. `--remote`, 2. `T3_RCLONE_REMOTE` | `gdrive:apps/t3/data.db` | Destino remoto para `t3 sync push` / `pull` |
+
+---
+
+## Arquitectura y desarrollo
+
+Consulta [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) para ver la separación estricta de capas (`domain -> storage/sqlite -> service -> cli / tui / mcp`) y las decisiones de diseño de SQLite, snapshots y MCP.
+
+```bash
+make vet      # Ejecuta go vet ./...
+make test     # Ejecuta go test -v ./...
+make build    # Compila ./bin/t3 con metadatos de versión
+make dist     # Genera paquete distribuible + checksums.txt en ./dist/
+```
+
+---
+
+## Licencia
+
+Publicado bajo licencia [MIT](LICENSE) — Copyright (c) 2026 Fernando Merlo.
