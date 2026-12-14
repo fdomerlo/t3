@@ -60,7 +60,7 @@ cd tui-task-traker
 # 2. Compilar el binario en ./bin/t3 (CGO_ENABLED=0, con metadatos de versión)
 make build
 
-# Opcional: generar paquetes multiplataforma + checksums.txt en ./dist/
+# Opcional: generar paquete distribuible + checksums.txt en ./dist/ (linux/amd64)
 make dist
 
 # Opcional: incrementar SemVer (patch|minor|major), crear tag y generar ./bin/t3 + ./dist/

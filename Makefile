@@ -28,7 +28,7 @@ NEXT_VERSION := $(shell echo "$(LATEST_TAG)" | awk -F. -v bump="$(BUMP)" '{ \
 }')
 RELEASE_TAG ?= $(NEXT_VERSION)
 
-PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
+PLATFORMS ?= linux/amd64
 
 .PHONY: build install test vet dist tag release gh-release clean
 
