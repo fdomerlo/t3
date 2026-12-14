@@ -1,0 +1,249 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
+)
+
+type Styles struct {
+	AppTitle       lipgloss.Style
+	TabActive      lipgloss.Style
+	TabInactive    lipgloss.Style
+	HeaderMeta     lipgloss.Style
+	SearchBox      lipgloss.Style
+	ModalBox       lipgloss.Style
+	ModalTitle     lipgloss.Style
+	ModalHint      lipgloss.Style
+	TableHeader    lipgloss.Style
+	RowNormal      lipgloss.Style
+	RowSelected    lipgloss.Style
+	RowActiveTimer lipgloss.Style
+	Code           lipgloss.Style
+	Muted          lipgloss.Style
+	EmptyState     lipgloss.Style
+	FeedbackOK     lipgloss.Style
+	FeedbackErr    lipgloss.Style
+	FooterActive   lipgloss.Style
+	FooterIdle     lipgloss.Style
+	Divider        lipgloss.Style
+
+	StatusBacklog    lipgloss.Style
+	StatusTodo       lipgloss.Style
+	StatusInProgress lipgloss.Style
+	StatusDone       lipgloss.Style
+	StatusCanceled   lipgloss.Style
+
+	PriorityNone   lipgloss.Style
+	PriorityLow    lipgloss.Style
+	PriorityMedium lipgloss.Style
+	PriorityHigh   lipgloss.Style
+	PriorityUrgent lipgloss.Style
+}
+
+func DefaultStyles() Styles {
+	accent := lipgloss.AdaptiveColor{Light: "#4F46E5", Dark: "#818CF8"}
+	subtle := lipgloss.AdaptiveColor{Light: "#6B7280", Dark: "#9CA3AF"}
+	border := lipgloss.AdaptiveColor{Light: "#D1D5DB", Dark: "#374151"}
+	selBg := lipgloss.AdaptiveColor{Light: "#EEF2FF", Dark: "#1F2937"}
+	text := lipgloss.AdaptiveColor{Light: "#111827", Dark: "#F9FAFB"}
+	green := lipgloss.AdaptiveColor{Light: "#047857", Dark: "#34D399"}
+	amber := lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#FBBF24"}
+	blue := lipgloss.AdaptiveColor{Light: "#1D4ED8", Dark: "#60A5FA"}
+	red := lipgloss.AdaptiveColor{Light: "#B91C1C", Dark: "#F87171"}
+
+	return Styles{
+		AppTitle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#FFFFFF")).
+			Background(accent).
+			Padding(0, 1),
+		TabActive: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(accent).
+			Underline(true),
+		TabInactive: lipgloss.NewStyle().
+			Foreground(subtle),
+		HeaderMeta: lipgloss.NewStyle().
+			Foreground(subtle),
+		SearchBox: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(accent).
+			Padding(0, 1),
+		ModalBox: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(accent).
+			Padding(0, 1),
+		ModalTitle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(accent),
+		ModalHint: lipgloss.NewStyle().
+			Foreground(subtle),
+		TableHeader: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(subtle),
+		RowNormal: lipgloss.NewStyle().
+			Foreground(text),
+		RowSelected: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(text).
+			Background(selBg),
+		RowActiveTimer: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(green),
+		Code: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(accent),
+		Muted: lipgloss.NewStyle().
+			Foreground(subtle),
+		EmptyState: lipgloss.NewStyle().
+			Foreground(subtle).
+			Italic(true),
+		FeedbackOK: lipgloss.NewStyle().
+			Foreground(green),
+		FeedbackErr: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(red),
+		FooterActive: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(green),
+		FooterIdle: lipgloss.NewStyle().
+			Foreground(subtle),
+		Divider: lipgloss.NewStyle().
+			Foreground(border),
+
+		StatusBacklog:    lipgloss.NewStyle().Foreground(subtle),
+		StatusTodo:       lipgloss.NewStyle().Foreground(blue),
+		StatusInProgress: lipgloss.NewStyle().Bold(true).Foreground(amber),
+		StatusDone:       lipgloss.NewStyle().Foreground(green),
+		StatusCanceled:   lipgloss.NewStyle().Foreground(red),
+
+		PriorityNone:   lipgloss.NewStyle().Foreground(subtle),
+		PriorityLow:    lipgloss.NewStyle().Foreground(blue),
+		PriorityMedium: lipgloss.NewStyle().Foreground(amber),
+		PriorityHigh:   lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#C2410C", Dark: "#FB923C"}),
+		PriorityUrgent: lipgloss.NewStyle().Bold(true).Foreground(red),
+	}
+}
+
+func renderStatusBadge(status domain.TaskStatus, compact bool, styles Styles) string {
+	var icon string
+	var label string
+	var st lipgloss.Style
+
+	switch status {
+	case domain.StatusBacklog:
+		icon = "○"
+		label = "backlog"
+		st = styles.StatusBacklog
+	case domain.StatusTodo:
+		icon = "○"
+		label = "todo"
+		st = styles.StatusTodo
+	case domain.StatusInProgress:
+		icon = "◐"
+		label = "in_progress"
+		st = styles.StatusInProgress
+	case domain.StatusDone:
+		icon = "✓"
+		label = "done"
+		st = styles.StatusDone
+	case domain.StatusCanceled:
+		icon = "×"
+		label = "canceled"
+		st = styles.StatusCanceled
+	default:
+		icon = "?"
+		label = string(status)
+		st = styles.Muted
+	}
+
+	if compact {
+		return st.Render(icon)
+	}
+	text := fmt.Sprintf("%-13s", icon+" "+label)
+	return st.Render(text)
+}
+
+func renderPriorityBadge(priority domain.Priority, styles Styles) string {
+	switch priority {
+	case domain.PriorityNone:
+		return styles.PriorityNone.Render("· none")
+	case domain.PriorityLow:
+		return styles.PriorityLow.Render("↓ low ")
+	case domain.PriorityMedium:
+		return styles.PriorityMedium.Render("═ med ")
+	case domain.PriorityHigh:
+		return styles.PriorityHigh.Render("↑ high")
+	case domain.PriorityUrgent:
+		return styles.PriorityUrgent.Render("! urg ")
+	default:
+		return styles.Muted.Render(fmt.Sprintf("%-6s", priority.String()))
+	}
+}
+
+func formatHMS(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	totalSeconds := int64(d / time.Second)
+	hours := totalSeconds / 3600
+	minutes := (totalSeconds % 3600) / 60
+	seconds := totalSeconds % 60
+	return fmt.Sprintf("%02d:%02d:%02d", hours, minutes, seconds)
+}
+
+func formatEstimate(minutes int) string {
+	if minutes <= 0 {
+		return "-"
+	}
+	h := minutes / 60
+	m := minutes % 60
+	switch {
+	case h > 0 && m > 0:
+		return fmt.Sprintf("%dh%dm", h, m)
+	case h > 0:
+		return fmt.Sprintf("%dh", h)
+	default:
+		return fmt.Sprintf("%dm", m)
+	}
+}
+
+func padRight(s string, width int) string {
+	w := lipgloss.Width(s)
+	if w >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-w)
+}
+
+func truncateText(s string, maxWidth int) string {
+	if maxWidth <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) <= maxWidth {
+		return s
+	}
+	if maxWidth == 1 {
+		return "…"
+	}
+
+	runes := []rune(s)
+	var b strings.Builder
+	curWidth := 0
+	target := maxWidth - 1 // reserve 1 cell for ellipsis
+	for _, r := range runes {
+		rw := lipgloss.Width(string(r))
+		if curWidth+rw > target {
+			break
+		}
+		b.WriteRune(r)
+		curWidth += rw
+	}
+	b.WriteRune('…')
+	return b.String()
+}

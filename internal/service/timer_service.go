@@ -1,0 +1,143 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
+)
+
+type TimerService struct {
+	tasks  domain.TaskRepository
+	timers domain.TimeEntryRepository
+	now    Clock
+}
+
+type TimerOption func(*TimerService)
+
+func WithTimerClock(clock Clock) TimerOption {
+	return func(s *TimerService) {
+		if clock != nil {
+			s.now = clock
+		}
+	}
+}
+
+func NewTimerService(
+	tasks domain.TaskRepository,
+	timers domain.TimeEntryRepository,
+	opts ...TimerOption,
+) *TimerService {
+	svc := &TimerService{
+		tasks:  tasks,
+		timers: timers,
+		now:    defaultClock,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(svc)
+		}
+	}
+	return svc
+}
+
+type TimerStatus struct {
+	Active  bool
+	Entry   *domain.TimeEntry
+	Task    *domain.Task
+	Elapsed time.Duration
+}
+
+func (s *TimerService) StartTimer(ctx context.Context, taskRef string, note string) (domain.StartTimerOutcome, error) {
+	task, err := resolveTaskRef(ctx, s.tasks, taskRef)
+	if err != nil {
+		return domain.StartTimerOutcome{}, err
+	}
+	return s.timers.StartTimer(ctx, task.ID, strings.TrimSpace(note), s.now().UTC())
+}
+
+func (s *TimerService) StopTimer(ctx context.Context) (domain.ActiveTimer, error) {
+	return s.timers.StopActiveTimer(ctx, s.now().UTC())
+}
+
+func (s *TimerService) Status(ctx context.Context) (TimerStatus, error) {
+	active, err := s.timers.GetActiveTimer(ctx)
+	if errors.Is(err, domain.ErrNoActiveTimer) {
+		return TimerStatus{Active: false}, nil
+	}
+	if err != nil {
+		return TimerStatus{}, err
+	}
+
+	entry := active.Entry
+	task := active.Task
+	return TimerStatus{
+		Active:  true,
+		Entry:   &entry,
+		Task:    &task,
+		Elapsed: entry.Duration(s.now().UTC()),
+	}, nil
+}
+
+func (s *TimerService) ListTimeEntries(ctx context.Context, taskRef string) ([]domain.TimeEntry, error) {
+	task, err := resolveTaskRef(ctx, s.tasks, taskRef)
+	if err != nil {
+		return nil, err
+	}
+	return s.timers.ListTimeEntriesByTask(ctx, task.ID)
+}
+
+type ToggleTimerResult struct {
+	Started       bool
+	Task          domain.Task
+	Entry         domain.TimeEntry
+	PreviousEntry *domain.TimeEntry
+}
+
+func (s *TimerService) ToggleTimer(ctx context.Context, taskRef string) (ToggleTimerResult, error) {
+	task, err := resolveTaskRef(ctx, s.tasks, taskRef)
+	if err != nil {
+		return ToggleTimerResult{}, err
+	}
+
+	active, err := s.timers.GetActiveTimer(ctx)
+	if err == nil && active.Task.ID == task.ID {
+		stopped, err := s.StopTimer(ctx)
+		if err != nil {
+			return ToggleTimerResult{}, err
+		}
+		return ToggleTimerResult{
+			Started: false,
+			Task:    stopped.Task,
+			Entry:   stopped.Entry,
+		}, nil
+	}
+	if err != nil && !errors.Is(err, domain.ErrNoActiveTimer) {
+		return ToggleTimerResult{}, err
+	}
+
+	out, err := s.StartTimer(ctx, taskRef, "")
+	if err != nil {
+		return ToggleTimerResult{}, err
+	}
+	return ToggleTimerResult{
+		Started:       true,
+		Task:          out.Task,
+		Entry:         out.Entry,
+		PreviousEntry: out.PreviousEntry,
+	}, nil
+}
+
+func (s *TimerService) TotalDuration(ctx context.Context, taskRef string) (time.Duration, error) {
+	task, err := resolveTaskRef(ctx, s.tasks, taskRef)
+	if err != nil {
+		return 0, err
+	}
+	return s.timers.TotalDurationByTask(ctx, task.ID, s.now().UTC())
+}
+
+func (s *TimerService) TotalDurations(ctx context.Context) (map[int64]time.Duration, error) {
+	return s.timers.TotalDurationsByTask(ctx, s.now().UTC())
+}
