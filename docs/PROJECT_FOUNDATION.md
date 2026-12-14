@@ -50,9 +50,16 @@
    - `status` (TEXT: `backlog`, `todo`, `in_progress`, `done`, `canceled`)
    - `priority` (INTEGER: `0=none`, `1=low`, `2=medium`, `3=high`, `4=urgent`)
    - `estimate_minutes` (INTEGER default 0)
+   - `due_date` (DATE NULL) — fecha límite sin hora, normalizada a medianoche UTC.
+   - `labels` (relación N:M vía `task_labels`)
    - `created_at`, `updated_at`, `completed_at` (DATETIME)
 
-4. **`TimeEntry`**
+4. **`Label`**
+   - `id` (INTEGER PK)
+   - `name` (TEXT UNIQUE, minúsculas, `[a-z0-9][a-z0-9._/-]{0,31}`)
+   - Relación `task_labels(task_id, label_id)` con `ON DELETE CASCADE`.
+
+5. **`TimeEntry`**
    - `id` (INTEGER PK)
    - `task_id` (FK -> `tasks.id`)
    - `started_at` (DATETIME NOT NULL)
@@ -65,6 +72,9 @@
 - **Transición automática:** iniciar el timer en una tarea `backlog` o `todo` la pasa automáticamente a `in_progress`.
 - **Cierre de ciclo:** las tareas `backlog`, `todo` e `in_progress` pueden migrarse al siguiente ciclo; `done` y `canceled` quedan archivadas en el ciclo cerrado.
 - **Tiempos en UTC:** todas las marcas temporales se almacenan en UTC (RFC3339) y se formatean a zona horaria local solo en la capa de presentación.
+- **Fechas límite date-only:** `due_date` se guarda como `YYYY-MM-DD` (medianoche UTC); las vistas `Hoy`/`Próximas`/`Vencidas` comparan contra el día local del usuario y excluyen tareas `done`/`canceled` de "Vencidas".
+- **Labels normalizados:** se guardan en minúsculas, sin duplicados y ordenados; crear una tarea con labels inexistentes los crea on demand.
+- **Recorte por inactividad:** al aceptar el recorte, el `ended_at` del timer activo se fija en la última interacción del usuario (nunca antes de `started_at`); el tiempo posterior no se imputa.
 
 ## 5. Estructura de Directorios
 

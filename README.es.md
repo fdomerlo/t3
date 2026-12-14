@@ -14,7 +14,9 @@ Gestor de tareas, ciclos/sprints y seguimiento de tiempo (*time tracking*) **loc
 
 - **Gestión ágil de proyectos y ciclos**: soporte multi-proyecto con códigos correlativos (`CORE-1`, `OPS-4`), ciclo de vida de sprints (`upcoming`, `active`, `closed`) y cierre transaccional con migración automática de tareas pendientes (`--next`).
 - **Time tracking persistente**: invariante en SQLite de un único cronómetro activo (iniciar un timer nuevo cierra atómicamente el anterior), registros manuales retroactivos (`t3 log add`) y edición de sesiones desde la TUI.
-- **TUI responsiva en Bubble Tea**: tabla con colores semánticos, alerta visual de sobre-estimación, paginación y pestañas tipo botón (`Activas`, `Todas`, `Backlog`); vista dividida (*Split View*) con foco por panel y vista previa en vivo; captura rápida con tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`), barra inferior tipo *statusline*, ayuda contextual (`?`), modo Pomodoro (`--pomodoro`, `--break`), Resumen Diario interactivo (`r`) y formularios de alta de ciclos (`C`) y proyectos (`N`).
+- **Fechas límite y vistas temporales**: `due_date` por tarea con filtros `Hoy` / `Próximas` / `Vencidas`, resaltado de vencidas y paridad `t3 add/edit/list --due` en CLI y MCP.
+- **Labels reutilizables**: catálogo compartido de etiquetas y tags por tarea con tokens de captura rápida (`label:` / `+tag`), filtros por label en la TUI y `t3 label add|list|delete` en la CLI.
+- **TUI responsiva en Bubble Tea**: tabla con colores semánticos, alerta visual de sobre-estimación, paginación y pestañas tipo botón (`Activas`, `Todas`, `Backlog`); vista dividida (*Split View*) con foco por panel y vista previa en vivo; captura rápida con tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`, `due:mañana`, `label:bug`), barra inferior tipo *statusline*, ayuda contextual (`?`), paleta de comandos (`Ctrl+K`) con vistas guardadas, detección de inactividad del timer, modo Pomodoro (`--pomodoro`, `--break`), Resumen Diario interactivo (`r`) y formularios de alta de ciclos (`C`) y proyectos (`N`).
 - **Salidas `--json` para scripts**: `t3 status --json` en una única línea sin códigos ANSI con detección de sesión excedida (`--warn-after`) para Waybar/tmux, además de `--json` en `list`, `report`, `review`, `import` y `version`.
 - **Respaldos seguros y sincronización remota**: snapshots consistentes en caliente vía `VACUUM INTO` (`t3 snapshot`) con verificación de integridad y sincronización con `rclone` (`t3 sync push` / `pull`).
 - **Servidor MCP nativo por stdio**: servidor JSON-RPC 2.0 sin dependencias externas (`t3 mcp`) que expone proyectos, tareas, cambios de estado y cronómetro a asistentes de IA.
@@ -68,9 +70,18 @@ t3 add "Auditar restauración de backups" -p OPS -e 30m -s backlog -d "Verificar
 # Listar y filtrar tareas (tabla o array JSON)
 t3 list --status todo --project CORE
 t3 list --cycle active --json
+t3 list --due today
+t3 list --due upcoming --label backend
+
+# Fechas límite y labels (se crean on demand y se reemplazan al editar)
+t3 add "Revisar RFC" --due 2026-12-20 --label arquitectura,rfc
+t3 add "Inbox zero" --due tomorrow
+t3 label list
+t3 label delete rfc
 
 # Editar, mover, completar o eliminar tareas (acepta código CORE-1 o ID numérico)
 t3 edit CORE-1 --title "Implementar servidor MCP" --estimate 90m --priority urgent
+t3 edit CORE-1 --due none --label backend
 t3 move CORE-1 --status in_progress --cycle active
 t3 done CORE-1
 t3 delete OPS-1
@@ -97,11 +108,12 @@ t3 cycle list   # verifica el estado: upcoming | active | closed
 ### Cronómetro, reportes y resumen diario
 
 ```bash
-# Iniciar, consultar y detener el cronómetro activo
+# Iniciar, consultar, reanudar y detener el cronómetro activo
 t3 start CORE-1 -n "Implementando handler JSON-RPC"
 t3 status
 t3 status --json --warn-after 50m
 t3 stop
+t3 resume   # reanuda el timer en la última tarea usada
 
 # Registrar tiempo manualmente
 t3 log add CORE-1 --duration 45m -n "Revisión de diseño"
@@ -154,14 +166,18 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `Tab` | Rotar entre vistas |
 | `P` | Rotar filtro de proyecto |
 | `c` | Activar/desactivar filtro por ciclo activo |
+| `f` | Rotar filtro de fechas (`Todas` → `Hoy` → `Próximas` → `Vencidas`) |
+| `L` | Rotar filtro por label |
+| `Ctrl+K` | Abrir paleta de comandos (acciones + vistas guardadas) |
 | `/` | Buscar por código, título o estado |
-| `n` | Crear tarea inline (acepta tokens `@PROJ`, `!prioridad`, `~estimación`, `#estado`) |
+| `n` | Crear tarea inline (acepta tokens `@PROJ`, `!prioridad`, `~estimación`, `#estado`, `due:FECHA`, `label:x` / `+tag`) |
 | `C` | Crear un ciclo nuevo (nombre, fechas, activar y cerrar/migrar el ciclo activo) |
 | `N` | Crear un proyecto nuevo (clave de 2-8 caracteres y nombre) |
 | `x` / `Del` | Eliminar tarea seleccionada (con confirmación) |
 | `Enter` / `e` | Abrir panel de detalle de la tarea |
 | `←` / `h`, `→` / `l` | Cambiar foco entre lista y detalle en vista dividida (*Split View*) |
 | `t` / `Space` | Iniciar o detener el cronómetro en la tarea seleccionada |
+| `R` | Reanudar el último timer |
 | `s` | Cambiar estado de la tarea |
 | `p` | Cambiar prioridad de la tarea |
 | `d` | Marcar tarea como `done` (detiene su timer si estaba activo) |
@@ -175,7 +191,10 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 
 | Contexto | Atajo | Acción |
 | :--- | :--- | :--- |
-| Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación, ciclo, estado y prioridad |
+| Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación, fecha límite, labels, ciclo, estado y prioridad |
+| Aviso de inactividad | `s` / `Enter` / `Esc` | Mantener el timer corriendo |
+| Aviso de inactividad | `t` | Recortar la sesión hasta la última actividad |
+| Paleta de comandos | `↑` / `↓`, `Enter`, `Esc` | Mover, ejecutar, cancelar |
 | Panel de detalle | `a` | Agregar registro manual de tiempo |
 | Panel de detalle | `e` | Editar registro de tiempo seleccionado |
 | Panel de detalle | `x` | Eliminar registro de tiempo seleccionado |
@@ -210,10 +229,11 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | Tool | Descripción | Parámetros |
 | :--- | :--- | :--- |
 | `t3_list_projects` | Lista los proyectos disponibles (`key`, `name`) | *(ninguno)* |
-| `t3_list_tasks` | Lista tareas con filtros opcionales | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`) |
-| `t3_create_task` | Crea una nueva tarea (por defecto `CORE` / `todo`) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`) |
+| `t3_list_tasks` | Lista tareas con filtros opcionales | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label` |
+| `t3_create_task` | Crea una nueva tarea (por defecto `CORE` / `todo`) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `labels` |
+| `t3_list_labels` | Lista los labels reutilizables | *(ninguno)* |
 | `t3_update_task_status` | Cambia el estado de una tarea por su código | `code` *(requerido)*, `status` *(requerido: `backlog\|todo\|in_progress\|done\|canceled`)* |
-| `t3_timer` | Controla el cronómetro activo | `action` *(requerido: `start\|stop\|status`)*, `code` *(requerido cuando `action == "start"`)* |
+| `t3_timer` | Controla el cronómetro activo | `action` *(requerido: `start\|resume\|stop\|status`)*, `code` *(requerido cuando `action == "start"`)* |
 
 ---
 
@@ -223,6 +243,7 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | :--- | :--- | :--- | :--- |
 | `--db <ruta>` / `T3_DB_PATH` | 1. `--db`, 2. `T3_DB_PATH`, 3. `$XDG_DATA_HOME` | `~/.local/share/tui-task-traker/data.db` | Ruta al archivo SQLite local |
 | `XDG_DATA_HOME` | Usada si `--db` y `T3_DB_PATH` están vacías | `~/.local/share` | Directorio base XDG (`$XDG_DATA_HOME/tui-task-traker/data.db`) |
+| `$XDG_CONFIG_HOME/tui-task-traker/views.json` | Se crea on demand | `~/.config/tui-task-traker/views.json` | Vistas guardadas usadas por la paleta de comandos |
 | `--remote <destino>` / `T3_RCLONE_REMOTE` | 1. `--remote`, 2. `T3_RCLONE_REMOTE` | `gdrive:apps/t3/data.db` | Destino remoto para `t3 sync push` / `pull` |
 
 ---

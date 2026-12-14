@@ -14,7 +14,9 @@ Local-first CLI, TUI, and MCP task & time tracker written in pure Go without CGO
 
 - **Agile Project & Cycle Management**: Multi-project support with correlative task codes (`CORE-1`, `OPS-4`), sprint/cycle lifecycle (`upcoming`, `active`, `closed`), and transactional cycle closing with automatic migration of open tasks (`--next`).
 - **Persistent Time Tracking**: SQLite-enforced single-active-timer invariant (starting a new timer atomically stops the previous one), manual retroactive time logs (`t3 log add`), and inline session editing in the TUI.
-- **Responsive Bubble Tea TUI**: Semantic-colored task table with over-estimate highlighting, pagination, and pill filter tabs (`Activas`, `Todas`, `Backlog`); Split View with active pane focus and live preview; quick-capture tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`), statusline footer, contextual help (`?`), Pomodoro timer (`--pomodoro`, `--break`), interactive Daily Review (`r`), and in-TUI creation forms for cycles (`C`) and projects (`N`).
+- **Due Dates & Temporal Views**: Date-only `due_date` per task with `Hoy` / `Próximas` / `Vencidas` filters, overdue highlighting, and `t3 add/edit/list --due` parity across CLI and MCP.
+- **Reusable Labels**: Shared `label` catalog and per-task tags with `label:` / `+tag` quick-capture tokens, label filters in the TUI, and `t3 label add|list|delete` in the CLI.
+- **Responsive Bubble Tea TUI**: Semantic-colored task table with over-estimate highlighting, pagination, and pill filter tabs (`Activas`, `Todas`, `Backlog`); Split View with active pane focus and live preview; quick-capture tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`, `due:tomorrow`, `label:bug`), statusline footer, contextual help (`?`), `Ctrl+K` command palette with persisted saved views, timer idle detection, Pomodoro timer (`--pomodoro`, `--break`), interactive Daily Review (`r`), and in-TUI creation forms for cycles (`C`) and projects (`N`).
 - **Script-Friendly `--json` Outputs**: Single-line `t3 status --json` with `--warn-after` overdue session alerts for Waybar/tmux, plus structured `--json` output on `list`, `report`, `review`, `import`, and `version`.
 - **Safe Backups & Remote Sync**: Hot, consistent single-file SQLite snapshots via `VACUUM INTO` (`t3 snapshot`) with integrity verification and `rclone` sync (`t3 sync push` / `pull`).
 - **Native MCP Stdio Server**: Zero-dependency JSON-RPC 2.0 server (`t3 mcp`) exposing projects, tasks, status transitions, and timer controls to AI coding assistants.
@@ -68,9 +70,18 @@ t3 add "Audit backup restore flow" -p OPS -e 30m -s backlog -d "Verify WAL clean
 # List and filter tasks (plain table or JSON array)
 t3 list --status todo --project CORE
 t3 list --cycle active --json
+t3 list --due today
+t3 list --due upcoming --label backend
+
+# Due dates and labels (created on demand, replaced when editing)
+t3 add "Review RFC" --due 2026-12-20 --label architecture,rfc
+t3 add "Inbox zero" --due tomorrow
+t3 label list
+t3 label delete rfc
 
 # Update, move, complete, or delete tasks (accepts code like CORE-1 or numeric id)
 t3 edit CORE-1 --title "Implement MCP server" --estimate 90m --priority urgent
+t3 edit CORE-1 --due none --label backend
 t3 move CORE-1 --status in_progress --cycle active
 t3 done CORE-1
 t3 delete OPS-1
@@ -97,11 +108,12 @@ t3 cycle list   # verify status: upcoming | active | closed
 ### Time Tracking, Reports & Daily Review
 
 ```bash
-# Start, inspect, and stop the active timer
+# Start, inspect, resume, and stop the active timer
 t3 start CORE-1 -n "Building JSON-RPC handler"
 t3 status
 t3 status --json --warn-after 50m
 t3 stop
+t3 resume   # restart the timer on the most recently used task
 
 # Log past time manually
 t3 log add CORE-1 --duration 45m -n "Design review"
@@ -154,14 +166,18 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `Tab` | Cycle through views |
 | `P` | Cycle project filter |
 | `c` | Toggle active cycle filter |
+| `f` | Cycle due filter (`Todas` → `Hoy` → `Próximas` → `Vencidas`) |
+| `L` | Cycle label filter |
+| `Ctrl+K` | Open the command palette (actions + saved views) |
 | `/` | Search by code, title, or status |
-| `n` | Create a new task inline (supports `@PROJ`, `!priority`, `~estimate`, `#status` tokens) |
+| `n` | Create a new task inline (supports `@PROJ`, `!priority`, `~estimate`, `#status`, `due:DATE`, `label:x` / `+tag` tokens) |
 | `C` | Create a new cycle (name, dates, activate, and close/migrate the active cycle) |
 | `N` | Create a new project (2-8 character key and name) |
 | `x` / `Del` | Delete selected task (with confirmation) |
 | `Enter` / `e` | Open task detail panel |
 | `←` / `h`, `→` / `l` | Switch focus between task list and detail pane in Split View |
 | `t` / `Space` | Start or stop timer on selected task |
+| `R` | Resume the last timer |
 | `s` | Cycle task status |
 | `p` | Cycle task priority |
 | `d` | Mark task as `done` (stops active timer if running) |
@@ -175,7 +191,10 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 
 | Context | Key | Action |
 | :--- | :--- | :--- |
-| Detail Panel | `i` / `E` / `Enter` | Edit task title, description, estimate, cycle, status, and priority |
+| Detail Panel | `i` / `E` / `Enter` | Edit task title, description, estimate, due date, labels, cycle, status, and priority |
+| Idle prompt | `s` / `Enter` / `Esc` | Keep the timer running |
+| Idle prompt | `t` | Trim the session to the last activity timestamp |
+| Command palette | `↑` / `↓`, `Enter`, `Esc` | Move, execute, cancel |
 | Detail Panel | `a` | Add manual time entry |
 | Detail Panel | `e` | Edit selected time entry |
 | Detail Panel | `x` | Delete selected time entry |
@@ -210,10 +229,11 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | Tool | Description | Parameters |
 | :--- | :--- | :--- |
 | `t3_list_projects` | List available projects (`key`, `name`) | *(none)* |
-| `t3_list_tasks` | List tasks with optional filters | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`) |
-| `t3_create_task` | Create a new task (defaults to `CORE` / `todo`) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`) |
+| `t3_list_tasks` | List tasks with optional filters | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label` |
+| `t3_create_task` | Create a new task (defaults to `CORE` / `todo`) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `labels` |
+| `t3_list_labels` | List reusable labels | *(none)* |
 | `t3_update_task_status` | Update a task's status by code | `code` *(required)*, `status` *(required: `backlog\|todo\|in_progress\|done\|canceled`)* |
-| `t3_timer` | Control the active timer | `action` *(required: `start\|stop\|status`)*, `code` *(required when `action == "start"`)* |
+| `t3_timer` | Control the active timer | `action` *(required: `start\|resume\|stop\|status`)*, `code` *(required when `action == "start"`)* |
 
 ---
 
@@ -223,6 +243,7 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | :--- | :--- | :--- | :--- |
 | `--db <path>` / `T3_DB_PATH` | 1. `--db`, 2. `T3_DB_PATH`, 3. `$XDG_DATA_HOME` | `~/.local/share/tui-task-traker/data.db` | Path to local SQLite database |
 | `XDG_DATA_HOME` | Used if `--db` and `T3_DB_PATH` are unset | `~/.local/share` | XDG base data directory (`$XDG_DATA_HOME/tui-task-traker/data.db`) |
+| `$XDG_CONFIG_HOME/tui-task-traker/views.json` | Created on demand | `~/.config/tui-task-traker/views.json` | Persisted saved views used by the command palette |
 | `--remote <target>` / `T3_RCLONE_REMOTE` | 1. `--remote`, 2. `T3_RCLONE_REMOTE` | `gdrive:apps/t3/data.db` | Destination remote used by `t3 sync push` / `pull` |
 
 ---
