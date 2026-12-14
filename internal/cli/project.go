@@ -16,6 +16,8 @@ func newProjectCmd(rt *appRuntime) *cobra.Command {
 	cmd.AddCommand(
 		newProjectAddCmd(rt),
 		newProjectListCmd(rt),
+		newProjectUpdateCmd(rt),
+		newProjectDeleteCmd(rt),
 	)
 	return cmd
 }
@@ -76,6 +78,51 @@ func newProjectListCmd(rt *appRuntime) *cobra.Command {
 				)
 			}
 			return tw.Flush()
+		},
+	}
+}
+
+func newProjectUpdateCmd(rt *appRuntime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "update <KEY> <name>",
+		Short: "Rename an existing project",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			svcs, closeFn, err := rt.openServices(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = closeFn() }()
+
+			project, err := svcs.project.Update(cmd.Context(), args[0], args[1])
+			if err != nil {
+				return err
+			}
+
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Updated project %s: %s\n", project.Key, project.Name)
+			return err
+		},
+	}
+}
+
+func newProjectDeleteCmd(rt *appRuntime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "delete <KEY>",
+		Short: "Delete an empty project (cannot delete CORE or projects with tasks)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			svcs, closeFn, err := rt.openServices(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = closeFn() }()
+
+			if err := svcs.project.Delete(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted project %s\n", args[0])
+			return err
 		},
 	}
 }

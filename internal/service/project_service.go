@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
@@ -57,4 +58,32 @@ func (s *ProjectService) GetByKey(ctx context.Context, key string) (domain.Proje
 
 func (s *ProjectService) GetByID(ctx context.Context, id int64) (domain.Project, error) {
 	return s.projects.GetProjectByID(ctx, id)
+}
+
+func (s *ProjectService) Update(ctx context.Context, keyOrID string, name string) (domain.Project, error) {
+	project, err := s.resolveProjectRef(ctx, keyOrID)
+	if err != nil {
+		return domain.Project{}, err
+	}
+	project.Name = strings.TrimSpace(name)
+	if project.Name == "" {
+		return domain.Project{}, fmt.Errorf("%w: project name is required", domain.ErrInvalidInput)
+	}
+	return s.projects.UpdateProject(ctx, project)
+}
+
+func (s *ProjectService) Delete(ctx context.Context, keyOrID string) error {
+	project, err := s.resolveProjectRef(ctx, keyOrID)
+	if err != nil {
+		return err
+	}
+	return s.projects.DeleteProject(ctx, project.ID)
+}
+
+func (s *ProjectService) resolveProjectRef(ctx context.Context, ref string) (domain.Project, error) {
+	key := domain.NormalizeProjectKey(ref)
+	if key == "" {
+		return domain.Project{}, fmt.Errorf("%w: project key is required", domain.ErrInvalidInput)
+	}
+	return s.projects.GetProjectByKey(ctx, key)
 }

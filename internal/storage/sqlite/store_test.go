@@ -621,3 +621,82 @@ func TestUpdateTaskAndTimeEntryCRUD(t *testing.T) {
 		t.Fatalf("expected ErrTimeEntryNotFound after delete, got %v", err)
 	}
 }
+
+func TestProjectCycleAndTaskUpdateDelete(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	// Project update and delete rules.
+	ops, err := store.CreateProject(ctx, domain.Project{Key: "OPS", Name: "Ops Old"})
+	if err != nil {
+		t.Fatalf("create OPS: %v", err)
+	}
+	ops.Name = "Operations Team"
+	updatedOps, err := store.UpdateProject(ctx, ops)
+	if err != nil || updatedOps.Name != "Operations Team" {
+		t.Fatalf("update OPS failed: %+v err=%v", updatedOps, err)
+	}
+
+	// Cannot delete CORE.
+	core, err := store.GetProjectByKey(ctx, "CORE")
+	if err != nil {
+		t.Fatalf("get CORE: %v", err)
+	}
+	if err := store.DeleteProject(ctx, core.ID); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput deleting CORE, got %v", err)
+	}
+
+	// Cycle update & delete.
+	c1, err := store.CreateCycle(ctx, domain.Cycle{
+		Name:      "Cycle Old",
+		StartDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC),
+		Status:    domain.CycleStatusUpcoming,
+	})
+	if err != nil {
+		t.Fatalf("create cycle: %v", err)
+	}
+	c1.Name = "Cycle Renamed"
+	c1.EndDate = time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	updatedC1, err := store.UpdateCycle(ctx, c1)
+	if err != nil || updatedC1.Name != "Cycle Renamed" || updatedC1.EndDate.Day() != 21 {
+		t.Fatalf("update cycle failed: %+v err=%v", updatedC1, err)
+	}
+
+	// Task in OPS + c1 prevents DeleteProject until task is deleted.
+	task, err := store.CreateTask(ctx, domain.Task{
+		ProjectID: ops.ID,
+		CycleID:   &c1.ID,
+		Title:     "Temporary task",
+		Status:    domain.StatusTodo,
+	})
+	if err != nil {
+		t.Fatalf("create OPS-1: %v", err)
+	}
+	if err := store.DeleteProject(ctx, ops.ID); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput deleting non-empty project, got %v", err)
+	}
+
+	// Deleting cycle sets task cycle_id to NULL.
+	if err := store.DeleteCycle(ctx, c1.ID); err != nil {
+		t.Fatalf("delete cycle: %v", err)
+	}
+	reloadedTask, err := store.GetTaskByID(ctx, task.ID)
+	if err != nil || reloadedTask.CycleID != nil {
+		t.Fatalf("expected task cycle_id=nil after cycle delete, got %+v err=%v", reloadedTask, err)
+	}
+
+	// Deleting task allows deleting empty OPS project.
+	if err := store.DeleteTask(ctx, task.ID); err != nil {
+		t.Fatalf("delete task: %v", err)
+	}
+	if _, err := store.GetTaskByID(ctx, task.ID); !errors.Is(err, domain.ErrTaskNotFound) {
+		t.Fatalf("expected ErrTaskNotFound after DeleteTask, got %v", err)
+	}
+	if err := store.DeleteProject(ctx, ops.ID); err != nil {
+		t.Fatalf("delete empty OPS project: %v", err)
+	}
+	if _, err := store.GetProjectByKey(ctx, "OPS"); !errors.Is(err, domain.ErrProjectNotFound) {
+		t.Fatalf("expected ErrProjectNotFound after DeleteProject, got %v", err)
+	}
+}

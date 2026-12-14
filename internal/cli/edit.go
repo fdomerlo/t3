@@ -1,0 +1,125 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/tui-task-traker/internal/service"
+)
+
+func newEditCmd(rt *appRuntime) *cobra.Command {
+	var (
+		title       string
+		description string
+		estimateRaw string
+		priorityRaw string
+		statusRaw   string
+		cycleRaw    string
+	)
+
+	cmd := &cobra.Command{
+		Use:   "edit <code|id>",
+		Short: "Edit an existing task",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			flags := cmd.Flags()
+			if !flags.Changed("title") &&
+				!flags.Changed("description") &&
+				!flags.Changed("estimate") &&
+				!flags.Changed("priority") &&
+				!flags.Changed("status") &&
+				!flags.Changed("cycle") {
+				return fmt.Errorf("%w: specify at least one field to update", domain.ErrInvalidInput)
+			}
+
+			svcs, closeFn, err := rt.openServices(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = closeFn() }()
+
+			task, err := svcs.task.GetTask(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+
+			if flags.Changed("title") || flags.Changed("description") || flags.Changed("estimate") || flags.Changed("cycle") {
+				newTitle := task.Title
+				if flags.Changed("title") {
+					newTitle = title
+				}
+				newDesc := task.Description
+				if flags.Changed("description") {
+					newDesc = description
+				}
+				newEst := task.EstimateMinutes
+				if flags.Changed("estimate") {
+					newEst, err = ParseEstimateMinutes(estimateRaw)
+					if err != nil {
+						return err
+					}
+				}
+				newCycleID := task.CycleID
+				if flags.Changed("cycle") {
+					cid, clearCycle, err := parseCycleTarget(cmd.Context(), svcs, cycleRaw)
+					if err != nil {
+						return err
+					}
+					if clearCycle {
+						newCycleID = nil
+					} else {
+						newCycleID = cid
+					}
+				}
+
+				task, err = svcs.task.UpdateTask(cmd.Context(), service.UpdateTaskInput{
+					Ref:             task.Code,
+					Title:           newTitle,
+					Description:     newDesc,
+					EstimateMinutes: newEst,
+					CycleID:         newCycleID,
+				})
+				if err != nil {
+					return err
+				}
+			}
+
+			if flags.Changed("priority") {
+				prio, err := domain.ParsePriority(priorityRaw)
+				if err != nil {
+					return err
+				}
+				task, err = svcs.task.UpdateTaskPriority(cmd.Context(), task.Code, prio)
+				if err != nil {
+					return err
+				}
+			}
+
+			if flags.Changed("status") {
+				status, err := domain.ParseTaskStatus(strings.TrimSpace(statusRaw))
+				if err != nil {
+					return err
+				}
+				task, err = svcs.task.UpdateTaskStatus(cmd.Context(), task.Code, status)
+				if err != nil {
+					return err
+				}
+			}
+
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Updated %s: %s\n", task.Code, task.Title)
+			return err
+		},
+	}
+
+	cmd.Flags().StringVar(&title, "title", "", "New task title")
+	cmd.Flags().StringVarP(&description, "description", "d", "", "New task description")
+	cmd.Flags().StringVarP(&estimateRaw, "estimate", "e", "", "New time estimate (e.g. 30m, 1h30m, or 0)")
+	cmd.Flags().StringVar(&priorityRaw, "priority", "", "New priority (none|low|medium|high|urgent or 0..4)")
+	cmd.Flags().StringVarP(&statusRaw, "status", "s", "", "New status (backlog|todo|in_progress|done|canceled)")
+	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Assign cycle (active|<id>|none)")
+
+	return cmd
+}

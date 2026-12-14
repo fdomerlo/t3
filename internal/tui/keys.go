@@ -7,6 +7,8 @@ type KeyMap struct {
 	Down           key.Binding
 	Top            key.Binding
 	Bottom         key.Binding
+	PageUp         key.Binding
+	PageDown       key.Binding
 	FilterActive   key.Binding
 	FilterAll      key.Binding
 	FilterBacklog  key.Binding
@@ -48,6 +50,14 @@ func DefaultKeyMap() KeyMap {
 		Bottom: key.NewBinding(
 			key.WithKeys("G", "end"),
 			key.WithHelp("G", "final"),
+		),
+		PageUp: key.NewBinding(
+			key.WithKeys("pgup", "K"),
+			key.WithHelp("pgup/K", "subir pág"),
+		),
+		PageDown: key.NewBinding(
+			key.WithKeys("pgdown", "J"),
+			key.WithHelp("pgdn/J", "bajar pág"),
 		),
 		FilterActive: key.NewBinding(
 			key.WithKeys("1"),
@@ -157,7 +167,7 @@ func (k KeyMap) ShortHelp() []key.Binding {
 
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
-		{k.Up, k.Down, k.Top, k.Bottom, k.OpenDetail},
+		{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail},
 		{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.NewTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
 		{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.Search, k.Clear},
 		{k.EditTask, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Help, k.Quit},

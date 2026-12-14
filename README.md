@@ -116,14 +116,19 @@ Para `t3 sync push` y `t3 sync pull`, el destino remoto se resuelve en este orde
 | `t3` | Abre la interfaz interactiva (TUI) |
 | `t3 add <título...>` | Crea una nueva tarea |
 | `t3 list` | Lista tareas con filtros por estado, proyecto y ciclo |
+| `t3 move <code\|id> [estado]` | Mueve una tarea de estado y/o ciclo (`--status`, `--cycle`) |
+| `t3 edit <code\|id>` | Edita título, descripción, estimación, prioridad, estado o ciclo |
+| `t3 delete <code\|id>` | Elimina una tarea y sus registros de tiempo asociados |
 | `t3 start <code\|id>` | Inicia el cronómetro en una tarea (cierra cualquier otro activo) |
 | `t3 stop` | Detiene el cronómetro activo actual |
 | `t3 status` | Muestra el timer activo en formato compacto para scripts y barras de estado |
 | `t3 done <code\|id>` | Marca una tarea como `done` (y detiene su timer si estaba activo) |
-| `t3 project add \| list` | Crea y lista proyectos |
-| `t3 cycle add \| list \| activate \| close` | Gestiona ciclos/sprints y migración de tareas pendientes |
+| `t3 project add \| list \| update \| delete` | Crea, lista, renombra o elimina proyectos vacíos |
+| `t3 cycle add \| list \| activate \| close \| update \| delete` | Gestiona ciclos/sprints, edición, cierre con migración y borrado |
 | `t3 log add <code\|id>` | Registra manualmente tiempo pasado en una tarea |
 | `t3 report` | Genera reportes de tiempo por período, proyecto, ciclo y tarea (`--json` opcional) |
+| `t3 review [close]` | Muestra el resumen diario y cierra la jornada con arrastre de pendientes |
+| `t3 export \| import` | Exporta e importa proyectos, ciclos, tareas y registros en JSON o Markdown |
 | `t3 snapshot create \| restore` | Crea snapshots consistentes (`VACUUM INTO`) y restaura con verificación y `.bak` |
 | `t3 sync push \| pull` | Sube o descarga la base de datos mediante `rclone` de forma segura |
 | `t3 completion <shell>` | Genera autocompletado para `bash`, `zsh`, `fish` o `powershell` |
@@ -153,6 +158,12 @@ t3 project add WEB "Portal Web"
 
 # Listar proyectos existentes
 t3 project list
+
+# Renombrar un proyecto existente
+t3 project update OPS "Operaciones e Infra"
+
+# Eliminar un proyecto vacío (no permite borrar CORE ni proyectos con tareas)
+t3 project delete WEB
 ```
 
 ---
@@ -171,12 +182,18 @@ t3 cycle add "Sprint 2" --start 2026-12-15 --end 2026-12-28
 # Listar todos los ciclos
 t3 cycle list
 
+# Editar nombre y/o fechas de un ciclo
+t3 cycle update 2 --name "Sprint 2 (Navidad)" --end 2026-12-30
+
 # Activar un ciclo por su ID
 t3 cycle activate 2
 
 # Cerrar un ciclo y migrar automáticamente tareas pendientes (backlog, todo, in_progress)
 # Las tareas en done o canceled permanecen en el ciclo histórico cerrado
 t3 cycle close 1 --next 2
+
+# Eliminar un ciclo (desasocia las tareas sin borrarlas)
+t3 cycle delete 2
 ```
 
 **Flags de `t3 cycle add`:**
@@ -184,12 +201,16 @@ t3 cycle close 1 --next 2
 - `--end YYYY-MM-DD`: fecha de fin (por defecto `start + 14 días`).
 - `--active`: crea el ciclo directamente como ciclo activo.
 
+**Flags de `t3 cycle update <id>`:**
+- `--name <nombre>`: nuevo nombre del ciclo.
+- `--start YYYY-MM-DD` / `--end YYYY-MM-DD`: nuevas fechas.
+
 **Flags de `t3 cycle close <id>`:**
 - `--next <id_destino>`: ID del ciclo al cual migrar tareas en estado `backlog`, `todo` o `in_progress`.
 
 ---
 
-### Tareas (`t3 add`, `t3 list`, `t3 done`)
+### Tareas (`t3 add`, `t3 list`, `t3 move`, `t3 edit`, `t3 done`, `t3 delete`)
 
 ```bash
 # Crear tareas
@@ -204,22 +225,27 @@ t3 list --project OPS --cycle active
 t3 list --cycle 2
 t3 list --cycle none
 
+# Mover una tarea de estado y/o ciclo
+t3 move CORE-1 in_progress
+t3 move CORE-1 --status todo --cycle active
+t3 move CORE-1 --cycle none
+
+# Editar campos de una tarea existente
+t3 edit CORE-1 --title "Nuevo título" -d "Detalle actualizado" -e 1h --priority urgent
+
 # Marcar tarea como completada (si tenía el timer corriendo, lo detiene)
 t3 done CORE-1
 t3 done 1
+
+# Eliminar una tarea y sus registros de tiempo
+t3 delete CORE-1
 ```
 
-**Flags de `t3 add <título...>`:**
-- `-p, --project <KEY>`: clave del proyecto (por defecto `CORE`).
-- `-e, --estimate <duración>`: estimación (ej. `30m`, `1h30m`, o minutos).
-- `-d, --description <texto>`: descripción detallada.
-- `--priority <nivel>`: `none|low|medium|high|urgent` o `0..4`.
-- `-s, --status <estado>`: estado inicial (`backlog|todo|in_progress|done|canceled`; por defecto `todo`).
-
-**Flags de `t3 list`:**
-- `-s, --status <estado>`: filtra por estado (`backlog|todo|in_progress|done|canceled`).
-- `-p, --project <KEY>`: filtra por clave de proyecto.
-- `--cycle <valor>`: filtra por ciclo (`active` | `<id>` | `none`).
+**Flags principales:**
+- **`t3 add <título...>`:** `-p/--project`, `-e/--estimate`, `-d/--description`, `--priority`, `-s/--status`.
+- **`t3 list`:** `-s/--status`, `-p/--project`, `--cycle <active|<id>|none>`.
+- **`t3 move <code|id> [status]`:** `-s/--status`, `--cycle <active|<id>|none>`.
+- **`t3 edit <code|id>`:** `--title`, `-d/--description`, `-e/--estimate`, `--priority`, `-s/--status`, `--cycle <active|<id>|none>`.
 
 ---
 
@@ -277,6 +303,60 @@ t3 report --period today --json
 - `-p, --project <KEY>`: filtra por proyecto.
 - `--cycle <active|id>`: filtra por ciclo activo o por ID.
 - `--json`: imprime la salida estructurada en JSON.
+
+---
+
+### Cierre de jornada y arrastre de pendientes (`t3 review`)
+
+Resume el día actual (tiempo total, tareas completadas, desglose por proyecto, timer activo y lista de pendientes) y permite ejecutar el cierre de jornada con arrastre de pendientes al día siguiente.
+
+```bash
+# Ver el Daily Review de hoy (tabla o JSON)
+t3 review
+t3 review --project OPS --cycle active --json
+
+# Cerrar jornada: detiene timer activo y arrastra pendientes (in_progress -> todo)
+t3 review close
+
+# Cerrar jornada con decisiones específicas por tarea
+t3 review close --backlog CORE-2 --done CORE-3 --carry-all
+
+# Cerrar jornada conservando un timer activo sin detenerlo
+t3 review close --keep-timer --carry-all --json
+```
+
+**Flags de `t3 review close`:**
+- `--carry <code|id,...>`: arrastra tareas a mañana (`in_progress` pasa a `todo`).
+- `--backlog <code|id,...>`: pospone tareas a `backlog`.
+- `--done <code|id,...>`: marca tareas como `done`.
+- `--keep <code|id,...>`: deja tareas sin cambios.
+- `--carry-all`: arrastra todas las pendientes restantes (`todo` / `in_progress`; activo por defecto si no se indican flags por tarea).
+- `--keep-timer`: no detener el cronómetro activo al cerrar la jornada.
+- `-p/--project`, `--cycle <active|<id>>`, `--json`.
+
+---
+
+### Exportación e importación en Markdown y JSON (`t3 export`, `t3 import`)
+
+Permite respaldar, compartir o migrar proyectos, ciclos, tareas y `TimeEntry` en **JSON** o en **Markdown** legible (compatible también con checklists GFM `- [ ]` / `- [x]`).
+
+```bash
+# Exportar todo a JSON o Markdown (detecta formato por extensión -o)
+t3 export -o respaldo.json
+t3 export -o tablero.md
+t3 export --format md --project OPS --cycle active
+
+# Importar desde JSON o Markdown (o desde stdin usando "-")
+t3 import respaldo.json
+t3 import notas-reunion.md --project CORE
+
+# Estrategias ante códigos duplicados: skip (defecto), update o new
+t3 import respaldo.json --on-conflict update --json
+```
+
+**Flags principales:**
+- **`t3 export`:** `-f/--format <json|md>`, `-o/--output <archivo>`, `-p/--project <KEY>`, `--cycle <active|<id>|none>`, `-s/--status <estado>`.
+- **`t3 import <archivo|->`:** `-f/--format <json|md>`, `-p/--project <KEY>` (proyecto por defecto en checklists Markdown), `--on-conflict <skip|update|new>`, `--json`.
 
 ---
 
@@ -378,6 +458,7 @@ t3 --db ./proyecto.db --pomodoro 25m --break 5m
 | Tecla | Acción |
 | :--- | :--- |
 | `j` / `↓`, `k` / `↑` | Mover selección abajo / arriba |
+| `PgDn` / `J`, `PgUp` / `K` | Avanzar / retroceder una página en la tabla (`bubbles/table`) |
 | `g` / `Home`, `G` / `End` | Ir al inicio / final de la lista |
 | `1` / `2` / `3` / `Tab` | Cambiar vista: **Activas** (`todo` + `in_progress`), **Todas**, **Backlog** |
 | `P` | Ciclar filtro por proyecto (`ALL` → `CORE` → `OPS` → …) |
@@ -400,7 +481,8 @@ t3 --db ./proyecto.db --pomodoro 25m --break 5m
 | Tecla | Acción |
 | :--- | :--- |
 | `i` / `E` / `Enter` | Editar tarea (título, descripción, estimación y ciclo asignado) |
-| `j` / `↓`, `k` / `↑` | Navegar por el historial de `TimeEntry` de la tarea |
+| `j` / `↓`, `k` / `↑` | Navegar por el historial de `TimeEntry` (con scroll automático en `bubbles/viewport`) |
+| `PgDn` / `J`, `PgUp` / `K`, `g` / `G` | Desplazar contenido largo del panel de detalle |
 | `a` | Agregar un registro manual de tiempo (duración y nota) |
 | `e` | Editar la duración y nota del `TimeEntry` seleccionado |
 | `x` | Eliminar el `TimeEntry` seleccionado (solicita confirmación) |
@@ -416,12 +498,12 @@ t3 --db ./proyecto.db --pomodoro 25m --break 5m
 | **Editar tarea (`i` / `E` / `Enter` en detalle)** | `Tab` / `Shift+Tab` / `↑` / `↓` mover entre Título, Descripción, Estimación (`30m`, `1h30m`) y Ciclo · `←` / `→` cambiar ciclo asignado · `Enter` guardar · `Esc` cancelar |
 | **Agregar/Editar `TimeEntry` (`a` / `e` en detalle)** | `Tab` alternar entre Duración y Nota · `Enter` guardar · `Esc` cancelar |
 | **Confirmar borrado de log (`x` en detalle)** | `y` confirmar eliminación · `n` o `Esc` cancelar |
-| **Resumen Diario (`r`)** | `r` o `Esc` cerrar y volver a la lista |
+| **Resumen Diario (`r`)** | `↑` / `↓` seleccionar pendiente (o scroll) · `Space` / `Enter` / `a` ciclar acción (`→ Mañana`, `○ Backlog`, `✓ Done`, `· Mantener`) · `d` marcar `Done` · `b` pasar a `Backlog` · `c` **cerrar jornada y aplicar** · `PgDn`/`PgUp` desplazar · `r` o `Esc` volver |
 
 ### Modo Pomodoro y Resumen Diario (`r`)
 
 - **Modo Pomodoro (`o`):** durante la fase `🍅 FOCO`, la cuenta regresiva avanza mientras haya un timer de tarea activo; al llegar a `00:00`, pasa automáticamente a `☕ DESCANSO` (y viceversa), emite una campana de terminal (`\a`), muestra un banner de aviso visual en pantalla y ejecuta `notify-send` de forma no bloqueante si está disponible en `$PATH`. Pulsa `Esc` para limpiar la alerta en pantalla.
-- **Resumen Diario (`r`):** muestra para el día local actual el tiempo total invertido, tareas completadas hoy, desglose por proyecto y tabla de estimación vs. tiempo real con porcentaje de cumplimiento.
+- **Resumen Diario y Cierre de Jornada (`r`):** muestra para el día local actual el tiempo total invertido, tareas completadas hoy, desglose por proyecto, estimación vs. tiempo real y las tareas pendientes (`todo` / `in_progress`) con selector interactivo de arrastre al día siguiente (`[→ Mañana]`, `[○ Backlog]`, `[✓ Done]`, `[· Mantener]`). Pulsar `c` detiene el timer activo (si hay uno) y ejecuta el cierre de jornada.
 
 ---
 

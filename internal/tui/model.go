@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/help"
+	"github.com/charmbracelet/bubbles/table"
 	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
@@ -119,6 +121,7 @@ type Model struct {
 	projectSvc *service.ProjectService
 	cycleSvc   *service.CycleService
 	reportSvc  *service.ReportService
+	reviewSvc  *service.ReviewService
 	clock      service.Clock
 	location   *time.Location
 	notifier   Notifier
@@ -146,8 +149,11 @@ type Model struct {
 	detailEntries     []domain.TimeEntry
 	detailEntryCursor int
 
-	reviewOpen   bool
-	reviewReport *service.Report
+	reviewOpen    bool
+	reviewReport  *service.Report
+	reviewPending []service.PendingReviewItem
+	reviewActions map[int64]service.CarryOverAction
+	reviewCursor  int
 
 	pomodoroEnabled   bool
 	pomodoroPhase     pomodoroPhase
@@ -156,6 +162,10 @@ type Model struct {
 	pomodoroRemaining time.Duration
 	pomodoroLastTick  time.Time
 	pomodoroAlert     string
+
+	taskTable      table.Model
+	detailViewport viewport.Model
+	reviewViewport viewport.Model
 
 	newTaskInput textinput.Model
 	searchInput  textinput.Model
@@ -237,6 +247,26 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	h := help.New()
 	h.Width = 100
 
+	styles := DefaultStyles()
+
+	tStyles := table.DefaultStyles()
+	tStyles.Header = styles.TableHeader.Padding(0, 0).PaddingRight(1)
+	tStyles.Cell = styles.RowNormal.Padding(0, 0).PaddingRight(1)
+	tStyles.Selected = styles.RowSelected
+
+	taskTbl := table.New(
+		table.WithFocused(true),
+		table.WithWidth(100),
+		table.WithHeight(22),
+		table.WithStyles(tStyles),
+	)
+
+	detailVP := viewport.New(96, 18)
+	detailVP.MouseWheelEnabled = true
+
+	reviewVP := viewport.New(96, 18)
+	reviewVP.MouseWheelEnabled = true
+
 	pomoDur := cfg.PomodoroDuration
 	if pomoDur <= 0 {
 		pomoDur = DefaultPomodoroDuration
@@ -257,11 +287,13 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		projectSvc:        cfg.ProjectSvc,
 		cycleSvc:          cfg.CycleSvc,
 		reportSvc:         cfg.ReportSvc,
+		reviewSvc:         cfg.ReviewSvc,
 		clock:             cfg.Clock,
 		location:          loc,
 		notifier:          cfg.Notifier,
 		bell:              cfg.Bell,
 		baseDurations:     make(map[int64]time.Duration),
+		reviewActions:     make(map[int64]service.CarryOverAction),
 		now:               time.Now().UTC(),
 		filterMode:        FilterActive,
 		mode:              modeNormal,
@@ -269,6 +301,9 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		pomodoroDur:       pomoDur,
 		breakDur:          brkDur,
 		pomodoroRemaining: pomoDur,
+		taskTable:         taskTbl,
+		detailViewport:    detailVP,
+		reviewViewport:    reviewVP,
 		newTaskInput:      newTaskIn,
 		searchInput:       searchIn,
 		editTitleInput:    editTitleIn,
@@ -278,7 +313,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		entryNoteInput:    entryNoteIn,
 		help:              h,
 		keys:              DefaultKeyMap(),
-		styles:            DefaultStyles(),
+		styles:            styles,
 		width:             100,
 		height:            30,
 	}
@@ -291,6 +326,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	if m.clock != nil {
 		m.now = m.clock().UTC()
 	}
+	m.syncWidgets()
 
 	return m
 }
@@ -366,6 +402,7 @@ func (m *Model) applyFilter(preferredTaskID int64) {
 	if len(m.filteredTasks) == 0 {
 		m.cursor = 0
 		m.scrollOffset = 0
+		m.syncWidgets()
 		return
 	}
 
@@ -374,6 +411,7 @@ func (m *Model) applyFilter(preferredTaskID int64) {
 			if t.ID == preferredTaskID {
 				m.cursor = i
 				m.adjustScroll()
+				m.syncWidgets()
 				return
 			}
 		}
@@ -386,6 +424,7 @@ func (m *Model) applyFilter(preferredTaskID int64) {
 		m.cursor = 0
 	}
 	m.adjustScroll()
+	m.syncWidgets()
 }
 
 func matchesFilterMode(t domain.Task, mode FilterMode) bool {
@@ -421,6 +460,42 @@ func (m Model) countByFilter(mode FilterMode) int {
 	return count
 }
 
+func (m Model) effectiveWidth() int {
+	if m.width < 24 {
+		return 24
+	}
+	return m.width
+}
+
+func (m Model) splitWidths() (leftW, rightW int) {
+	w := m.effectiveWidth()
+	leftW = (w * 52) / 100
+	if leftW < 44 {
+		leftW = 44
+	}
+	rightW = w - leftW - 3
+	if rightW < 36 {
+		rightW = 36
+	}
+	return leftW, rightW
+}
+
+func (m Model) taskTableWidth() int {
+	if m.isSplitView() {
+		leftW, _ := m.splitWidths()
+		return leftW
+	}
+	return m.effectiveWidth()
+}
+
+func (m Model) detailPaneWidth() int {
+	if m.isSplitView() {
+		_, rightW := m.splitWidths()
+		return rightW
+	}
+	return m.effectiveWidth()
+}
+
 func (m Model) visibleTaskRows() int {
 	h := m.height
 	if h <= 0 {
@@ -452,6 +527,15 @@ func (m Model) visibleTaskRows() int {
 	return rows
 }
 
+func (m Model) viewportBodyHeight() int {
+	// DetailBox uses top+bottom borders (2 lines) + bottom divider & hint line (2 lines).
+	h := m.visibleTaskRows() - 3
+	if h < 4 {
+		return 4
+	}
+	return h
+}
+
 func (m *Model) adjustScroll() {
 	rows := m.visibleTaskRows()
 	if m.cursor < m.scrollOffset {
@@ -469,6 +553,173 @@ func (m *Model) adjustScroll() {
 	}
 	if m.scrollOffset < 0 {
 		m.scrollOffset = 0
+	}
+}
+
+func (m *Model) syncWidgets() {
+	m.syncTaskTable()
+	if m.detailOpen {
+		m.syncDetailViewport(false)
+	}
+	if m.reviewOpen {
+		m.syncReviewViewport(false)
+	}
+}
+
+func (m *Model) syncTaskTable() {
+	w := m.taskTableWidth()
+	showPrio := w >= 68
+	showEst := w >= 80
+	showTime := w >= 48
+	compactStatus := w < 56
+
+	codeWidth := 8
+	for _, t := range m.filteredTasks {
+		if lw := len([]rune(t.Code)); lw > codeWidth {
+			codeWidth = lw
+		}
+	}
+	if codeWidth > 12 {
+		codeWidth = 12
+	}
+
+	statusWidth := 13
+	if compactStatus {
+		statusWidth = 1
+	}
+
+	const (
+		markerWidth = 2
+		prioWidth   = 6
+		estWidth    = 5
+		timeWidth   = 8
+	)
+
+	colCount := 4 // marker, code, status, title
+	fixed := markerWidth + codeWidth + statusWidth
+	if showPrio {
+		colCount++
+		fixed += prioWidth
+	}
+	if showEst {
+		colCount++
+		fixed += estWidth
+	}
+	if showTime {
+		colCount++
+		fixed += timeWidth
+	}
+	// Account for PaddingRight(1) on every column.
+	titleWidth := w - fixed - colCount
+	if titleWidth < 4 {
+		titleWidth = 4
+	}
+
+	cols := []table.Column{
+		{Title: "  ", Width: markerWidth},
+		{Title: "CÓDIGO", Width: codeWidth},
+	}
+	if compactStatus {
+		cols = append(cols, table.Column{Title: "E", Width: statusWidth})
+	} else {
+		cols = append(cols, table.Column{Title: "ESTADO", Width: statusWidth})
+	}
+	if showPrio {
+		cols = append(cols, table.Column{Title: "PRIO", Width: prioWidth})
+	}
+	cols = append(cols, table.Column{Title: "TÍTULO", Width: titleWidth})
+	if showEst {
+		cols = append(cols, table.Column{Title: "EST", Width: estWidth})
+	}
+	if showTime {
+		cols = append(cols, table.Column{Title: "TIEMPO", Width: timeWidth})
+	}
+
+	var activeTaskID int64
+	if m.activeTimer.Active && m.activeTimer.Task != nil {
+		activeTaskID = m.activeTimer.Task.ID
+	}
+
+	rows := make([]table.Row, 0, len(m.filteredTasks))
+	for idx, t := range m.filteredTasks {
+		isSelected := idx == m.cursor
+		isActive := t.ID == activeTaskID
+
+		marker := "  "
+		switch {
+		case isSelected && isActive:
+			marker = "▶●"
+		case isSelected:
+			marker = "▶ "
+		case isActive:
+			marker = " ●"
+		}
+
+		row := table.Row{
+			marker,
+			t.Code,
+			statusPlainText(t.Status, compactStatus),
+		}
+		if showPrio {
+			row = append(row, priorityPlainText(t.Priority))
+		}
+		row = append(row, t.Title)
+		if showEst {
+			row = append(row, formatEstimate(t.EstimateMinutes))
+		}
+		if showTime {
+			row = append(row, formatHMS(m.TaskDuration(t.ID)))
+		}
+		rows = append(rows, row)
+	}
+
+	m.taskTable.SetRows(nil)
+	m.taskTable.SetColumns(cols)
+	m.taskTable.SetRows(rows)
+	m.taskTable.SetWidth(w)
+	m.taskTable.SetHeight(m.visibleTaskRows() + 1)
+	if len(rows) > 0 {
+		m.taskTable.SetCursor(m.cursor)
+		m.cursor = m.taskTable.Cursor()
+	} else {
+		m.taskTable.SetCursor(0)
+		m.cursor = 0
+	}
+}
+
+func (m *Model) syncDetailViewport(ensureVisible bool) {
+	boxW := maxInt(m.detailPaneWidth()-2, 20)
+	innerW := maxInt(boxW-2, 18)
+	m.detailViewport.Width = innerW
+	m.detailViewport.Height = m.viewportBodyHeight()
+
+	content, focusLine := m.renderDetailContent(innerW)
+	m.detailViewport.SetContent(content)
+	if ensureVisible && focusLine >= 0 {
+		m.ensureViewportLineVisible(&m.detailViewport, focusLine)
+	}
+}
+
+func (m *Model) syncReviewViewport(ensureVisible bool) {
+	boxW := maxInt(m.effectiveWidth()-2, 24)
+	innerW := maxInt(boxW-2, 20)
+	m.reviewViewport.Width = innerW
+	m.reviewViewport.Height = m.viewportBodyHeight()
+	content, focusLine := m.renderDailyReviewContent(innerW)
+	m.reviewViewport.SetContent(content)
+	if ensureVisible && focusLine >= 0 {
+		m.ensureViewportLineVisible(&m.reviewViewport, focusLine)
+	}
+}
+
+func (m *Model) ensureViewportLineVisible(vp *viewport.Model, line int) {
+	if vp == nil || vp.Height <= 0 {
+		return
+	}
+	if line < vp.YOffset {
+		vp.SetYOffset(line)
+	} else if line >= vp.YOffset+vp.Height {
+		vp.SetYOffset(line - vp.Height + 1)
 	}
 }
 
@@ -545,6 +796,19 @@ func (m Model) ReviewOpen() bool {
 
 func (m Model) ReviewReport() *service.Report {
 	return m.reviewReport
+}
+
+func (m Model) ReviewPending() []service.PendingReviewItem {
+	out := make([]service.PendingReviewItem, len(m.reviewPending))
+	copy(out, m.reviewPending)
+	return out
+}
+
+func (m Model) ReviewAction(taskID int64) service.CarryOverAction {
+	if act, ok := m.reviewActions[taskID]; ok && act.Valid() {
+		return act
+	}
+	return service.ActionCarryOver
 }
 
 func (m Model) ActiveTimer() service.TimerStatus {

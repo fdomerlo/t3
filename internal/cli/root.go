@@ -32,11 +32,13 @@ type appRuntime struct {
 }
 
 type runtimeServices struct {
-	task    *service.TaskService
-	timer   *service.TimerService
-	project *service.ProjectService
-	cycle   *service.CycleService
-	report  *service.ReportService
+	task     *service.TaskService
+	timer    *service.TimerService
+	project  *service.ProjectService
+	cycle    *service.CycleService
+	report   *service.ReportService
+	review   *service.ReviewService
+	transfer *service.TransferService
 }
 
 func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() error, error) {
@@ -50,12 +52,24 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		return runtimeServices{}, nil, err
 	}
 
+	reportSvc := service.NewReportService(store, service.WithReportClock(r.clock), service.WithReportLocation(r.location))
+	reviewSvc := service.NewReviewService(
+		reportSvc,
+		store,
+		store,
+		store,
+		service.WithReviewClock(r.clock),
+		service.WithReviewLocation(r.location),
+	)
+
 	svcs := runtimeServices{
-		task:    service.NewTaskService(store, store, store, service.WithTaskClock(r.clock), service.WithCycleRepository(store)),
-		timer:   service.NewTimerService(store, store, service.WithTimerClock(r.clock)),
-		project: service.NewProjectService(store, service.WithProjectClock(r.clock)),
-		cycle:   service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
-		report:  service.NewReportService(store, service.WithReportClock(r.clock), service.WithReportLocation(r.location)),
+		task:     service.NewTaskService(store, store, store, service.WithTaskClock(r.clock), service.WithCycleRepository(store)),
+		timer:    service.NewTimerService(store, store, service.WithTimerClock(r.clock)),
+		project:  service.NewProjectService(store, service.WithProjectClock(r.clock)),
+		cycle:    service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
+		report:   reportSvc,
+		review:   reviewSvc,
+		transfer: service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock)),
 	}
 	return svcs, store.Close, nil
 }
@@ -100,6 +114,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 				ProjectSvc:       svcs.project,
 				CycleSvc:         svcs.cycle,
 				ReportSvc:        svcs.report,
+				ReviewSvc:        svcs.review,
 				PomodoroDuration: rt.pomodoroDur,
 				BreakDuration:    rt.breakDur,
 				Clock:            rt.clock,
@@ -131,6 +146,9 @@ func NewRootCmd(opts Options) *cobra.Command {
 	rootCmd.AddCommand(
 		newAddCmd(rt),
 		newListCmd(rt),
+		newMoveCmd(rt),
+		newEditCmd(rt),
+		newDeleteCmd(rt),
 		newStartCmd(rt),
 		newStopCmd(rt),
 		newStatusCmd(rt),
@@ -139,6 +157,9 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newCycleCmd(rt),
 		newLogCmd(rt),
 		newReportCmd(rt),
+		newReviewCmd(rt),
+		newExportCmd(rt),
+		newImportCmd(rt),
 		newSnapshotCmd(rt),
 		newSyncCmd(rt),
 	)

@@ -124,3 +124,41 @@ func (s *CycleService) AssignTask(ctx context.Context, taskRef string, cycleID *
 	}
 	return s.tasks.AssignTaskToCycle(ctx, task.ID, cycleID, s.now().UTC())
 }
+
+type UpdateCycleInput struct {
+	ID        int64
+	Name      string
+	StartDate time.Time
+	EndDate   time.Time
+}
+
+func (s *CycleService) Update(ctx context.Context, input UpdateCycleInput) (domain.Cycle, error) {
+	if input.ID <= 0 {
+		return domain.Cycle{}, domain.ErrCycleNotFound
+	}
+	existing, err := s.cycles.GetCycleByID(ctx, input.ID)
+	if err != nil {
+		return domain.Cycle{}, err
+	}
+
+	if name := strings.TrimSpace(input.Name); name != "" {
+		existing.Name = name
+	}
+	if !input.StartDate.IsZero() {
+		existing.StartDate = time.Date(input.StartDate.Year(), input.StartDate.Month(), input.StartDate.Day(), 0, 0, 0, 0, time.UTC)
+	}
+	if !input.EndDate.IsZero() {
+		existing.EndDate = time.Date(input.EndDate.Year(), input.EndDate.Month(), input.EndDate.Day(), 0, 0, 0, 0, time.UTC)
+	}
+	if err := existing.Validate(); err != nil {
+		return domain.Cycle{}, err
+	}
+	return s.cycles.UpdateCycle(ctx, existing)
+}
+
+func (s *CycleService) Delete(ctx context.Context, cycleID int64) error {
+	if cycleID <= 0 {
+		return domain.ErrCycleNotFound
+	}
+	return s.cycles.DeleteCycle(ctx, cycleID)
+}

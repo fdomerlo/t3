@@ -10,6 +10,8 @@ type ProjectRepository interface {
 	GetProjectByID(ctx context.Context, id int64) (Project, error)
 	GetProjectByKey(ctx context.Context, key string) (Project, error)
 	ListProjects(ctx context.Context) ([]Project, error)
+	UpdateProject(ctx context.Context, project Project) (Project, error)
+	DeleteProject(ctx context.Context, id int64) error
 }
 
 type CycleRepository interface {
@@ -17,8 +19,10 @@ type CycleRepository interface {
 	GetCycleByID(ctx context.Context, id int64) (Cycle, error)
 	GetActiveCycle(ctx context.Context) (Cycle, error)
 	ListCycles(ctx context.Context) ([]Cycle, error)
+	UpdateCycle(ctx context.Context, cycle Cycle) (Cycle, error)
 	UpdateCycleStatus(ctx context.Context, id int64, status CycleStatus) (Cycle, error)
 	CloseCycle(ctx context.Context, id int64, nextCycleID *int64, updatedAt time.Time) (CloseCycleOutcome, error)
+	DeleteCycle(ctx context.Context, id int64) error
 }
 
 type TaskRepository interface {
@@ -30,6 +34,7 @@ type TaskRepository interface {
 	UpdateTaskStatus(ctx context.Context, id int64, status TaskStatus, updatedAt time.Time, completedAt *time.Time) (Task, error)
 	UpdateTaskPriority(ctx context.Context, id int64, priority Priority, updatedAt time.Time) (Task, error)
 	AssignTaskToCycle(ctx context.Context, taskID int64, cycleID *int64, updatedAt time.Time) (Task, error)
+	DeleteTask(ctx context.Context, id int64) error
 }
 
 type TimeEntryRepository interface {

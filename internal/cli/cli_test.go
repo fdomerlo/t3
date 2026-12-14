@@ -483,3 +483,187 @@ fi
 		t.Fatalf("unexpected sync pull output: %q", out)
 	}
 }
+
+func TestCLIMoveEditDeleteAndProjectCycleCRUD(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "crud.db")
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	opts := cli.Options{
+		Clock:    func() time.Time { return now },
+		Location: time.UTC,
+	}
+
+	// Project create + rename.
+	if _, err := execCLI(t, opts, "--db", dbPath, "project", "add", "API", "API Service"); err != nil {
+		t.Fatalf("project add: %v", err)
+	}
+	out, err := execCLI(t, opts, "--db", dbPath, "project", "update", "API", "Backend API")
+	if err != nil || !strings.Contains(out, "Updated project API: Backend API") {
+		t.Fatalf("project update out=%q err=%v", out, err)
+	}
+
+	// Cycle create + update.
+	out, err = execCLI(t, opts, "--db", dbPath, "cycle", "add", "Sprint One", "--start", "2026-12-01", "--end", "2026-12-14", "--active")
+	if err != nil {
+		t.Fatalf("cycle add: %v", err)
+	}
+	out, err = execCLI(t, opts, "--db", dbPath, "cycle", "update", "1", "--name", "Sprint Uno", "--end", "2026-12-20")
+	if err != nil || !strings.Contains(out, "Updated cycle 1: Sprint Uno (2026-12-01..2026-12-20)") {
+		t.Fatalf("cycle update out=%q err=%v", out, err)
+	}
+
+	// Add task in API, edit fields, move status & cycle.
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "-p", "API", "-s", "backlog", "Build endpoint"); err != nil {
+		t.Fatalf("add API-1: %v", err)
+	}
+	out, err = execCLI(t, opts, "--db", dbPath, "edit", "API-1", "--title", "Build v2 endpoint", "-e", "45m", "--priority", "high", "-d", "REST API")
+	if err != nil || !strings.Contains(out, "Updated API-1: Build v2 endpoint") {
+		t.Fatalf("edit API-1 out=%q err=%v", out, err)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "move", "API-1", "in_progress", "--cycle", "active")
+	if err != nil || !strings.Contains(out, "Moved API-1: status=in_progress, cycle=1") {
+		t.Fatalf("move API-1 out=%q err=%v", out, err)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "move", "API-1", "--status", "done", "--cycle", "none")
+	if err != nil || !strings.Contains(out, "Moved API-1: status=done, cycle=none") {
+		t.Fatalf("move API-1 done+none out=%q err=%v", out, err)
+	}
+
+	// Delete task -> delete empty project and cycle.
+	out, err = execCLI(t, opts, "--db", dbPath, "delete", "API-1")
+	if err != nil || !strings.Contains(out, "Deleted API-1: Build v2 endpoint") {
+		t.Fatalf("delete API-1 out=%q err=%v", out, err)
+	}
+	out, err = execCLI(t, opts, "--db", dbPath, "project", "delete", "API")
+	if err != nil || !strings.Contains(out, "Deleted project API") {
+		t.Fatalf("project delete out=%q err=%v", out, err)
+	}
+	out, err = execCLI(t, opts, "--db", dbPath, "cycle", "delete", "1")
+	if err != nil || !strings.Contains(out, "Deleted cycle 1") {
+		t.Fatalf("cycle delete out=%q err=%v", out, err)
+	}
+}
+
+func TestCLIReviewAndCloseDay(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "review.db")
+	now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	opts := cli.Options{
+		Clock:    func() time.Time { return now },
+		Location: time.UTC,
+	}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Carry me over"); err != nil {
+		t.Fatalf("add CORE-1: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Defer me"); err != nil {
+		t.Fatalf("add CORE-2: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Complete at close"); err != nil {
+		t.Fatalf("add CORE-3: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Already finished"); err != nil {
+		t.Fatalf("add CORE-4: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "log", "add", "CORE-4", "--duration", "30m", "--note", "done"); err != nil {
+		t.Fatalf("log CORE-4: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "done", "CORE-4"); err != nil {
+		t.Fatalf("done CORE-4: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "start", "CORE-1"); err != nil {
+		t.Fatalf("start CORE-1: %v", err)
+	}
+	now = now.Add(25 * time.Minute)
+
+	// t3 review table output
+	out, err := execCLI(t, opts, "--db", dbPath, "review")
+	if err != nil {
+		t.Fatalf("t3 review: %v", err)
+	}
+	if !strings.Contains(out, "Daily Review (2026-12-14") ||
+		!strings.Contains(out, "Total: 00:55:00") ||
+		!strings.Contains(out, "Active timer: CORE-1") ||
+		!strings.Contains(out, "PENDING (CARRY-OVER CANDIDATES)") {
+		t.Fatalf("unexpected t3 review output:\n%s", out)
+	}
+
+	// t3 review close with per-task decisions + carry-all + --json
+	closeOut, err := execCLI(t, opts, "--db", dbPath, "review", "close", "--backlog", "CORE-2", "--done", "CORE-3", "--carry-all", "--json")
+	if err != nil {
+		t.Fatalf("t3 review close: %v", err)
+	}
+	var payload struct {
+		CarriedOver      []string `json:"carried_over"`
+		MovedToBacklog   []string `json:"moved_to_backlog"`
+		Completed        []string `json:"completed"`
+		StoppedTimerTask string   `json:"stopped_timer_task"`
+	}
+	if err := json.Unmarshal([]byte(closeOut), &payload); err != nil {
+		t.Fatalf("unmarshal review close json: %v\n%s", err, closeOut)
+	}
+	if payload.StoppedTimerTask != "CORE-1" ||
+		len(payload.CarriedOver) != 1 || payload.CarriedOver[0] != "CORE-1" ||
+		len(payload.MovedToBacklog) != 1 || payload.MovedToBacklog[0] != "CORE-2" ||
+		len(payload.Completed) != 1 || payload.Completed[0] != "CORE-3" {
+		t.Fatalf("unexpected review close payload: %+v", payload)
+	}
+}
+
+func TestCLIExportAndImportJSONAndMarkdown(t *testing.T) {
+	dir := t.TempDir()
+	db1 := filepath.Join(dir, "src.db")
+	db2 := filepath.Join(dir, "dst.db")
+	db3 := filepath.Join(dir, "md.db")
+
+	now := time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC)
+	opts := cli.Options{
+		Clock:    func() time.Time { return now },
+		Location: time.UTC,
+	}
+
+	if _, err := execCLI(t, opts, "--db", db1, "project", "add", "WEB", "Web App"); err != nil {
+		t.Fatalf("project add: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", db1, "cycle", "add", "Release 1", "--active"); err != nil {
+		t.Fatalf("cycle add: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", db1, "add", "-p", "WEB", "-e", "1h", "--priority", "high", "Ship export command"); err != nil {
+		t.Fatalf("add WEB-1: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", db1, "log", "add", "WEB-1", "--duration", "30m", "--note", "cli work"); err != nil {
+		t.Fatalf("log WEB-1: %v", err)
+	}
+
+	jsonFile := filepath.Join(dir, "export.json")
+	mdFile := filepath.Join(dir, "export.md")
+
+	out, err := execCLI(t, opts, "--db", db1, "export", "-o", jsonFile)
+	if err != nil || !strings.Contains(out, "Exported (json) to "+jsonFile) {
+		t.Fatalf("export json out=%q err=%v", out, err)
+	}
+	out, err = execCLI(t, opts, "--db", db1, "export", "-o", mdFile)
+	if err != nil || !strings.Contains(out, "Exported (md) to "+mdFile) {
+		t.Fatalf("export md out=%q err=%v", out, err)
+	}
+
+	// Import JSON into db2.
+	out, err = execCLI(t, opts, "--db", db2, "import", jsonFile)
+	if err != nil || !strings.Contains(out, "Imported (json): projects=+1, cycles=+1, tasks=+1 (updated=0, skipped=0), entries=+1") {
+		t.Fatalf("import json out=%q err=%v", out, err)
+	}
+	listDB2, err := execCLI(t, opts, "--db", db2, "list", "-p", "WEB")
+	if err != nil || !strings.Contains(listDB2, "WEB-1") || !strings.Contains(listDB2, "Ship export command") {
+		t.Fatalf("list db2 after json import:\n%s err=%v", listDB2, err)
+	}
+
+	// Import Markdown into db3.
+	out, err = execCLI(t, opts, "--db", db3, "import", mdFile)
+	if err != nil || !strings.Contains(out, "Imported (md): projects=+1, cycles=+1, tasks=+1") {
+		t.Fatalf("import md out=%q err=%v", out, err)
+	}
+	listDB3, err := execCLI(t, opts, "--db", db3, "list", "-p", "WEB")
+	if err != nil || !strings.Contains(listDB3, "WEB-1") || !strings.Contains(listDB3, "Release 1") {
+		t.Fatalf("list db3 after md import:\n%s err=%v", listDB3, err)
+	}
+}

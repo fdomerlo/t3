@@ -27,6 +27,7 @@ type Config struct {
 	ProjectSvc       *service.ProjectService
 	CycleSvc         *service.CycleService
 	ReportSvc        *service.ReportService
+	ReviewSvc        *service.ReviewService
 	PomodoroDuration time.Duration
 	BreakDuration    time.Duration
 	Clock            service.Clock

@@ -30,7 +30,7 @@ type dataLoadedMsg struct {
 }
 
 type dailyReviewLoadedMsg struct {
-	report *service.Report
+	review *service.DailyReview
 	err    error
 }
 
@@ -53,6 +53,15 @@ func (m Model) RefreshCmd() tea.Cmd {
 
 func (m Model) loadDailyReviewCmd() tea.Cmd {
 	return func() tea.Msg {
+		if m.reviewSvc != nil {
+			rev, err := m.reviewSvc.GetDailyReview(m.ctx, service.DailyReviewInput{
+				Location: m.location,
+			})
+			if err != nil {
+				return dailyReviewLoadedMsg{err: err}
+			}
+			return dailyReviewLoadedMsg{review: &rev}
+		}
 		if m.reportSvc == nil {
 			return dailyReviewLoadedMsg{err: fmt.Errorf("report service not configured")}
 		}
@@ -63,7 +72,99 @@ func (m Model) loadDailyReviewCmd() tea.Cmd {
 		if err != nil {
 			return dailyReviewLoadedMsg{err: err}
 		}
-		return dailyReviewLoadedMsg{report: &rep}
+		allTasks, err := m.taskSvc.ListTasks(m.ctx, domain.TaskFilter{})
+		if err != nil {
+			return dailyReviewLoadedMsg{err: err}
+		}
+		todayByTask := make(map[int64]time.Duration, len(rep.ByTask))
+		for _, item := range rep.ByTask {
+			todayByTask[item.Task.ID] = item.Duration
+		}
+		var pending []service.PendingReviewItem
+		for _, t := range allTasks {
+			if t.Status != domain.StatusTodo && t.Status != domain.StatusInProgress {
+				continue
+			}
+			spent, ok := todayByTask[t.ID]
+			pending = append(pending, service.PendingReviewItem{
+				Task:        t,
+				HasTimeLogs: ok,
+				TodaySpent:  spent,
+			})
+		}
+		active, _ := m.timerSvc.Status(m.ctx)
+		return dailyReviewLoadedMsg{
+			review: &service.DailyReview{
+				Report:       rep,
+				PendingTasks: pending,
+				ActiveTimer:  active,
+			},
+		}
+	}
+}
+
+func (m Model) closeDayCmd() tea.Cmd {
+	decisions := make([]service.TaskCloseDecision, 0, len(m.reviewPending))
+	for _, item := range m.reviewPending {
+		decisions = append(decisions, service.TaskCloseDecision{
+			Ref:    item.Task.Code,
+			Action: m.ReviewAction(item.Task.ID),
+		})
+	}
+	return func() tea.Msg {
+		if m.reviewSvc != nil {
+			outcome, err := m.reviewSvc.CloseDay(m.ctx, service.CloseDayInput{
+				Decisions:       decisions,
+				StopActiveTimer: true,
+				Location:        m.location,
+			})
+			if err != nil {
+				return dataLoadedMsg{err: err}
+			}
+			msg := fmt.Sprintf(
+				"Jornada cerrada: %d a mañana, %d a backlog, %d completadas",
+				len(outcome.CarriedOver),
+				len(outcome.MovedToBacklog),
+				len(outcome.Completed),
+			)
+			if outcome.StoppedTimerTask != nil {
+				msg += " (timer detenido: " + outcome.StoppedTimerTask.Code + ")"
+			}
+			return m.loadDataCmd(0, msg)()
+		}
+
+		// Fallback if ReviewSvc was not explicitly wired.
+		var carried, backlogged, completed int
+		for _, dec := range decisions {
+			switch dec.Action {
+			case service.ActionCarryOver:
+				t, err := m.taskSvc.GetTask(m.ctx, dec.Ref)
+				if err != nil {
+					return dataLoadedMsg{err: err}
+				}
+				if t.Status == domain.StatusInProgress {
+					if _, err := m.taskSvc.UpdateTaskStatus(m.ctx, t.Code, domain.StatusTodo); err != nil {
+						return dataLoadedMsg{err: err}
+					}
+				}
+				carried++
+			case service.ActionBacklog:
+				if _, err := m.taskSvc.UpdateTaskStatus(m.ctx, dec.Ref, domain.StatusBacklog); err != nil {
+					return dataLoadedMsg{err: err}
+				}
+				backlogged++
+			case service.ActionDone:
+				if _, err := m.taskSvc.CompleteTask(m.ctx, dec.Ref); err != nil {
+					return dataLoadedMsg{err: err}
+				}
+				completed++
+			}
+		}
+		if st, err := m.timerSvc.Status(m.ctx); err == nil && st.Active {
+			_, _ = m.timerSvc.StopTimer(m.ctx)
+		}
+		msg := fmt.Sprintf("Jornada cerrada: %d a mañana, %d a backlog, %d completadas", carried, backlogged, completed)
+		return m.loadDataCmd(0, msg)()
 	}
 }
 
@@ -282,6 +383,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.editDescInput.Width = detailInputW
 		m.entryNoteInput.Width = detailInputW
 		m.adjustScroll()
+		m.syncWidgets()
+		if m.detailOpen {
+			m.syncDetailViewport(true)
+		}
 		return m, nil
 
 	case tickMsg:
@@ -331,6 +436,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
+		m.syncWidgets()
 		if alert != nil {
 			return m, tea.Batch(tickCmd(), alert)
 		}
@@ -340,9 +446,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.reviewOpen = false
 			m.setFeedback(msg.err.Error(), true)
+			m.syncWidgets()
 			return m, nil
 		}
-		m.reviewReport = msg.report
+		if msg.review != nil {
+			rep := msg.review.Report
+			m.reviewReport = &rep
+			m.reviewPending = msg.review.PendingTasks
+			m.reviewActions = make(map[int64]service.CarryOverAction, len(m.reviewPending))
+			for _, pt := range m.reviewPending {
+				m.reviewActions[pt.Task.ID] = service.ActionCarryOver
+			}
+			m.reviewCursor = 0
+		}
+		m.reviewViewport.GotoTop()
+		m.syncReviewViewport(false)
 		return m, nil
 
 	case pomodoroAlertMsg:
@@ -351,6 +469,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case dataLoadedMsg:
 		if msg.err != nil {
 			m.setFeedback(msg.err.Error(), true)
+			m.syncWidgets()
 			return m, nil
 		}
 		m.projects = msg.projects
@@ -390,10 +509,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.baseDurations = base
 
-		m.applyFilter(msg.selectTaskID)
 		if msg.feedback != "" {
 			m.setFeedback(msg.feedback, false)
 		}
+		m.applyFilter(msg.selectTaskID)
 		return m, nil
 
 	case tea.KeyMsg:
@@ -434,8 +553,76 @@ func (m Model) updateDailyReviewMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Clear), key.Matches(msg, m.keys.DailyReview):
 		m.reviewOpen = false
 		m.reviewReport = nil
+		m.reviewPending = nil
+		m.reviewCursor = 0
+		m.syncWidgets()
+		return m, nil
+	case key.Matches(msg, m.keys.Down):
+		if len(m.reviewPending) > 0 {
+			if m.reviewCursor < len(m.reviewPending)-1 {
+				m.reviewCursor++
+			}
+			m.syncReviewViewport(true)
+		} else {
+			m.reviewViewport.LineDown(1)
+		}
+		return m, nil
+	case key.Matches(msg, m.keys.Up):
+		if len(m.reviewPending) > 0 {
+			if m.reviewCursor > 0 {
+				m.reviewCursor--
+			}
+			m.syncReviewViewport(true)
+		} else {
+			m.reviewViewport.LineUp(1)
+		}
+		return m, nil
+	case key.Matches(msg, m.keys.PageDown):
+		m.reviewViewport.HalfViewDown()
+		return m, nil
+	case key.Matches(msg, m.keys.PageUp):
+		m.reviewViewport.HalfViewUp()
+		return m, nil
+	case key.Matches(msg, m.keys.Top):
+		m.reviewViewport.GotoTop()
+		return m, nil
+	case key.Matches(msg, m.keys.Bottom):
+		m.reviewViewport.GotoBottom()
 		return m, nil
 	}
+
+	switch msg.String() {
+	case " ", "enter", "a":
+		if len(m.reviewPending) > 0 && m.reviewCursor < len(m.reviewPending) {
+			id := m.reviewPending[m.reviewCursor].Task.ID
+			m.reviewActions[id] = m.ReviewAction(id).Next()
+			m.syncReviewViewport(true)
+		}
+		return m, nil
+	case "d":
+		if len(m.reviewPending) > 0 && m.reviewCursor < len(m.reviewPending) {
+			id := m.reviewPending[m.reviewCursor].Task.ID
+			m.reviewActions[id] = service.ActionDone
+			m.syncReviewViewport(true)
+		}
+		return m, nil
+	case "b":
+		if len(m.reviewPending) > 0 && m.reviewCursor < len(m.reviewPending) {
+			id := m.reviewPending[m.reviewCursor].Task.ID
+			m.reviewActions[id] = service.ActionBacklog
+			m.syncReviewViewport(true)
+		}
+		return m, nil
+	case "c", "C":
+		cmd := m.closeDayCmd()
+		m.reviewOpen = false
+		m.reviewReport = nil
+		m.reviewPending = nil
+		m.reviewCursor = 0
+		m.syncWidgets()
+		return m, cmd
+	}
+
 	return m, nil
 }
 
@@ -445,17 +632,20 @@ func (m Model) updateNewTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeNormal
 		m.newTaskInput.Reset()
 		m.newTaskInput.Blur()
+		m.syncWidgets()
 		return m, nil
 
 	case tea.KeyEnter:
 		title := strings.TrimSpace(m.newTaskInput.Value())
 		if title == "" {
 			m.setFeedback("El título no puede estar vacío", true)
+			m.syncWidgets()
 			return m, nil
 		}
 		m.mode = modeNormal
 		m.newTaskInput.Reset()
 		m.newTaskInput.Blur()
+		m.syncWidgets()
 		return m, m.createTaskCmd(title)
 	}
 
@@ -494,6 +684,8 @@ func (m *Model) openDetail(task domain.Task) tea.Cmd {
 	m.detailTaskID = task.ID
 	m.detailEntryCursor = 0
 	m.mode = modeNormal
+	m.detailViewport.GotoTop()
+	m.syncWidgets()
 	return m.loadDataCmd(task.ID, "")
 }
 
@@ -540,27 +732,32 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tea.KeyEsc:
 		m.mode = modeNormal
 		m.focusEditField(-1)
+		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyTab, tea.KeyDown:
 		next := (m.editFieldIdx + 1) % 4
 		m.focusEditField(next)
+		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyShiftTab, tea.KeyUp:
 		prev := (m.editFieldIdx + 3) % 4
 		m.focusEditField(prev)
+		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyLeft:
 		if m.editFieldIdx == 3 {
 			m.editCycleID = m.cycleCycleSelection(m.editCycleID, -1)
+			m.syncDetailViewport(true)
 			return m, nil
 		}
 
 	case tea.KeyRight, tea.KeySpace:
 		if m.editFieldIdx == 3 {
 			m.editCycleID = m.cycleCycleSelection(m.editCycleID, 1)
+			m.syncDetailViewport(true)
 			return m, nil
 		}
 
@@ -568,16 +765,19 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		task, ok := m.DetailTask()
 		if !ok {
 			m.mode = modeNormal
+			m.syncDetailViewport(false)
 			return m, nil
 		}
 		title := strings.TrimSpace(m.editTitleInput.Value())
 		if title == "" {
 			m.setFeedback("El título no puede estar vacío", true)
+			m.syncDetailViewport(true)
 			return m, nil
 		}
 		estMinutes, err := parseEstimateInput(m.editEstInput.Value())
 		if err != nil {
 			m.setFeedback(err.Error(), true)
+			m.syncDetailViewport(true)
 			return m, nil
 		}
 		desc := strings.TrimSpace(m.editDescInput.Value())
@@ -588,6 +788,7 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.mode = modeNormal
 		m.focusEditField(-1)
+		m.syncDetailViewport(false)
 		return m, m.updateTaskCmd(task.Code, title, desc, estMinutes, cycleID)
 	}
 
@@ -600,6 +801,7 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case 2:
 		m.editEstInput, cmd = m.editEstInput.Update(msg)
 	}
+	m.syncDetailViewport(true)
 	return m, cmd
 }
 
@@ -631,6 +833,7 @@ func (m Model) updateEntryFormMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeNormal
 		m.entryDurInput.Blur()
 		m.entryNoteInput.Blur()
+		m.syncDetailViewport(false)
 		return m, nil
 
 	case tea.KeyTab, tea.KeyShiftTab, tea.KeyUp, tea.KeyDown:
@@ -643,18 +846,21 @@ func (m Model) updateEntryFormMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.entryNoteInput.Blur()
 			m.entryDurInput.Focus()
 		}
+		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyEnter:
 		task, ok := m.DetailTask()
 		if !ok {
 			m.mode = modeNormal
+			m.syncDetailViewport(false)
 			return m, nil
 		}
 		durRaw := strings.TrimSpace(m.entryDurInput.Value())
 		dur, err := time.ParseDuration(durRaw)
 		if err != nil || dur <= 0 {
 			m.setFeedback("Duración inválida (ej: 45m, 1h30m)", true)
+			m.syncDetailViewport(true)
 			return m, nil
 		}
 		note := strings.TrimSpace(m.entryNoteInput.Value())
@@ -663,6 +869,7 @@ func (m Model) updateEntryFormMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeNormal
 		m.entryDurInput.Blur()
 		m.entryNoteInput.Blur()
+		m.syncDetailViewport(false)
 		if isEdit {
 			return m, m.updateTimeEntryCmd(entryID, dur, note, task.ID)
 		}
@@ -675,6 +882,7 @@ func (m Model) updateEntryFormMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	} else {
 		m.entryNoteInput, cmd = m.entryNoteInput.Update(msg)
 	}
+	m.syncDetailViewport(true)
 	return m, cmd
 }
 
@@ -683,6 +891,7 @@ func (m Model) updateConfirmDeleteMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case msg.Type == tea.KeyEsc || strings.EqualFold(msg.String(), "n"):
 		m.mode = modeNormal
 		m.deletingEntryID = 0
+		m.syncDetailViewport(false)
 		return m, nil
 
 	case msg.Type == tea.KeyEnter || strings.EqualFold(msg.String(), "y"):
@@ -690,6 +899,7 @@ func (m Model) updateConfirmDeleteMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		entryID := m.deletingEntryID
 		m.mode = modeNormal
 		m.deletingEntryID = 0
+		m.syncDetailViewport(false)
 		if !ok || entryID <= 0 {
 			return m, nil
 		}
@@ -703,6 +913,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if !ok {
 		m.detailOpen = false
 		m.detailTaskID = 0
+		m.syncWidgets()
 		return m, nil
 	}
 
@@ -713,6 +924,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Help):
 		m.showFullHelp = !m.showFullHelp
 		m.help.ShowAll = m.showFullHelp
+		m.syncWidgets()
 		return m, nil
 
 	case key.Matches(msg, m.keys.Clear):
@@ -720,52 +932,84 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.detailTaskID = 0
 		m.detailEntries = nil
 		m.detailEntryCursor = 0
+		m.syncWidgets()
 		return m, nil
 
 	case key.Matches(msg, m.keys.Down):
 		if len(m.detailEntries) > 0 && m.detailEntryCursor < len(m.detailEntries)-1 {
 			m.detailEntryCursor++
+			m.syncDetailViewport(true)
+		} else {
+			m.detailViewport.LineDown(1)
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.Up):
 		if len(m.detailEntries) > 0 && m.detailEntryCursor > 0 {
 			m.detailEntryCursor--
+			m.syncDetailViewport(true)
+		} else {
+			m.detailViewport.LineUp(1)
 		}
 		return m, nil
 
+	case key.Matches(msg, m.keys.PageDown):
+		m.detailViewport.HalfViewDown()
+		return m, nil
+
+	case key.Matches(msg, m.keys.PageUp):
+		m.detailViewport.HalfViewUp()
+		return m, nil
+
+	case key.Matches(msg, m.keys.Top):
+		m.detailViewport.GotoTop()
+		return m, nil
+
+	case key.Matches(msg, m.keys.Bottom):
+		m.detailViewport.GotoBottom()
+		return m, nil
+
 	case key.Matches(msg, m.keys.EditTask):
-		return m, m.startEditTaskForm(task)
+		cmd := m.startEditTaskForm(task)
+		m.syncDetailViewport(true)
+		return m, cmd
 
 	case key.Matches(msg, m.keys.AddEntry):
 		m.startAddEntryForm()
+		m.syncDetailViewport(true)
 		return m, nil
 
 	case key.Matches(msg, m.keys.EditEntry):
 		if len(m.detailEntries) == 0 {
 			m.setFeedback("Sin registros para editar (usa 'a' para registrar o 'i' para editar tarea)", true)
+			m.syncWidgets()
 			return m, nil
 		}
 		entry := m.detailEntries[m.detailEntryCursor]
 		if entry.IsActive() {
 			m.setFeedback("No se puede editar un timer activo; detenlo primero", true)
+			m.syncWidgets()
 			return m, nil
 		}
 		m.startEditEntryForm(entry)
+		m.syncDetailViewport(true)
 		return m, nil
 
 	case key.Matches(msg, m.keys.DeleteEntry):
 		if len(m.detailEntries) == 0 {
 			m.setFeedback("No hay registros para eliminar", true)
+			m.syncWidgets()
 			return m, nil
 		}
 		entry := m.detailEntries[m.detailEntryCursor]
 		if entry.IsActive() {
 			m.setFeedback("No se puede eliminar un timer activo; detenlo primero", true)
+			m.syncWidgets()
 			return m, nil
 		}
 		m.mode = modeConfirmDeleteEntry
 		m.deletingEntryID = entry.ID
+		m.syncDetailViewport(true)
 		return m, nil
 
 	case key.Matches(msg, m.keys.ToggleTimer):
@@ -773,10 +1017,13 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.TogglePomodoro):
 		m.togglePomodoro()
+		m.syncWidgets()
 		return m, nil
 
 	case key.Matches(msg, m.keys.DailyReview):
 		m.reviewOpen = true
+		m.reviewViewport.GotoTop()
+		m.syncReviewViewport(false)
 		return m, m.loadDailyReviewCmd()
 
 	case key.Matches(msg, m.keys.CycleStatus):
@@ -801,11 +1048,13 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.showFullHelp = !m.showFullHelp
 		m.help.ShowAll = m.showFullHelp
 		m.adjustScroll()
+		m.syncWidgets()
 		return m, nil
 
 	case key.Matches(msg, m.keys.Clear):
 		if m.pomodoroAlert != "" {
 			m.pomodoroAlert = ""
+			m.syncWidgets()
 		} else if m.searchQuery != "" {
 			m.searchQuery = ""
 			m.searchInput.Reset()
@@ -814,15 +1063,19 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.showFullHelp = false
 			m.help.ShowAll = false
 			m.adjustScroll()
+			m.syncWidgets()
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.TogglePomodoro):
 		m.togglePomodoro()
+		m.syncWidgets()
 		return m, nil
 
 	case key.Matches(msg, m.keys.DailyReview):
 		m.reviewOpen = true
+		m.reviewViewport.GotoTop()
+		m.syncReviewViewport(false)
 		return m, m.loadDailyReviewCmd()
 
 	case key.Matches(msg, m.keys.OpenDetail):
@@ -840,6 +1093,7 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.activeCycle == nil {
 			m.filterActiveCycle = false
 			m.setFeedback("No hay ciclo activo", true)
+			m.syncWidgets()
 			return m, nil
 		}
 		m.filterActiveCycle = !m.filterActiveCycle
@@ -849,33 +1103,60 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.setFeedback("Mostrando todos los ciclos", false)
 		}
+		m.syncWidgets()
 		return m, nil
 
 	case key.Matches(msg, m.keys.Down):
 		if len(m.filteredTasks) > 0 && m.cursor < len(m.filteredTasks)-1 {
-			m.cursor++
+			m.taskTable.MoveDown(1)
+			m.cursor = m.taskTable.Cursor()
 			m.adjustScroll()
+			m.syncTaskTable()
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.Up):
 		if len(m.filteredTasks) > 0 && m.cursor > 0 {
-			m.cursor--
+			m.taskTable.MoveUp(1)
+			m.cursor = m.taskTable.Cursor()
 			m.adjustScroll()
+			m.syncTaskTable()
+		}
+		return m, nil
+
+	case key.Matches(msg, m.keys.PageDown):
+		if len(m.filteredTasks) > 0 {
+			m.taskTable.MoveDown(m.visibleTaskRows())
+			m.cursor = m.taskTable.Cursor()
+			m.adjustScroll()
+			m.syncTaskTable()
+		}
+		return m, nil
+
+	case key.Matches(msg, m.keys.PageUp):
+		if len(m.filteredTasks) > 0 {
+			m.taskTable.MoveUp(m.visibleTaskRows())
+			m.cursor = m.taskTable.Cursor()
+			m.adjustScroll()
+			m.syncTaskTable()
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.Top):
 		if len(m.filteredTasks) > 0 {
-			m.cursor = 0
+			m.taskTable.GotoTop()
+			m.cursor = m.taskTable.Cursor()
 			m.adjustScroll()
+			m.syncTaskTable()
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.Bottom):
 		if len(m.filteredTasks) > 0 {
-			m.cursor = len(m.filteredTasks) - 1
+			m.taskTable.GotoBottom()
+			m.cursor = m.taskTable.Cursor()
 			m.adjustScroll()
+			m.syncTaskTable()
 		}
 		return m, nil
 
@@ -903,12 +1184,16 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeSearch
 		m.searchInput.SetValue(m.searchQuery)
 		m.searchInput.CursorEnd()
-		return m, m.searchInput.Focus()
+		cmd := m.searchInput.Focus()
+		m.syncWidgets()
+		return m, cmd
 
 	case key.Matches(msg, m.keys.NewTask):
 		m.mode = modeNewTask
 		m.newTaskInput.Reset()
-		return m, m.newTaskInput.Focus()
+		cmd := m.newTaskInput.Focus()
+		m.syncWidgets()
+		return m, cmd
 
 	case key.Matches(msg, m.keys.ToggleTimer):
 		task, ok := m.SelectedTask()

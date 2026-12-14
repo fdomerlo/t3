@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/fdomerlo/tui-task-traker/internal/service"
 )
 
 func (m Model) View() string {
@@ -37,15 +39,8 @@ func (m Model) View() string {
 	case m.reviewOpen:
 		sections = append(sections, m.renderDailyReview(w))
 	case m.isSplitView():
-		leftW := (w * 52) / 100
-		if leftW < 44 {
-			leftW = 44
-		}
-		rightW := w - leftW - 3
-		if rightW < 36 {
-			rightW = 36
-		}
-		leftPane := lipgloss.NewStyle().Width(leftW).Render(m.renderTable(leftW))
+		leftW, rightW := m.splitWidths()
+		leftPane := lipgloss.NewStyle().Width(leftW).MaxWidth(leftW).Render(m.renderTable(leftW))
 		rightPane := m.renderDetailPanel(rightW)
 		sep := m.styles.Divider.Render(" │ ")
 		sections = append(sections, lipgloss.JoinHorizontal(lipgloss.Top, leftPane, sep, rightPane))
@@ -144,77 +139,16 @@ func (m Model) renderContextBar(w int) string {
 }
 
 func (m Model) renderTable(w int) string {
-	showPrio := w >= 68
-	showEst := w >= 80
-	showTime := w >= 48
-	compactStatus := w < 56
-
-	codeWidth := 8
-	for _, t := range m.filteredTasks {
-		if lw := lipgloss.Width(t.Code); lw > codeWidth {
-			codeWidth = lw
-		}
-	}
-	if codeWidth > 12 {
-		codeWidth = 12
-	}
-
-	statusWidth := 13
-	if compactStatus {
-		statusWidth = 1
-	}
-
-	const (
-		markerWidth = 2
-		prioWidth   = 6
-		estWidth    = 5
-		timeWidth   = 8
-	)
-
-	fixed := markerWidth + 1 + codeWidth + 1 + statusWidth + 1
-	if showPrio {
-		fixed += prioWidth + 1
-	}
-	if showEst {
-		fixed += estWidth + 1
-	}
-	if showTime {
-		fixed += timeWidth + 1
-	}
-
-	titleWidth := w - fixed
-	if titleWidth < 8 {
-		titleWidth = 8
-	}
-
-	var hdrParts []string
-	hdrParts = append(hdrParts, "  ")
-	hdrParts = append(hdrParts, padRight("CÓDIGO", codeWidth))
-	if compactStatus {
-		hdrParts = append(hdrParts, "E")
-	} else {
-		hdrParts = append(hdrParts, padRight("ESTADO", statusWidth))
-	}
-	if showPrio {
-		hdrParts = append(hdrParts, padRight("PRIO", prioWidth))
-	}
-	hdrParts = append(hdrParts, padRight("TÍTULO", titleWidth))
-	if showEst {
-		hdrParts = append(hdrParts, padRight("EST", estWidth))
-	}
-	if showTime {
-		hdrParts = append(hdrParts, padRight("TIEMPO", timeWidth))
-	}
-
-	var lines []string
-	lines = append(lines, m.styles.TableHeader.Render(strings.Join(hdrParts, " ")))
-
 	rowsBudget := m.visibleTaskRows()
+	tableOut := m.taskTable.View()
 	if len(m.filteredTasks) == 0 {
+		header := strings.SplitN(tableOut, "\n", 2)[0]
 		emptyMsg := "Sin tareas en esta vista. Pulsa 'n' para crear una."
 		if m.searchQuery != "" || m.filterActiveCycle || m.selectedProjectKey != "" {
 			emptyMsg = "Sin tareas con los filtros actuales."
 		}
+		var lines []string
+		lines = append(lines, lipgloss.NewStyle().MaxWidth(w).Render(header))
 		lines = append(lines, m.styles.EmptyState.Render(truncateText(emptyMsg, w)))
 		for i := 1; i < rowsBudget; i++ {
 			lines = append(lines, "")
@@ -222,85 +156,44 @@ func (m Model) renderTable(w int) string {
 		return strings.Join(lines, "\n")
 	}
 
-	start := m.scrollOffset
-	if start < 0 {
-		start = 0
+	var bounded []string
+	for _, line := range strings.Split(tableOut, "\n") {
+		if lipgloss.Width(line) > w {
+			line = lipgloss.NewStyle().MaxWidth(w).Render(line)
+		}
+		bounded = append(bounded, line)
 	}
-	end := start + rowsBudget
-	if end > len(m.filteredTasks) {
-		end = len(m.filteredTasks)
-	}
-
-	var activeTaskID int64
-	if m.activeTimer.Active && m.activeTimer.Task != nil {
-		activeTaskID = m.activeTimer.Task.ID
-	}
-
-	for idx := start; idx < end; idx++ {
-		t := m.filteredTasks[idx]
-		isSelected := idx == m.cursor
-		isActive := t.ID == activeTaskID
-
-		marker := "  "
-		switch {
-		case isSelected && isActive:
-			marker = "▶●"
-		case isSelected:
-			marker = "▶ "
-		case isActive:
-			marker = " ●"
-		}
-
-		codeStr := padRight(truncateText(t.Code, codeWidth), codeWidth)
-		statusStr := renderStatusBadge(t.Status, compactStatus, m.styles)
-		titleStr := padRight(truncateText(t.Title, titleWidth), titleWidth)
-
-		var rowParts []string
-		rowParts = append(rowParts, marker)
-		if isSelected {
-			rowParts = append(rowParts, codeStr)
-		} else {
-			rowParts = append(rowParts, m.styles.Code.Render(codeStr))
-		}
-		rowParts = append(rowParts, statusStr)
-		if showPrio {
-			rowParts = append(rowParts, renderPriorityBadge(t.Priority, m.styles))
-		}
-		rowParts = append(rowParts, titleStr)
-		if showEst {
-			rowParts = append(rowParts, padRight(formatEstimate(t.EstimateMinutes), estWidth))
-		}
-		if showTime {
-			rowParts = append(rowParts, formatHMS(m.TaskDuration(t.ID)))
-		}
-
-		row := strings.Join(rowParts, " ")
-		switch {
-		case isSelected:
-			row = m.styles.RowSelected.Width(w).Render(row)
-		case isActive:
-			row = m.styles.RowActiveTimer.Render(row)
-		default:
-			row = m.styles.RowNormal.Render(row)
-		}
-		lines = append(lines, row)
-	}
-
-	for len(lines)-1 < rowsBudget {
-		lines = append(lines, "")
-	}
-
-	return strings.Join(lines, "\n")
+	return strings.Join(bounded, "\n")
 }
 
 func (m Model) renderDetailPanel(w int) string {
-	task, ok := m.DetailTask()
-	if !ok {
+	if _, ok := m.DetailTask(); !ok {
 		return m.styles.EmptyState.Render(truncateText("Selecciona una tarea para ver su detalle.", w))
 	}
 
-	innerW := maxInt(w-4, 20)
+	boxW := maxInt(w-2, 20)
+	innerW := maxInt(boxW-2, 18)
+
+	hint := "i editar · a log · e editar log · x borrar · t timer · pgup/pgdn · Esc volver"
+	if m.detailViewport.TotalLineCount() > m.detailViewport.VisibleLineCount() {
+		hint = fmt.Sprintf("%3.0f%% · %s", m.detailViewport.ScrollPercent()*100, hint)
+	}
+
+	body := m.detailViewport.View() + "\n" +
+		m.styles.Divider.Render(strings.Repeat("─", innerW)) + "\n" +
+		m.styles.ModalHint.Render(truncateText(hint, innerW))
+
+	return m.styles.DetailBox.Width(boxW).Render(body)
+}
+
+func (m Model) renderDetailContent(innerW int) (string, int) {
+	task, ok := m.DetailTask()
+	if !ok {
+		return m.styles.EmptyState.Render(truncateText("Selecciona una tarea para ver su detalle.", innerW)), 0
+	}
+
 	var lines []string
+	focusLine := 0
 
 	// Title header line.
 	header := fmt.Sprintf("%s  %s", m.styles.Code.Render(task.Code), m.styles.SectionTitle.Render(truncateText(task.Title, maxInt(innerW-len(task.Code)-2, 8))))
@@ -319,6 +212,7 @@ func (m Model) renderDetailPanel(w int) string {
 
 	switch m.mode {
 	case modeEditTask:
+		focusLine = len(lines)
 		lines = append(lines, m.renderEditTaskForm(innerW)...)
 	default:
 		lines = append(lines, m.styles.SectionTitle.Render("Descripción"))
@@ -337,8 +231,10 @@ func (m Model) renderDetailPanel(w int) string {
 
 	switch m.mode {
 	case modeAddEntry, modeEditEntry:
+		focusLine = len(lines)
 		lines = append(lines, m.renderEntryForm(innerW)...)
 	case modeConfirmDeleteEntry:
+		focusLine = len(lines)
 		lines = append(lines, m.styles.FeedbackErr.Render(truncateText(fmt.Sprintf("¿Eliminar registro #%d? (y/Enter confirmar, n/Esc cancelar)", m.deletingEntryID), innerW)))
 	}
 
@@ -349,6 +245,9 @@ func (m Model) renderDetailPanel(w int) string {
 			cursor := "  "
 			if idx == m.detailEntryCursor {
 				cursor = "▶ "
+				if m.mode == modeNormal {
+					focusLine = len(lines)
+				}
 			}
 			ts := entry.StartedAt.Local().Format("2006-01-02 15:04")
 			durStr := formatHMS(entry.Duration(m.now))
@@ -372,12 +271,7 @@ func (m Model) renderDetailPanel(w int) string {
 		}
 	}
 
-	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
-	hint := "i editar tarea · a log manual · e editar log · x borrar log · t timer · Esc volver"
-	lines = append(lines, m.styles.ModalHint.Render(truncateText(hint, innerW)))
-
-	content := strings.Join(lines, "\n")
-	return m.styles.DetailBox.Width(maxInt(w-2, 20)).Render(content)
+	return strings.Join(lines, "\n"), focusLine
 }
 
 func (m Model) renderEditTaskForm(innerW int) []string {
@@ -418,14 +312,29 @@ func (m Model) renderEntryForm(innerW int) []string {
 }
 
 func (m Model) renderDailyReview(w int) string {
-	innerW := maxInt(w-4, 24)
+	boxW := maxInt(w-2, 24)
+	innerW := maxInt(boxW-2, 20)
+
+	hint := "↑↓ sel · Space/Enter acción · d done · b backlog · c cerrar jornada · Esc volver"
+	if m.reviewViewport.TotalLineCount() > m.reviewViewport.VisibleLineCount() {
+		hint = fmt.Sprintf("%3.0f%% · %s", m.reviewViewport.ScrollPercent()*100, hint)
+	}
+
+	body := m.reviewViewport.View() + "\n" +
+		m.styles.Divider.Render(strings.Repeat("─", innerW)) + "\n" +
+		m.styles.ModalHint.Render(truncateText(hint, innerW))
+
+	return m.styles.DetailBox.Width(boxW).Render(body)
+}
+
+func (m Model) renderDailyReviewContent(innerW int) (string, int) {
 	var lines []string
+	focusLine := 0
 
 	if m.reviewReport == nil {
 		lines = append(lines, m.styles.SectionTitle.Render("Resumen Diario"))
 		lines = append(lines, m.styles.EmptyState.Render("Cargando resumen de hoy..."))
-		lines = append(lines, m.styles.ModalHint.Render("Esc / r cerrar"))
-		return m.styles.DetailBox.Width(maxInt(w-2, 24)).Render(strings.Join(lines, "\n"))
+		return strings.Join(lines, "\n"), 0
 	}
 
 	rep := m.reviewReport
@@ -440,8 +349,39 @@ func (m Model) renderDailyReview(w int) string {
 		fmt.Sprintf("Tiempo total trabajado hoy: %s  ·  Tareas completadas hoy: %d", formatHMS(rep.TotalDuration), len(rep.CompletedTasks)),
 		innerW,
 	))
+	if m.activeTimer.Active && m.activeTimer.Task != nil {
+		timerWarn := fmt.Sprintf("⏱ Timer activo en %s [%s] (se detendrá al cerrar jornada con 'c')", m.activeTimer.Task.Code, formatHMS(m.ActiveElapsed()))
+		lines = append(lines, m.styles.PomodoroAlert.Render(truncateText(timerWarn, innerW)))
+	}
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 
+	lines = append(lines, m.styles.SectionTitle.Render(fmt.Sprintf("Pendientes — Arrastre al día siguiente (%d)", len(m.reviewPending))))
+	if len(m.reviewPending) == 0 {
+		lines = append(lines, m.styles.EmptyState.Render("Sin tareas pendientes (todo / in_progress)."))
+	} else {
+		for idx, item := range m.reviewPending {
+			cursor := "  "
+			if idx == m.reviewCursor {
+				cursor = "▶ "
+				focusLine = len(lines)
+			}
+			action := m.ReviewAction(item.Task.ID)
+			badge := formatCarryOverBadge(action)
+			spent := ""
+			if item.HasTimeLogs {
+				spent = fmt.Sprintf(" [%s]", formatHMS(item.TodaySpent))
+			}
+			row := fmt.Sprintf("%s%s %s (%s)%s — %s", cursor, badge, item.Task.Code, item.Task.Status, spent, item.Task.Title)
+			row = truncateText(row, innerW)
+			if idx == m.reviewCursor {
+				lines = append(lines, m.styles.RowSelected.Width(innerW).Render(row))
+			} else {
+				lines = append(lines, m.styles.RowNormal.Render(row))
+			}
+		}
+	}
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 	lines = append(lines, m.styles.SectionTitle.Render("Desglose por proyecto"))
 	if len(rep.ByProject) == 0 {
 		lines = append(lines, m.styles.EmptyState.Render("Sin tiempo registrado hoy."))
@@ -476,10 +416,22 @@ func (m Model) renderDailyReview(w int) string {
 		}
 	}
 
-	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
-	lines = append(lines, m.styles.ModalHint.Render(truncateText("Esc / r volver a la lista", innerW)))
+	return strings.Join(lines, "\n"), focusLine
+}
 
-	return m.styles.DetailBox.Width(maxInt(w-2, 24)).Render(strings.Join(lines, "\n"))
+func formatCarryOverBadge(action service.CarryOverAction) string {
+	switch action {
+	case service.ActionCarryOver:
+		return "[→ Mañana]"
+	case service.ActionBacklog:
+		return "[○ Backlog]"
+	case service.ActionDone:
+		return "[✓ Done]"
+	case service.ActionKeep:
+		return "[· Mantener]"
+	default:
+		return "[→ Mañana]"
+	}
 }
 
 func (m Model) renderFooter(w int) string {

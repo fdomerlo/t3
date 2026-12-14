@@ -203,6 +203,71 @@ func (s *Store) ListProjects(ctx context.Context) ([]domain.Project, error) {
 	return out, nil
 }
 
+func (s *Store) UpdateProject(ctx context.Context, project domain.Project) (domain.Project, error) {
+	if project.ID <= 0 {
+		return domain.Project{}, domain.ErrProjectNotFound
+	}
+	project.Name = strings.TrimSpace(project.Name)
+	if project.Name == "" {
+		return domain.Project{}, fmt.Errorf("%w: project name is required", domain.ErrInvalidInput)
+	}
+
+	res, err := s.db.ExecContext(
+		ctx,
+		`UPDATE projects SET name = ? WHERE id = ?`,
+		project.Name,
+		project.ID,
+	)
+	if err != nil {
+		return domain.Project{}, fmt.Errorf("update project: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return domain.Project{}, fmt.Errorf("read updated project rows: %w", err)
+	}
+	if affected == 0 {
+		return domain.Project{}, domain.ErrProjectNotFound
+	}
+	return s.GetProjectByID(ctx, project.ID)
+}
+
+func (s *Store) DeleteProject(ctx context.Context, id int64) error {
+	if id <= 0 {
+		return domain.ErrProjectNotFound
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete project tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	row := tx.QueryRowContext(ctx, `SELECT id, key, name, created_at FROM projects WHERE id = ?`, id)
+	proj, err := scanProject(row)
+	if err != nil {
+		return err
+	}
+	if proj.Key == domain.DefaultProjectKey {
+		return fmt.Errorf("%w: cannot delete default project %s", domain.ErrInvalidInput, domain.DefaultProjectKey)
+	}
+
+	var taskCount int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE project_id = ?`, id).Scan(&taskCount); err != nil {
+		return fmt.Errorf("check project tasks: %w", err)
+	}
+	if taskCount > 0 {
+		return fmt.Errorf("%w: cannot delete project %s because it still has %d task(s)", domain.ErrInvalidInput, proj.Key, taskCount)
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete project: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete project: %w", err)
+	}
+	return nil
+}
+
 // CycleRepository
 
 func (s *Store) CreateCycle(ctx context.Context, cycle domain.Cycle) (domain.Cycle, error) {
@@ -386,6 +451,61 @@ func (s *Store) CloseCycle(
 		Cycle:         cycle,
 		MigratedTasks: migrated,
 	}, nil
+}
+
+func (s *Store) UpdateCycle(ctx context.Context, cycle domain.Cycle) (domain.Cycle, error) {
+	if cycle.ID <= 0 {
+		return domain.Cycle{}, domain.ErrCycleNotFound
+	}
+	cycle.Name = strings.TrimSpace(cycle.Name)
+	if cycle.Status == "" {
+		existing, err := s.GetCycleByID(ctx, cycle.ID)
+		if err != nil {
+			return domain.Cycle{}, err
+		}
+		cycle.Status = existing.Status
+	}
+	if err := cycle.Validate(); err != nil {
+		return domain.Cycle{}, err
+	}
+
+	res, err := s.db.ExecContext(
+		ctx,
+		`UPDATE cycles SET name = ?, start_date = ?, end_date = ? WHERE id = ?`,
+		cycle.Name,
+		formatDate(cycle.StartDate),
+		formatDate(cycle.EndDate),
+		cycle.ID,
+	)
+	if err != nil {
+		return domain.Cycle{}, fmt.Errorf("update cycle: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return domain.Cycle{}, fmt.Errorf("read updated cycle rows: %w", err)
+	}
+	if affected == 0 {
+		return domain.Cycle{}, domain.ErrCycleNotFound
+	}
+	return s.GetCycleByID(ctx, cycle.ID)
+}
+
+func (s *Store) DeleteCycle(ctx context.Context, id int64) error {
+	if id <= 0 {
+		return domain.ErrCycleNotFound
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM cycles WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete cycle: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read deleted cycle rows: %w", err)
+	}
+	if affected == 0 {
+		return domain.ErrCycleNotFound
+	}
+	return nil
 }
 
 // TaskRepository
@@ -780,6 +900,24 @@ func (s *Store) UpdateTaskPriority(
 	}
 
 	return s.GetTaskByID(ctx, id)
+}
+
+func (s *Store) DeleteTask(ctx context.Context, id int64) error {
+	if id <= 0 {
+		return domain.ErrTaskNotFound
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete task: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read deleted task rows: %w", err)
+	}
+	if affected == 0 {
+		return domain.ErrTaskNotFound
+	}
+	return nil
 }
 
 // TimeEntryRepository

@@ -361,3 +361,78 @@ func TestProjectCycleAutoAssignAndManualLogs(t *testing.T) {
 		t.Fatalf("expected 0 entries after delete, got %+v err=%v", entries, err)
 	}
 }
+
+func TestMoveTaskAndCRUDServices(t *testing.T) {
+	ctx := context.Background()
+	taskSvc, timerSvc, projSvc, cycleSvc, nowPtr := newTestServices(t, time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC))
+
+	if _, err := projSvc.Create(ctx, "WEB", "Web v1"); err != nil {
+		t.Fatalf("create WEB: %v", err)
+	}
+	updatedProj, err := projSvc.Update(ctx, "web", "Web Platform")
+	if err != nil || updatedProj.Name != "Web Platform" {
+		t.Fatalf("update WEB: %+v err=%v", updatedProj, err)
+	}
+
+	c1, err := cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Sprint A", Active: true})
+	if err != nil {
+		t.Fatalf("create Sprint A: %v", err)
+	}
+	updatedC1, err := cycleSvc.Update(ctx, service.UpdateCycleInput{ID: c1.ID, Name: "Sprint Alpha"})
+	if err != nil || updatedC1.Name != "Sprint Alpha" {
+		t.Fatalf("update Sprint A: %+v err=%v", updatedC1, err)
+	}
+
+	task, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey: "WEB",
+		Title:      "Move me",
+		Status:     domain.StatusBacklog,
+		NoCycle:    true,
+	})
+	if err != nil {
+		t.Fatalf("create WEB-1: %v", err)
+	}
+
+	// Start timer then move task to done -> stops active timer too.
+	if _, err := timerSvc.StartTimer(ctx, task.Code, "working"); err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
+	*nowPtr = nowPtr.Add(15 * time.Minute)
+	doneStatus := domain.StatusDone
+	moved, err := taskSvc.MoveTask(ctx, service.MoveTaskInput{
+		Ref:     task.Code,
+		Status:  &doneStatus,
+		CycleID: &c1.ID,
+	})
+	if err != nil {
+		t.Fatalf("move task: %v", err)
+	}
+	if moved.Status != domain.StatusDone || moved.CycleID == nil || *moved.CycleID != c1.ID || moved.CompletedAt == nil {
+		t.Fatalf("unexpected moved task: %+v", moved)
+	}
+	if st, err := timerSvc.Status(ctx); err != nil || st.Active {
+		t.Fatalf("expected active timer stopped after moving to done, got %+v err=%v", st, err)
+	}
+
+	// Clear cycle and move back to todo.
+	todoStatus := domain.StatusTodo
+	movedBack, err := taskSvc.MoveTask(ctx, service.MoveTaskInput{
+		Ref:        task.Code,
+		Status:     &todoStatus,
+		ClearCycle: true,
+	})
+	if err != nil || movedBack.CycleID != nil || movedBack.Status != domain.StatusTodo {
+		t.Fatalf("unexpected move back: %+v err=%v", movedBack, err)
+	}
+
+	// Delete task -> then delete project and cycle cleanly.
+	if err := taskSvc.DeleteTask(ctx, task.Code); err != nil {
+		t.Fatalf("delete task: %v", err)
+	}
+	if err := projSvc.Delete(ctx, "WEB"); err != nil {
+		t.Fatalf("delete project: %v", err)
+	}
+	if err := cycleSvc.Delete(ctx, c1.ID); err != nil {
+		t.Fatalf("delete cycle: %v", err)
+	}
+}

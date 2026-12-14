@@ -47,6 +47,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 	projectSvc := service.NewProjectService(store, service.WithProjectClock(clock))
 	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock))
 	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(loc))
+	reviewSvc := service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(loc))
 
 	m := NewModel(context.Background(), Config{
 		TaskSvc:          taskSvc,
@@ -54,6 +55,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		ProjectSvc:       projectSvc,
 		CycleSvc:         cycleSvc,
 		ReportSvc:        reportSvc,
+		ReviewSvc:        reviewSvc,
 		PomodoroDuration: 25 * time.Minute,
 		BreakDuration:    5 * time.Minute,
 		Clock:            clock,
@@ -666,5 +668,158 @@ func TestTUIPomodoroAndDailyReview(t *testing.T) {
 	m, _ = sendKey(t, m, tea.KeyEsc)
 	if m.ReviewOpen() {
 		t.Fatal("expected Esc to close Daily Review")
+	}
+}
+
+func TestTUITableAndViewportScrolling(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := env.model
+
+	// Create 20 tasks with long descriptions and multiple entries on CORE-1.
+	var longDesc strings.Builder
+	for i := 1; i <= 20; i++ {
+		title := "Task item"
+		if i == 1 {
+			for l := 1; l <= 25; l++ {
+				longDesc.WriteString("Line of detailed description for viewport scrolling test.\n")
+			}
+		}
+		created, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+			Title:       title,
+			Description: longDesc.String(),
+			Status:      domain.StatusTodo,
+		})
+		if err != nil {
+			t.Fatalf("create task %d: %v", i, err)
+		}
+		if i <= 10 {
+			if _, err := env.timerSvc.CreateManualTimeEntry(ctx, created.Code, 15*time.Minute, "work"); err != nil {
+				t.Fatalf("create entry %d: %v", i, err)
+			}
+		}
+		longDesc.Reset()
+	}
+
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Shrink terminal height to 16 so table and viewports require scrolling.
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 90, Height: 16})
+	m = next.(Model)
+
+	if sel, ok := m.SelectedTask(); !ok || sel.Code != "CORE-1" {
+		t.Fatalf("expected CORE-1 initially selected, got %+v", sel)
+	}
+
+	// PageDown on bubbles/table moves past visible rows.
+	m, _ = sendKey(t, m, tea.KeyPgDown)
+	if sel, ok := m.SelectedTask(); !ok || sel.Code == "CORE-1" {
+		t.Fatalf("expected PageDown to advance selection in bubbles/table, got %+v", sel)
+	}
+	m, _ = sendKey(t, m, tea.KeyPgUp)
+	if sel, ok := m.SelectedTask(); !ok || sel.Code != "CORE-1" {
+		t.Fatalf("expected PageUp to return to CORE-1, got %+v", sel)
+	}
+
+	// Open detail view on CORE-1 and verify detailViewport scrolls with PgDown / PgUp.
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if m.detailViewport.TotalLineCount() <= m.detailViewport.VisibleLineCount() {
+		t.Fatalf("expected detail viewport content to exceed height: total=%d visible=%d", m.detailViewport.TotalLineCount(), m.detailViewport.VisibleLineCount())
+	}
+	if m.detailViewport.YOffset != 0 {
+		t.Fatalf("expected initial detail YOffset=0, got %d", m.detailViewport.YOffset)
+	}
+	m, _ = sendKey(t, m, tea.KeyPgDown)
+	if m.detailViewport.YOffset <= 0 {
+		t.Fatalf("expected detail viewport YOffset > 0 after PgDown, got %d", m.detailViewport.YOffset)
+	}
+	m, _ = sendKey(t, m, tea.KeyEsc)
+
+	// Open Daily Review and verify reviewViewport scrolls cleanly.
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'r')
+	m = runModelCmd(t, m, cmd)
+	if m.reviewViewport.TotalLineCount() <= m.reviewViewport.VisibleLineCount() {
+		t.Fatalf("expected review viewport content to exceed height: total=%d visible=%d", m.reviewViewport.TotalLineCount(), m.reviewViewport.VisibleLineCount())
+	}
+	m, _ = sendKey(t, m, tea.KeyPgDown)
+	if m.reviewViewport.YOffset <= 0 {
+		t.Fatalf("expected review viewport YOffset > 0 after PgDown, got %d", m.reviewViewport.YOffset)
+	}
+}
+
+func TestTUIDailyReviewInteractiveCarryOverAndClose(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := env.model
+
+	t1, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Active focus task", Status: domain.StatusTodo})
+	if err != nil {
+		t.Fatalf("create CORE-1: %v", err)
+	}
+	t2, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Postpone task", Status: domain.StatusTodo})
+	if err != nil {
+		t.Fatalf("create CORE-2: %v", err)
+	}
+	t3, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Finish now task", Status: domain.StatusTodo})
+	if err != nil {
+		t.Fatalf("create CORE-3: %v", err)
+	}
+	if _, err := env.timerSvc.StartTimer(ctx, t1.Code, "working"); err != nil {
+		t.Fatalf("start timer CORE-1: %v", err)
+	}
+	*env.now = env.now.Add(15 * time.Minute)
+
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Open Daily Review ('r').
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'r')
+	m = runModelCmd(t, m, cmd)
+
+	if !m.ReviewOpen() || len(m.ReviewPending()) != 3 {
+		t.Fatalf("expected 3 pending tasks in Daily Review, got open=%v pending=%d", m.ReviewOpen(), len(m.ReviewPending()))
+	}
+	if !strings.Contains(m.View(), "Timer activo en CORE-1") || !strings.Contains(m.View(), "[→ Mañana]") {
+		t.Fatalf("expected active timer warning and carry-over badge in Daily Review, got:\n%s", m.View())
+	}
+
+	// Keep CORE-1 (cursor 0) as carry_over; move down to CORE-2 and press 'b' (backlog); move down to CORE-3 and press 'd' (done).
+	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'b')
+	if m.ReviewAction(t2.ID) != service.ActionBacklog {
+		t.Fatalf("expected CORE-2 action=backlog, got %q", m.ReviewAction(t2.ID))
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'd')
+	if m.ReviewAction(t3.ID) != service.ActionDone {
+		t.Fatalf("expected CORE-3 action=done, got %q", m.ReviewAction(t3.ID))
+	}
+
+	// Close the workday with 'c'.
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'c')
+	m = runModelCmd(t, m, cmd)
+
+	if m.ReviewOpen() {
+		t.Fatal("expected Daily Review modal closed after 'c'")
+	}
+	if m.ActiveTimer().Active {
+		t.Fatalf("expected active timer stopped after closing day, got %+v", m.ActiveTimer())
+	}
+
+	got1, _ := env.taskSvc.GetTask(ctx, t1.Code)
+	got2, _ := env.taskSvc.GetTask(ctx, t2.Code)
+	got3, _ := env.taskSvc.GetTask(ctx, t3.Code)
+	if got1.Status != domain.StatusTodo {
+		t.Fatalf("expected CORE-1 carried over to todo, got %q", got1.Status)
+	}
+	if got2.Status != domain.StatusBacklog {
+		t.Fatalf("expected CORE-2 moved to backlog, got %q", got2.Status)
+	}
+	if got3.Status != domain.StatusDone {
+		t.Fatalf("expected CORE-3 marked done, got %q", got3.Status)
 	}
 }

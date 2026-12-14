@@ -24,6 +24,8 @@ func newCycleCmd(rt *appRuntime) *cobra.Command {
 		newCycleListCmd(rt),
 		newCycleActivateCmd(rt),
 		newCycleCloseCmd(rt),
+		newCycleUpdateCmd(rt),
+		newCycleDeleteCmd(rt),
 	)
 	return cmd
 }
@@ -216,4 +218,101 @@ func parsePositiveID(raw, label string) (int64, error) {
 		return 0, fmt.Errorf("%w: invalid %s %q", domain.ErrInvalidInput, label, raw)
 	}
 	return id, nil
+}
+
+func newCycleUpdateCmd(rt *appRuntime) *cobra.Command {
+	var (
+		name     string
+		startRaw string
+		endRaw   string
+	)
+
+	cmd := &cobra.Command{
+		Use:   "update <id>",
+		Short: "Update a cycle's name or dates",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := parsePositiveID(args[0], "cycle id")
+			if err != nil {
+				return err
+			}
+
+			flags := cmd.Flags()
+			if !flags.Changed("name") && !flags.Changed("start") && !flags.Changed("end") {
+				return fmt.Errorf("%w: specify at least one of --name, --start, or --end", domain.ErrInvalidInput)
+			}
+
+			var startDate, endDate time.Time
+			if flags.Changed("start") {
+				startDate, err = time.Parse(time.DateOnly, strings.TrimSpace(startRaw))
+				if err != nil {
+					return fmt.Errorf("%w: invalid --start date %q (expected YYYY-MM-DD)", domain.ErrInvalidInput, startRaw)
+				}
+			}
+			if flags.Changed("end") {
+				endDate, err = time.Parse(time.DateOnly, strings.TrimSpace(endRaw))
+				if err != nil {
+					return fmt.Errorf("%w: invalid --end date %q (expected YYYY-MM-DD)", domain.ErrInvalidInput, endRaw)
+				}
+			}
+
+			svcs, closeFn, err := rt.openServices(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = closeFn() }()
+
+			cycle, err := svcs.cycle.Update(cmd.Context(), service.UpdateCycleInput{
+				ID:        id,
+				Name:      name,
+				StartDate: startDate,
+				EndDate:   endDate,
+			})
+			if err != nil {
+				return err
+			}
+
+			_, err = fmt.Fprintf(
+				cmd.OutOrStdout(),
+				"Updated cycle %d: %s (%s..%s)\n",
+				cycle.ID,
+				cycle.Name,
+				cycle.StartDate.Format(time.DateOnly),
+				cycle.EndDate.Format(time.DateOnly),
+			)
+			return err
+		},
+	}
+
+	cmd.Flags().StringVar(&name, "name", "", "New cycle name")
+	cmd.Flags().StringVar(&startRaw, "start", "", "New start date (YYYY-MM-DD)")
+	cmd.Flags().StringVar(&endRaw, "end", "", "New end date (YYYY-MM-DD)")
+	return cmd
+}
+
+func newCycleDeleteCmd(rt *appRuntime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "delete <id>",
+		Short: "Delete a cycle (tasks in this cycle are unassigned)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := parsePositiveID(args[0], "cycle id")
+			if err != nil {
+				return err
+			}
+
+			svcs, closeFn, err := rt.openServices(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = closeFn() }()
+
+			if err := svcs.cycle.Delete(cmd.Context(), id); err != nil {
+				return err
+			}
+
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted cycle %d\n", id)
+			return err
+		},
+	}
 }

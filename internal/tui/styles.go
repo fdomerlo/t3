@@ -207,6 +207,28 @@ func renderStatusBadge(status domain.TaskStatus, compact bool, styles Styles) st
 	return st.Render(text)
 }
 
+func statusPlainText(status domain.TaskStatus, compact bool) string {
+	var icon, label string
+	switch status {
+	case domain.StatusBacklog:
+		icon, label = "○", "backlog"
+	case domain.StatusTodo:
+		icon, label = "○", "todo"
+	case domain.StatusInProgress:
+		icon, label = "◐", "in_progress"
+	case domain.StatusDone:
+		icon, label = "✓", "done"
+	case domain.StatusCanceled:
+		icon, label = "×", "canceled"
+	default:
+		icon, label = "?", string(status)
+	}
+	if compact {
+		return icon
+	}
+	return fmt.Sprintf("%-13s", icon+" "+label)
+}
+
 func renderPriorityBadge(priority domain.Priority, styles Styles) string {
 	switch priority {
 	case domain.PriorityNone:
@@ -221,6 +243,23 @@ func renderPriorityBadge(priority domain.Priority, styles Styles) string {
 		return styles.PriorityUrgent.Render("! urg ")
 	default:
 		return styles.Muted.Render(fmt.Sprintf("%-6s", priority.String()))
+	}
+}
+
+func priorityPlainText(priority domain.Priority) string {
+	switch priority {
+	case domain.PriorityNone:
+		return "· none"
+	case domain.PriorityLow:
+		return "↓ low "
+	case domain.PriorityMedium:
+		return "═ med "
+	case domain.PriorityHigh:
+		return "↑ high"
+	case domain.PriorityUrgent:
+		return "! urg "
+	default:
+		return fmt.Sprintf("%-6s", priority.String())
 	}
 }
 
