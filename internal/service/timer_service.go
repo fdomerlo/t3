@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -140,4 +141,62 @@ func (s *TimerService) TotalDuration(ctx context.Context, taskRef string) (time.
 
 func (s *TimerService) TotalDurations(ctx context.Context) (map[int64]time.Duration, error) {
 	return s.timers.TotalDurationsByTask(ctx, s.now().UTC())
+}
+
+func (s *TimerService) CreateManualTimeEntry(
+	ctx context.Context,
+	taskRef string,
+	duration time.Duration,
+	note string,
+) (domain.TimeEntry, error) {
+	if duration <= 0 {
+		return domain.TimeEntry{}, fmt.Errorf("%w: duration must be positive", domain.ErrInvalidInput)
+	}
+	task, err := resolveTaskRef(ctx, s.tasks, taskRef)
+	if err != nil {
+		return domain.TimeEntry{}, err
+	}
+
+	endedAt := s.now().UTC()
+	startedAt := endedAt.Add(-duration)
+	return s.timers.CreateManualTimeEntry(ctx, domain.TimeEntry{
+		TaskID:    task.ID,
+		StartedAt: startedAt,
+		EndedAt:   &endedAt,
+		Note:      strings.TrimSpace(note),
+	})
+}
+
+func (s *TimerService) UpdateTimeEntry(
+	ctx context.Context,
+	entryID int64,
+	duration time.Duration,
+	note string,
+) (domain.TimeEntry, error) {
+	if duration <= 0 {
+		return domain.TimeEntry{}, fmt.Errorf("%w: duration must be positive", domain.ErrInvalidInput)
+	}
+	existing, err := s.timers.GetTimeEntryByID(ctx, entryID)
+	if err != nil {
+		return domain.TimeEntry{}, err
+	}
+	if existing.EndedAt == nil {
+		return domain.TimeEntry{}, fmt.Errorf("%w: cannot edit active time entry; stop the timer first", domain.ErrInvalidInput)
+	}
+	if err := existing.Validate(); err != nil {
+		return domain.TimeEntry{}, err
+	}
+
+	newEnded := existing.StartedAt.UTC().Add(duration)
+	return s.timers.UpdateTimeEntry(ctx, domain.TimeEntry{
+		ID:        existing.ID,
+		TaskID:    existing.TaskID,
+		StartedAt: existing.StartedAt.UTC(),
+		EndedAt:   &newEnded,
+		Note:      strings.TrimSpace(note),
+	})
+}
+
+func (s *TimerService) DeleteTimeEntry(ctx context.Context, entryID int64) error {
+	return s.timers.DeleteTimeEntry(ctx, entryID)
 }

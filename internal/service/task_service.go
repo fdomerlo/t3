@@ -15,6 +15,7 @@ type TaskService struct {
 	projects domain.ProjectRepository
 	tasks    domain.TaskRepository
 	timers   domain.TimeEntryRepository
+	cycles   domain.CycleRepository
 	now      Clock
 }
 
@@ -24,6 +25,14 @@ func WithTaskClock(clock Clock) TaskOption {
 	return func(s *TaskService) {
 		if clock != nil {
 			s.now = clock
+		}
+	}
+}
+
+func WithCycleRepository(cycles domain.CycleRepository) TaskOption {
+	return func(s *TaskService) {
+		if cycles != nil {
+			s.cycles = cycles
 		}
 	}
 }
@@ -72,6 +81,7 @@ type CreateTaskInput struct {
 	Priority        domain.Priority
 	EstimateMinutes int
 	CycleID         *int64
+	NoCycle         bool
 }
 
 func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (domain.Task, error) {
@@ -99,6 +109,17 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (do
 		return domain.Task{}, err
 	}
 
+	cycleID := input.CycleID
+	if cycleID == nil && !input.NoCycle && status != domain.StatusBacklog && s.cycles != nil {
+		activeCycle, err := s.cycles.GetActiveCycle(ctx)
+		if err == nil {
+			id := activeCycle.ID
+			cycleID = &id
+		} else if !errors.Is(err, domain.ErrCycleNotFound) {
+			return domain.Task{}, err
+		}
+	}
+
 	now := s.now().UTC()
 	var completedAt *time.Time
 	if status == domain.StatusDone {
@@ -108,7 +129,7 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (do
 
 	task := domain.Task{
 		ProjectID:       project.ID,
-		CycleID:         input.CycleID,
+		CycleID:         cycleID,
 		Title:           title,
 		Description:     strings.TrimSpace(input.Description),
 		Status:          status,
@@ -200,6 +221,35 @@ func (s *TaskService) UpdateTaskPriority(ctx context.Context, ref string, priori
 		return domain.Task{}, err
 	}
 	return s.tasks.UpdateTaskPriority(ctx, task.ID, priority, s.now().UTC())
+}
+
+type UpdateTaskInput struct {
+	Ref             string
+	Title           string
+	Description     string
+	EstimateMinutes int
+	CycleID         *int64
+}
+
+func (s *TaskService) UpdateTask(ctx context.Context, input UpdateTaskInput) (domain.Task, error) {
+	title := strings.TrimSpace(input.Title)
+	if title == "" {
+		return domain.Task{}, fmt.Errorf("%w: task title is required", domain.ErrInvalidInput)
+	}
+	if input.EstimateMinutes < 0 {
+		return domain.Task{}, fmt.Errorf("%w: estimate_minutes cannot be negative", domain.ErrInvalidInput)
+	}
+	task, err := resolveTaskRef(ctx, s.tasks, input.Ref)
+	if err != nil {
+		return domain.Task{}, err
+	}
+
+	task.Title = title
+	task.Description = strings.TrimSpace(input.Description)
+	task.EstimateMinutes = input.EstimateMinutes
+	task.CycleID = input.CycleID
+	task.UpdatedAt = s.now().UTC()
+	return s.tasks.UpdateTask(ctx, task)
 }
 
 func resolveTaskRef(ctx context.Context, tasks domain.TaskRepository, ref string) (domain.Task, error) {

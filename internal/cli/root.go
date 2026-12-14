@@ -2,42 +2,62 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
 	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
 	"github.com/fdomerlo/tui-task-traker/internal/tui"
 )
 
-type TUIRunner func(ctx context.Context, taskSvc *service.TaskService, timerSvc *service.TimerService, out io.Writer) error
+type TUIRunner func(ctx context.Context, cfg tui.Config, out io.Writer) error
 
 type Options struct {
 	Clock     service.Clock
+	Location  *time.Location
 	TUIRunner TUIRunner
 }
 
 type appRuntime struct {
-	dbFlag    string
-	clock     service.Clock
-	tuiRunner TUIRunner
+	dbFlag      string
+	pomodoroDur time.Duration
+	breakDur    time.Duration
+	clock       service.Clock
+	location    *time.Location
+	tuiRunner   TUIRunner
 }
 
-func (r *appRuntime) openServices(ctx context.Context) (*service.TaskService, *service.TimerService, func() error, error) {
+type runtimeServices struct {
+	task    *service.TaskService
+	timer   *service.TimerService
+	project *service.ProjectService
+	cycle   *service.CycleService
+	report  *service.ReportService
+}
+
+func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() error, error) {
 	dbPath, err := sqlite.ResolveDBPath(r.dbFlag)
 	if err != nil {
-		return nil, nil, nil, err
+		return runtimeServices{}, nil, err
 	}
 
 	store, err := sqlite.Open(ctx, dbPath)
 	if err != nil {
-		return nil, nil, nil, err
+		return runtimeServices{}, nil, err
 	}
 
-	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(r.clock))
-	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(r.clock))
-	return taskSvc, timerSvc, store.Close, nil
+	svcs := runtimeServices{
+		task:    service.NewTaskService(store, store, store, service.WithTaskClock(r.clock), service.WithCycleRepository(store)),
+		timer:   service.NewTimerService(store, store, service.WithTimerClock(r.clock)),
+		project: service.NewProjectService(store, service.WithProjectClock(r.clock)),
+		cycle:   service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
+		report:  service.NewReportService(store, service.WithReportClock(r.clock), service.WithReportLocation(r.location)),
+	}
+	return svcs, store.Close, nil
 }
 
 func NewRootCmd(opts Options) *cobra.Command {
@@ -47,8 +67,11 @@ func NewRootCmd(opts Options) *cobra.Command {
 	}
 
 	rt := &appRuntime{
-		clock:     opts.Clock,
-		tuiRunner: runner,
+		pomodoroDur: tui.DefaultPomodoroDuration,
+		breakDur:    tui.DefaultBreakDuration,
+		clock:       opts.Clock,
+		location:    opts.Location,
+		tuiRunner:   runner,
 	}
 
 	rootCmd := &cobra.Command{
@@ -58,13 +81,31 @@ func NewRootCmd(opts Options) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			taskSvc, timerSvc, closeFn, err := rt.openServices(cmd.Context())
+			if rt.pomodoroDur <= 0 {
+				return fmt.Errorf("%w: --pomodoro must be positive", domain.ErrInvalidInput)
+			}
+			if rt.breakDur <= 0 {
+				return fmt.Errorf("%w: --break must be positive", domain.ErrInvalidInput)
+			}
+
+			svcs, closeFn, err := rt.openServices(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer func() { _ = closeFn() }()
 
-			return rt.tuiRunner(cmd.Context(), taskSvc, timerSvc, cmd.OutOrStdout())
+			cfg := tui.Config{
+				TaskSvc:          svcs.task,
+				TimerSvc:         svcs.timer,
+				ProjectSvc:       svcs.project,
+				CycleSvc:         svcs.cycle,
+				ReportSvc:        svcs.report,
+				PomodoroDuration: rt.pomodoroDur,
+				BreakDuration:    rt.breakDur,
+				Clock:            rt.clock,
+				Location:         rt.location,
+			}
+			return rt.tuiRunner(cmd.Context(), cfg, cmd.OutOrStdout())
 		},
 	}
 
@@ -74,6 +115,18 @@ func NewRootCmd(opts Options) *cobra.Command {
 		"",
 		"Path to SQLite database file (overrides T3_DB_PATH and XDG default)",
 	)
+	rootCmd.Flags().DurationVar(
+		&rt.pomodoroDur,
+		"pomodoro",
+		tui.DefaultPomodoroDuration,
+		"Pomodoro focus block duration",
+	)
+	rootCmd.Flags().DurationVar(
+		&rt.breakDur,
+		"break",
+		tui.DefaultBreakDuration,
+		"Pomodoro break duration",
+	)
 
 	rootCmd.AddCommand(
 		newAddCmd(rt),
@@ -82,6 +135,10 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newStopCmd(rt),
 		newStatusCmd(rt),
 		newDoneCmd(rt),
+		newProjectCmd(rt),
+		newCycleCmd(rt),
+		newLogCmd(rt),
+		newReportCmd(rt),
 	)
 
 	return rootCmd

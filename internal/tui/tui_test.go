@@ -14,7 +14,19 @@ import (
 	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
 )
 
-func setupTestTUI(t *testing.T, initial time.Time) (Model, *service.TaskService, *service.TimerService, *time.Time) {
+type testTUIEnv struct {
+	model      Model
+	taskSvc    *service.TaskService
+	timerSvc   *service.TimerService
+	projectSvc *service.ProjectService
+	cycleSvc   *service.CycleService
+	reportSvc  *service.ReportService
+	now        *time.Time
+	bellCount  *int
+	notifies   *[]string
+}
+
+func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 	t.Helper()
 	store, err := sqlite.Open(context.Background(), ":memory:")
 	if err != nil {
@@ -26,11 +38,40 @@ func setupTestTUI(t *testing.T, initial time.Time) (Model, *service.TaskService,
 
 	now := initial.UTC()
 	clock := func() time.Time { return now }
+	loc := time.FixedZone("ART", -3*3600)
+	bells := 0
+	var notifies []string
 
-	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock))
+	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store))
 	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(clock))
-	m := NewModel(context.Background(), taskSvc, timerSvc, WithClock(clock))
-	return m, taskSvc, timerSvc, &now
+	projectSvc := service.NewProjectService(store, service.WithProjectClock(clock))
+	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock))
+	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(loc))
+
+	m := NewModel(context.Background(), Config{
+		TaskSvc:          taskSvc,
+		TimerSvc:         timerSvc,
+		ProjectSvc:       projectSvc,
+		CycleSvc:         cycleSvc,
+		ReportSvc:        reportSvc,
+		PomodoroDuration: 25 * time.Minute,
+		BreakDuration:    5 * time.Minute,
+		Clock:            clock,
+		Location:         loc,
+		Bell:             func() { bells++ },
+		Notifier:         func(title, body string) { notifies = append(notifies, title+": "+body) },
+	})
+	return testTUIEnv{
+		model:      m,
+		taskSvc:    taskSvc,
+		timerSvc:   timerSvc,
+		projectSvc: projectSvc,
+		cycleSvc:   cycleSvc,
+		reportSvc:  reportSvc,
+		now:        &now,
+		bellCount:  &bells,
+		notifies:   &notifies,
+	}
 }
 
 func runModelCmd(t *testing.T, m Model, cmd tea.Cmd) Model {
@@ -88,7 +129,8 @@ func sendRunesAndExec(t *testing.T, m Model, text string) Model {
 func TestTUIFiltersNavigationAndSearch(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	m, taskSvc, _, _ := setupTestTUI(t, start)
+	env := setupTestTUI(t, start)
+	m, taskSvc := env.model, env.taskSvc
 
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Active Alpha", Status: domain.StatusTodo}); err != nil {
 		t.Fatalf("create CORE-1: %v", err)
@@ -174,7 +216,8 @@ func TestTUIFiltersNavigationAndSearch(t *testing.T) {
 func TestTUICreateTaskModal(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	m, taskSvc, _, _ := setupTestTUI(t, start)
+	env := setupTestTUI(t, start)
+	m, taskSvc := env.model, env.taskSvc
 	m = runModelCmd(t, m, m.RefreshCmd())
 
 	// Cancel with Esc does not create a task.
@@ -211,7 +254,8 @@ func TestTUICreateTaskModal(t *testing.T) {
 func TestTUITimerToggleTickAndQuitPreservesActiveTimer(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	m, taskSvc, timerSvc, now := setupTestTUI(t, start)
+	env := setupTestTUI(t, start)
+	m, taskSvc, timerSvc, now := env.model, env.taskSvc, env.timerSvc, env.now
 
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		Title:  "Escribir tests TUI",
@@ -283,7 +327,8 @@ func TestTUITimerToggleTickAndQuitPreservesActiveTimer(t *testing.T) {
 func TestTUIStatusPriorityDoneAndResize(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC)
-	m, taskSvc, _, _ := setupTestTUI(t, start)
+	env := setupTestTUI(t, start)
+	m, taskSvc := env.model, env.taskSvc
 
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		Title:    "Una tarea con un título sumamente largo para probar el truncamiento responsivo en terminales muy pequeñas",
@@ -368,5 +413,258 @@ func TestTUIStatusPriorityDoneAndResize(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestTUIProjectCycleContextAndDetailCRUD(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := env.model
+
+	if _, err := env.projectSvc.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create OPS: %v", err)
+	}
+	sprint1, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Sprint 1", Active: true})
+	if err != nil {
+		t.Fatalf("create Sprint 1: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey: "CORE",
+		Title:      "Core Sprint Task",
+	}); err != nil {
+		t.Fatalf("create CORE-1: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey: "OPS",
+		Title:      "Ops No-Cycle Task",
+		NoCycle:    true,
+	}); err != nil {
+		t.Fatalf("create OPS-1: %v", err)
+	}
+
+	m = runModelCmd(t, m, m.RefreshCmd())
+	view := m.View()
+	if !strings.Contains(view, "Proyecto: ALL") || !strings.Contains(view, "Ciclo: Sprint 1") {
+		t.Fatalf("expected project ALL and active cycle in header context, got:\n%s", view)
+	}
+
+	// 'P' cycles ALL -> CORE -> OPS -> ALL.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	if m.SelectedProjectKey() != "CORE" || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "CORE-1" {
+		t.Fatalf("expected CORE project filter, got key=%q tasks=%+v", m.SelectedProjectKey(), m.FilteredTasks())
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	if m.SelectedProjectKey() != "OPS" || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "OPS-1" {
+		t.Fatalf("expected OPS project filter, got key=%q tasks=%+v", m.SelectedProjectKey(), m.FilteredTasks())
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	if m.SelectedProjectKey() != "" || len(m.FilteredTasks()) != 2 {
+		t.Fatalf("expected ALL project filter, got key=%q len=%d", m.SelectedProjectKey(), len(m.FilteredTasks()))
+	}
+
+	// 'c' toggles active cycle filter -> shows only CORE-1.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'c')
+	if !m.FilterActiveCycle() || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "CORE-1" {
+		t.Fatalf("expected active cycle filter showing CORE-1, got active=%v tasks=%+v", m.FilterActiveCycle(), m.FilteredTasks())
+	}
+
+	// Open detail panel on CORE-1 with Enter in wide split view (120x32) and narrow view (80x24).
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
+	m = next.(Model)
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if !m.DetailOpen() || !m.isSplitView() {
+		t.Fatalf("expected split detail view open at 120x32")
+	}
+	splitView := m.View()
+	if !strings.Contains(splitView, " │ ") || !strings.Contains(splitView, "Time Entries (0)") {
+		t.Fatalf("expected split view separator and Time Entries section, got:\n%s", splitView)
+	}
+
+	// Edit task inside detail ('i'): update title, description, estimate.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'i')
+	m, _ = sendKey(t, m, tea.KeyCtrlU)
+	m = sendRunesAndExec(t, m, "Core Sprint Updated")
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m = sendRunesAndExec(t, m, "Full description text")
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m = sendRunesAndExec(t, m, "1h30m")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	dt, ok := m.DetailTask()
+	if !ok || dt.Title != "Core Sprint Updated" || dt.Description != "Full description text" || dt.EstimateMinutes != 90 || dt.CycleID == nil || *dt.CycleID != sprint1.ID {
+		t.Fatalf("unexpected edited detail task: %+v", dt)
+	}
+
+	// Add manual TimeEntry ('a'): duration 45m, note "pairing".
+	m, _ = sendKey(t, m, tea.KeyRunes, 'a')
+	m = sendRunesAndExec(t, m, "45m")
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m = sendRunesAndExec(t, m, "pairing")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	entries := m.DetailEntries()
+	if len(entries) != 1 || entries[0].Duration(start) != 45*time.Minute || entries[0].Note != "pairing" {
+		t.Fatalf("unexpected entries after manual add: %+v", entries)
+	}
+
+	// Edit existing TimeEntry ('e'): change duration to 1h and note to "deep pairing".
+	m, _ = sendKey(t, m, tea.KeyRunes, 'e')
+	m, _ = sendKey(t, m, tea.KeyCtrlU)
+	m = sendRunesAndExec(t, m, "1h")
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m, _ = sendKey(t, m, tea.KeyCtrlU)
+	m = sendRunesAndExec(t, m, "deep pairing")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	entries = m.DetailEntries()
+	if len(entries) != 1 || entries[0].Duration(start) != time.Hour || entries[0].Note != "deep pairing" {
+		t.Fatalf("unexpected entries after edit: %+v", entries)
+	}
+
+	// Resize to narrow (80x24): full-screen detail view without split separator.
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	if m.isSplitView() {
+		t.Fatal("expected non-split full detail view at 80x24")
+	}
+	narrowView := m.View()
+	if strings.Contains(narrowView, " │ ") || !strings.Contains(narrowView, "deep pairing") {
+		t.Fatalf("unexpected narrow detail view:\n%s", narrowView)
+	}
+
+	// Delete entry ('x'): 'n' cancels, then 'x' + 'y' deletes.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'x')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'n')
+	if len(m.DetailEntries()) != 1 {
+		t.Fatalf("expected delete canceled on 'n'")
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'x')
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'y')
+	m = runModelCmd(t, m, cmd)
+	if len(m.DetailEntries()) != 0 {
+		t.Fatalf("expected 0 entries after confirmed delete, got %+v", m.DetailEntries())
+	}
+
+	// Esc closes detail back to list.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.DetailOpen() {
+		t.Fatal("expected Esc to close detail view")
+	}
+}
+
+func TestTUIPomodoroAndDailyReview(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC) // 12:00 local ART
+	env := setupTestTUI(t, start)
+	m := env.model
+
+	if _, err := env.projectSvc.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create OPS: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey:      "CORE",
+		Title:           "Pomodoro focus task",
+		EstimateMinutes: 60,
+	}); err != nil {
+		t.Fatalf("create CORE-1: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey:      "OPS",
+		Title:           "Completed today task",
+		EstimateMinutes: 30,
+	}); err != nil {
+		t.Fatalf("create OPS-1: %v", err)
+	}
+	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, "OPS-1", 30*time.Minute, "done"); err != nil {
+		t.Fatalf("log OPS-1: %v", err)
+	}
+	if _, err := env.taskSvc.CompleteTask(ctx, "OPS-1"); err != nil {
+		t.Fatalf("complete OPS-1: %v", err)
+	}
+
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Enable Pomodoro with 'o'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'o')
+	if !m.PomodoroEnabled() || m.PomodoroPhase() != "focus" || m.PomodoroRemaining() != 25*time.Minute {
+		t.Fatalf("unexpected initial Pomodoro state: enabled=%v phase=%s rem=%v", m.PomodoroEnabled(), m.PomodoroPhase(), m.PomodoroRemaining())
+	}
+
+	// Without an active timer, focus countdown pauses on tick.
+	*env.now = env.now.Add(10 * time.Second)
+	next, _ := m.Update(tickMsg(*env.now))
+	m = next.(Model)
+	if m.PomodoroRemaining() != 25*time.Minute {
+		t.Fatalf("expected Pomodoro focus paused while timer idle, got %v", m.PomodoroRemaining())
+	}
+
+	// Start active timer on CORE-1 -> focus countdown ticks down.
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, 't')
+	m = runModelCmd(t, m, cmd)
+	if !m.ActiveTimer().Active {
+		t.Fatal("expected CORE-1 timer active")
+	}
+
+	*env.now = env.now.Add(5 * time.Minute)
+	next, _ = m.Update(tickMsg(*env.now))
+	m = next.(Model)
+	if m.PomodoroRemaining() != 20*time.Minute {
+		t.Fatalf("expected 20m remaining after 5m tick, got %v", m.PomodoroRemaining())
+	}
+	if !strings.Contains(m.View(), "🍅 FOCO 20:00") {
+		t.Fatalf("expected Pomodoro countdown in footer, got:\n%s", m.View())
+	}
+
+	// Advance remaining 20m -> completes focus block, transitions to break (5m), sets alert banner.
+	*env.now = env.now.Add(20 * time.Minute)
+	next, _ = m.Update(tickMsg(*env.now))
+	m = next.(Model)
+	if m.PomodoroPhase() != "break" || m.PomodoroRemaining() != 5*time.Minute {
+		t.Fatalf("expected break phase with 5m, got phase=%s rem=%v", m.PomodoroPhase(), m.PomodoroRemaining())
+	}
+	if !strings.Contains(m.PomodoroAlert(), "Bloque de foco completado") || !strings.Contains(m.View(), "☕ DESCANSO 05:00") {
+		t.Fatalf("expected focus completion alert and break badge in view, got:\n%s", m.View())
+	}
+
+	// Verify bell and desktop notifier hook.
+	_ = m.alertCmd("t3 Pomodoro", "Focus done")()
+	if *env.bellCount != 1 || len(*env.notifies) != 1 {
+		t.Fatalf("expected bell=1 and notifies=1, got bell=%d notifies=%v", *env.bellCount, *env.notifies)
+	}
+
+	// Advance 5m break -> transitions back to focus (25m).
+	*env.now = env.now.Add(5 * time.Minute)
+	next, _ = m.Update(tickMsg(*env.now))
+	m = next.(Model)
+	if m.PomodoroPhase() != "focus" || m.PomodoroRemaining() != 25*time.Minute {
+		t.Fatalf("expected focus phase after break, got phase=%s rem=%v", m.PomodoroPhase(), m.PomodoroRemaining())
+	}
+
+	// Open Daily Review ('r').
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'r')
+	m = runModelCmd(t, m, cmd)
+	if !m.ReviewOpen() || m.ReviewReport() == nil {
+		t.Fatalf("expected Daily Review open with loaded report")
+	}
+	revView := m.View()
+	if !strings.Contains(revView, "Resumen Diario") ||
+		!strings.Contains(revView, "01:00:00") ||
+		!strings.Contains(revView, "Tareas completadas hoy: 1") ||
+		!strings.Contains(revView, "OPS-1") ||
+		!strings.Contains(revView, "CORE") {
+		t.Fatalf("unexpected Daily Review view:\n%s", revView)
+	}
+
+	// Esc closes Daily Review.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.ReviewOpen() {
+		t.Fatal("expected Esc to close Daily Review")
 	}
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -14,6 +15,7 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 	var (
 		statusRaw  string
 		projectKey string
+		cycleRaw   string
 	)
 
 	cmd := &cobra.Command{
@@ -30,16 +32,38 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 				statusPtr = &parsed
 			}
 
-			taskSvc, _, closeFn, err := rt.openServices(cmd.Context())
+			svcs, closeFn, err := rt.openServices(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer func() { _ = closeFn() }()
 
-			tasks, err := taskSvc.ListTasks(cmd.Context(), domain.TaskFilter{
+			filter := domain.TaskFilter{
 				ProjectKey: projectKey,
 				Status:     statusPtr,
-			})
+			}
+
+			if c := strings.TrimSpace(cycleRaw); c != "" {
+				switch strings.ToLower(c) {
+				case "active":
+					activeCycle, err := svcs.cycle.GetActive(cmd.Context())
+					if err != nil {
+						return err
+					}
+					id := activeCycle.ID
+					filter.CycleID = &id
+				case "none":
+					filter.OnlyNoCycle = true
+				default:
+					id, err := strconv.ParseInt(c, 10, 64)
+					if err != nil || id <= 0 {
+						return fmt.Errorf("%w: invalid --cycle filter %q (use active, none, or cycle id)", domain.ErrInvalidInput, cycleRaw)
+					}
+					filter.CycleID = &id
+				}
+			}
+
+			tasks, err := svcs.task.ListTasks(cmd.Context(), filter)
 			if err != nil {
 				return err
 			}
@@ -49,16 +73,34 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 				return err
 			}
 
+			cycles, err := svcs.cycle.List(cmd.Context())
+			if err != nil {
+				return err
+			}
+			cycleNames := make(map[int64]string, len(cycles))
+			for _, cy := range cycles {
+				cycleNames[cy.ID] = cy.Name
+			}
+
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "CODE\tSTATUS\tPRIORITY\tEST\tTITLE")
+			_, _ = fmt.Fprintln(tw, "CODE\tSTATUS\tPRIORITY\tEST\tCYCLE\tTITLE")
 			for _, t := range tasks {
+				cycleLabel := "-"
+				if t.CycleID != nil {
+					if name, ok := cycleNames[*t.CycleID]; ok {
+						cycleLabel = name
+					} else {
+						cycleLabel = fmt.Sprintf("#%d", *t.CycleID)
+					}
+				}
 				_, _ = fmt.Fprintf(
 					tw,
-					"%s\t%s\t%s\t%s\t%s\n",
+					"%s\t%s\t%s\t%s\t%s\t%s\n",
 					t.Code,
 					t.Status,
 					t.Priority.String(),
 					FormatEstimate(t.EstimateMinutes),
+					cycleLabel,
 					t.Title,
 				)
 			}
@@ -68,6 +110,7 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 
 	cmd.Flags().StringVarP(&statusRaw, "status", "s", "", "Filter by status (backlog|todo|in_progress|done|canceled)")
 	cmd.Flags().StringVarP(&projectKey, "project", "p", "", "Filter by project key")
+	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Filter by cycle (active|<id>|none)")
 
 	return cmd
 }

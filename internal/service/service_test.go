@@ -11,7 +11,7 @@ import (
 	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
 )
 
-func newTestServices(t *testing.T, initialNow time.Time) (*service.TaskService, *service.TimerService, *time.Time) {
+func newTestServices(t *testing.T, initialNow time.Time) (*service.TaskService, *service.TimerService, *service.ProjectService, *service.CycleService, *time.Time) {
 	t.Helper()
 	store, err := sqlite.Open(context.Background(), ":memory:")
 	if err != nil {
@@ -24,15 +24,17 @@ func newTestServices(t *testing.T, initialNow time.Time) (*service.TaskService, 
 	now := initialNow.UTC()
 	clock := func() time.Time { return now }
 
-	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock))
+	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store))
 	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(clock))
-	return taskSvc, timerSvc, &now
+	projectSvc := service.NewProjectService(store, service.WithProjectClock(clock))
+	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock))
+	return taskSvc, timerSvc, projectSvc, cycleSvc, &now
 }
 
 func TestTaskServiceCreateAndStatusTransitions(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	taskSvc, timerSvc, now := newTestServices(t, start)
+	taskSvc, timerSvc, _, _, now := newTestServices(t, start)
 
 	// Invalid inputs.
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "   "}); !errors.Is(err, domain.ErrInvalidInput) {
@@ -118,7 +120,7 @@ func TestTaskServiceCreateAndStatusTransitions(t *testing.T) {
 func TestTimerServiceLifecycleAndExclusivity(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2026, 12, 14, 14, 0, 0, 0, time.UTC)
-	taskSvc, timerSvc, now := newTestServices(t, start)
+	taskSvc, timerSvc, _, _, now := newTestServices(t, start)
 
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "First task"}); err != nil {
 		t.Fatalf("create CORE-1: %v", err)
@@ -197,7 +199,7 @@ func TestTimerServiceLifecycleAndExclusivity(t *testing.T) {
 func TestTaskPriorityAndToggleTimer(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
-	taskSvc, timerSvc, now := newTestServices(t, start)
+	taskSvc, timerSvc, _, _, now := newTestServices(t, start)
 
 	t1, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "First"})
 	if err != nil {
@@ -259,5 +261,103 @@ func TestTaskPriorityAndToggleTimer(t *testing.T) {
 	}
 	if totals[t2.ID] != 2*time.Minute {
 		t.Fatalf("t2 total = %v, want 2m", totals[t2.ID])
+	}
+}
+
+func TestProjectCycleAutoAssignAndManualLogs(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
+	taskSvc, timerSvc, projectSvc, cycleSvc, _ := newTestServices(t, start)
+
+	ops, err := projectSvc.Create(ctx, "ops", "Operations")
+	if err != nil {
+		t.Fatalf("create OPS project: %v", err)
+	}
+	if ops.Key != "OPS" {
+		t.Fatalf("expected OPS key, got %q", ops.Key)
+	}
+
+	c1, err := cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Cycle 1", Active: true})
+	if err != nil {
+		t.Fatalf("create active Cycle 1: %v", err)
+	}
+	c2, err := cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Cycle 2", Active: false})
+	if err != nil {
+		t.Fatalf("create upcoming Cycle 2: %v", err)
+	}
+
+	// Non-backlog task auto-associates with active cycle.
+	todoTask, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey: "OPS",
+		Title:      "Deploy cluster",
+	})
+	if err != nil {
+		t.Fatalf("create OPS-1: %v", err)
+	}
+	if todoTask.CycleID == nil || *todoTask.CycleID != c1.ID {
+		t.Fatalf("expected OPS-1 auto-assigned to Cycle 1 (%d), got %v", c1.ID, todoTask.CycleID)
+	}
+
+	// Backlog task stays out of active cycle by default.
+	backlogTask, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey: "OPS",
+		Title:      "Future idea",
+		Status:     domain.StatusBacklog,
+	})
+	if err != nil {
+		t.Fatalf("create OPS-2: %v", err)
+	}
+	if backlogTask.CycleID != nil {
+		t.Fatalf("expected backlog task to have nil cycle_id, got %v", backlogTask.CycleID)
+	}
+
+	// Assign backlog task to Cycle 1, then close Cycle 1 migrating to Cycle 2.
+	if _, err := cycleSvc.AssignTask(ctx, backlogTask.Code, &c1.ID); err != nil {
+		t.Fatalf("assign OPS-2 to Cycle 1: %v", err)
+	}
+	outcome, err := cycleSvc.Close(ctx, c1.ID, &c2.ID)
+	if err != nil {
+		t.Fatalf("close Cycle 1: %v", err)
+	}
+	if outcome.MigratedTasks != 2 {
+		t.Fatalf("expected 2 migrated tasks, got %d", outcome.MigratedTasks)
+	}
+	if _, err := cycleSvc.Activate(ctx, c2.ID); err != nil {
+		t.Fatalf("activate Cycle 2: %v", err)
+	}
+
+	// UpdateTask edits title, description, estimate, and cycle.
+	editedTask, err := taskSvc.UpdateTask(ctx, service.UpdateTaskInput{
+		Ref:             todoTask.Code,
+		Title:           "Deploy k8s cluster",
+		Description:     "With monitoring",
+		EstimateMinutes: 120,
+		CycleID:         &c2.ID,
+	})
+	if err != nil {
+		t.Fatalf("update task: %v", err)
+	}
+	if editedTask.Title != "Deploy k8s cluster" || editedTask.EstimateMinutes != 120 {
+		t.Fatalf("unexpected edited task: %+v", editedTask)
+	}
+
+	// Manual TimeEntry create, edit, and delete.
+	entry, err := timerSvc.CreateManualTimeEntry(ctx, todoTask.Code, 45*time.Minute, "setup")
+	if err != nil {
+		t.Fatalf("create manual time entry: %v", err)
+	}
+	updatedEntry, err := timerSvc.UpdateTimeEntry(ctx, entry.ID, time.Hour, "setup + verify")
+	if err != nil {
+		t.Fatalf("update time entry: %v", err)
+	}
+	if updatedEntry.Duration(start) != time.Hour || updatedEntry.Note != "setup + verify" {
+		t.Fatalf("unexpected updated entry: %+v", updatedEntry)
+	}
+	if err := timerSvc.DeleteTimeEntry(ctx, entry.ID); err != nil {
+		t.Fatalf("delete time entry: %v", err)
+	}
+	entries, err := timerSvc.ListTimeEntries(ctx, todoTask.Code)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("expected 0 entries after delete, got %+v err=%v", entries, err)
 	}
 }

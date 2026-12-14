@@ -15,10 +15,14 @@ type Styles struct {
 	TabActive      lipgloss.Style
 	TabInactive    lipgloss.Style
 	HeaderMeta     lipgloss.Style
+	ContextPill    lipgloss.Style
+	ContextActive  lipgloss.Style
 	SearchBox      lipgloss.Style
 	ModalBox       lipgloss.Style
+	DetailBox      lipgloss.Style
 	ModalTitle     lipgloss.Style
 	ModalHint      lipgloss.Style
+	SectionTitle   lipgloss.Style
 	TableHeader    lipgloss.Style
 	RowNormal      lipgloss.Style
 	RowSelected    lipgloss.Style
@@ -30,6 +34,9 @@ type Styles struct {
 	FeedbackErr    lipgloss.Style
 	FooterActive   lipgloss.Style
 	FooterIdle     lipgloss.Style
+	PomodoroFocus  lipgloss.Style
+	PomodoroBreak  lipgloss.Style
+	PomodoroAlert  lipgloss.Style
 	Divider        lipgloss.Style
 
 	StatusBacklog    lipgloss.Style
@@ -70,6 +77,15 @@ func DefaultStyles() Styles {
 			Foreground(subtle),
 		HeaderMeta: lipgloss.NewStyle().
 			Foreground(subtle),
+		ContextPill: lipgloss.NewStyle().
+			Foreground(text).
+			Background(border).
+			Padding(0, 1),
+		ContextActive: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#FFFFFF")).
+			Background(blue).
+			Padding(0, 1),
 		SearchBox: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(accent).
@@ -78,11 +94,18 @@ func DefaultStyles() Styles {
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(accent).
 			Padding(0, 1),
+		DetailBox: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(border).
+			Padding(0, 1),
 		ModalTitle: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(accent),
 		ModalHint: lipgloss.NewStyle().
 			Foreground(subtle),
+		SectionTitle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(accent),
 		TableHeader: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(subtle),
@@ -113,6 +136,21 @@ func DefaultStyles() Styles {
 			Foreground(green),
 		FooterIdle: lipgloss.NewStyle().
 			Foreground(subtle),
+		PomodoroFocus: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#FFFFFF")).
+			Background(red).
+			Padding(0, 1),
+		PomodoroBreak: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#FFFFFF")).
+			Background(green).
+			Padding(0, 1),
+		PomodoroAlert: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#111827")).
+			Background(amber).
+			Padding(0, 1),
 		Divider: lipgloss.NewStyle().
 			Foreground(border),
 
@@ -197,6 +235,16 @@ func formatHMS(d time.Duration) string {
 	return fmt.Sprintf("%02d:%02d:%02d", hours, minutes, seconds)
 }
 
+func formatMMSS(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	totalSeconds := int64(d / time.Second)
+	minutes := totalSeconds / 60
+	seconds := totalSeconds % 60
+	return fmt.Sprintf("%02d:%02d", minutes, seconds)
+}
+
 func formatEstimate(minutes int) string {
 	if minutes <= 0 {
 		return "-"
@@ -246,4 +294,33 @@ func truncateText(s string, maxWidth int) string {
 	}
 	b.WriteRune('…')
 	return b.String()
+}
+
+func wrapText(s string, maxWidth int) []string {
+	if maxWidth <= 0 {
+		return nil
+	}
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return nil
+	}
+	var lines []string
+	for _, para := range strings.Split(trimmed, "\n") {
+		words := strings.Fields(para)
+		if len(words) == 0 {
+			lines = append(lines, "")
+			continue
+		}
+		cur := words[0]
+		for _, w := range words[1:] {
+			if lipgloss.Width(cur)+1+lipgloss.Width(w) <= maxWidth {
+				cur += " " + w
+			} else {
+				lines = append(lines, truncateText(cur, maxWidth))
+				cur = w
+			}
+		}
+		lines = append(lines, truncateText(cur, maxWidth))
+	}
+	return lines
 }

@@ -15,10 +15,11 @@ func (m Model) View() string {
 
 	var sections []string
 	sections = append(sections, m.renderHeader(w))
+	sections = append(sections, m.renderContextBar(w))
 
 	if m.mode == modeSearch {
 		sections = append(sections, m.styles.SearchBox.Width(maxInt(w-2, 18)).Render(m.searchInput.View()))
-	} else if m.searchQuery != "" {
+	} else if m.searchQuery != "" && !m.detailOpen {
 		pill := fmt.Sprintf("Filtro: %q  (Esc para limpiar)", m.searchQuery)
 		sections = append(sections, m.styles.Muted.Render(truncateText(pill, w)))
 	}
@@ -31,7 +32,32 @@ func (m Model) View() string {
 	}
 
 	sections = append(sections, m.styles.Divider.Render(strings.Repeat("─", w)))
-	sections = append(sections, m.renderTable(w))
+
+	switch {
+	case m.reviewOpen:
+		sections = append(sections, m.renderDailyReview(w))
+	case m.isSplitView():
+		leftW := (w * 52) / 100
+		if leftW < 44 {
+			leftW = 44
+		}
+		rightW := w - leftW - 3
+		if rightW < 36 {
+			rightW = 36
+		}
+		leftPane := lipgloss.NewStyle().Width(leftW).Render(m.renderTable(leftW))
+		rightPane := m.renderDetailPanel(rightW)
+		sep := m.styles.Divider.Render(" │ ")
+		sections = append(sections, lipgloss.JoinHorizontal(lipgloss.Top, leftPane, sep, rightPane))
+	case m.detailOpen:
+		sections = append(sections, m.renderDetailPanel(w))
+	default:
+		sections = append(sections, m.renderTable(w))
+	}
+
+	if m.pomodoroAlert != "" {
+		sections = append(sections, lipgloss.NewStyle().MaxWidth(w).Render(m.styles.PomodoroAlert.Render(truncateText(m.pomodoroAlert, maxInt(w-2, 10)))))
+	}
 
 	if m.feedback != "" {
 		msg := truncateText(m.feedback, w)
@@ -86,6 +112,37 @@ func (m Model) renderHeader(w int) string {
 	return lipgloss.NewStyle().MaxWidth(w).Render(line)
 }
 
+func (m Model) renderContextBar(w int) string {
+	projLabel := "ALL"
+	if m.selectedProjectKey != "" {
+		projLabel = m.selectedProjectKey
+	}
+	projPill := m.styles.ContextPill.Render("Proyecto: " + projLabel)
+	if m.selectedProjectKey != "" {
+		projPill = m.styles.ContextActive.Render("Proyecto: " + projLabel)
+	}
+
+	cycleLabel := "Sin ciclo activo"
+	if m.activeCycle != nil {
+		cycleLabel = m.activeCycle.Name
+		if m.filterActiveCycle {
+			cycleLabel += " [ON]"
+		}
+	}
+	var cyclePill string
+	if m.filterActiveCycle && m.activeCycle != nil {
+		cyclePill = m.styles.ContextActive.Render("Ciclo: " + cycleLabel)
+	} else {
+		cyclePill = m.styles.ContextPill.Render("Ciclo: " + cycleLabel)
+	}
+
+	line := projPill + " " + cyclePill
+	if w >= 72 {
+		line += "  " + m.styles.HeaderMeta.Render("(P proyecto · c ciclo · Enter/e detalle)")
+	}
+	return lipgloss.NewStyle().MaxWidth(w).Render(line)
+}
+
 func (m Model) renderTable(w int) string {
 	showPrio := w >= 68
 	showEst := w >= 80
@@ -114,7 +171,6 @@ func (m Model) renderTable(w int) string {
 		timeWidth   = 8
 	)
 
-	// Calculate fixed columns + spaces between columns.
 	fixed := markerWidth + 1 + codeWidth + 1 + statusWidth + 1
 	if showPrio {
 		fixed += prioWidth + 1
@@ -156,8 +212,8 @@ func (m Model) renderTable(w int) string {
 	rowsBudget := m.visibleTaskRows()
 	if len(m.filteredTasks) == 0 {
 		emptyMsg := "Sin tareas en esta vista. Pulsa 'n' para crear una."
-		if m.searchQuery != "" {
-			emptyMsg = "Sin coincidencias para la búsqueda. Pulsa 'Esc' para limpiar."
+		if m.searchQuery != "" || m.filterActiveCycle || m.selectedProjectKey != "" {
+			emptyMsg = "Sin tareas con los filtros actuales."
 		}
 		lines = append(lines, m.styles.EmptyState.Render(truncateText(emptyMsg, w)))
 		for i := 1; i < rowsBudget; i++ {
@@ -237,24 +293,244 @@ func (m Model) renderTable(w int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m Model) renderFooter(w int) string {
-	if !m.activeTimer.Active || m.activeTimer.Task == nil {
-		return m.styles.FooterIdle.Render(truncateText("○ Sin timer activo", w))
+func (m Model) renderDetailPanel(w int) string {
+	task, ok := m.DetailTask()
+	if !ok {
+		return m.styles.EmptyState.Render(truncateText("Selecciona una tarea para ver su detalle.", w))
 	}
 
-	code := m.activeTimer.Task.Code
-	elapsed := formatHMS(m.ActiveElapsed())
-	prefix := fmt.Sprintf("● %s — ", code)
-	suffix := fmt.Sprintf(" [%s]", elapsed)
-	availTitle := w - lipgloss.Width(prefix) - lipgloss.Width(suffix)
+	innerW := maxInt(w-4, 20)
+	var lines []string
 
-	var line string
-	if availTitle >= 4 {
-		line = prefix + truncateText(m.activeTimer.Task.Title, availTitle) + suffix
+	// Title header line.
+	header := fmt.Sprintf("%s  %s", m.styles.Code.Render(task.Code), m.styles.SectionTitle.Render(truncateText(task.Title, maxInt(innerW-len(task.Code)-2, 8))))
+	lines = append(lines, lipgloss.NewStyle().MaxWidth(innerW).Render(header))
+	lines = append(lines, m.styles.Muted.Render(truncateText(fmt.Sprintf("Proyecto: %s  ·  Ciclo: %s", m.projectName(task.ProjectID), m.cycleName(task.CycleID)), innerW)))
+
+	meta := fmt.Sprintf(
+		"%s  %s  Est: %s  Real: %s",
+		renderStatusBadge(task.Status, false, m.styles),
+		renderPriorityBadge(task.Priority, m.styles),
+		formatEstimate(task.EstimateMinutes),
+		formatHMS(m.TaskDuration(task.ID)),
+	)
+	lines = append(lines, lipgloss.NewStyle().MaxWidth(innerW).Render(meta))
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+
+	switch m.mode {
+	case modeEditTask:
+		lines = append(lines, m.renderEditTaskForm(innerW)...)
+	default:
+		lines = append(lines, m.styles.SectionTitle.Render("Descripción"))
+		descLines := wrapText(task.Description, innerW)
+		if len(descLines) == 0 {
+			lines = append(lines, m.styles.EmptyState.Render(truncateText("(Sin descripción)", innerW)))
+		} else {
+			for _, dl := range descLines {
+				lines = append(lines, dl)
+			}
+		}
+	}
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+	lines = append(lines, m.styles.SectionTitle.Render(fmt.Sprintf("Time Entries (%d)", len(m.detailEntries))))
+
+	switch m.mode {
+	case modeAddEntry, modeEditEntry:
+		lines = append(lines, m.renderEntryForm(innerW)...)
+	case modeConfirmDeleteEntry:
+		lines = append(lines, m.styles.FeedbackErr.Render(truncateText(fmt.Sprintf("¿Eliminar registro #%d? (y/Enter confirmar, n/Esc cancelar)", m.deletingEntryID), innerW)))
+	}
+
+	if len(m.detailEntries) == 0 {
+		lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin sesiones registradas. Pulsa 'a' para agregar.", innerW)))
 	} else {
-		line = truncateText(fmt.Sprintf("● %s [%s]", code, elapsed), w)
+		for idx, entry := range m.detailEntries {
+			cursor := "  "
+			if idx == m.detailEntryCursor {
+				cursor = "▶ "
+			}
+			ts := entry.StartedAt.Local().Format("2006-01-02 15:04")
+			durStr := formatHMS(entry.Duration(m.now))
+			statusSuffix := ""
+			if entry.IsActive() {
+				statusSuffix = " ● en curso"
+			}
+			noteStr := ""
+			if strings.TrimSpace(entry.Note) != "" {
+				noteStr = " — " + entry.Note
+			}
+			row := fmt.Sprintf("%s#%d %s [%s]%s%s", cursor, entry.ID, ts, durStr, statusSuffix, noteStr)
+			row = truncateText(row, innerW)
+			if idx == m.detailEntryCursor {
+				lines = append(lines, m.styles.RowSelected.Width(innerW).Render(row))
+			} else if entry.IsActive() {
+				lines = append(lines, m.styles.RowActiveTimer.Render(row))
+			} else {
+				lines = append(lines, m.styles.RowNormal.Render(row))
+			}
+		}
 	}
-	return m.styles.FooterActive.Render(line)
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+	hint := "i editar tarea · a log manual · e editar log · x borrar log · t timer · Esc volver"
+	lines = append(lines, m.styles.ModalHint.Render(truncateText(hint, innerW)))
+
+	content := strings.Join(lines, "\n")
+	return m.styles.DetailBox.Width(maxInt(w-2, 20)).Render(content)
+}
+
+func (m Model) renderEditTaskForm(innerW int) []string {
+	fieldLabel := func(idx int, label, value string) string {
+		prefix := "  "
+		if m.editFieldIdx == idx {
+			prefix = "▶ "
+		}
+		return truncateText(fmt.Sprintf("%s%s: %s", prefix, label, value), innerW)
+	}
+
+	cycleLabel := m.cycleName(m.editCycleID) + "  (←/→ cambiar)"
+	return []string{
+		m.styles.ModalTitle.Render("Editar tarea (Tab/↑↓ mover · Enter guardar · Esc cancelar)"),
+		fieldLabel(0, "Título", m.editTitleInput.View()),
+		fieldLabel(1, "Desc  ", m.editDescInput.View()),
+		fieldLabel(2, "Est   ", m.editEstInput.View()),
+		fieldLabel(3, "Ciclo ", cycleLabel),
+	}
+}
+
+func (m Model) renderEntryForm(innerW int) []string {
+	title := "Agregar registro manual"
+	if m.mode == modeEditEntry {
+		title = fmt.Sprintf("Editar registro #%d", m.editingEntryID)
+	}
+	durPrefix := "▶ "
+	notePrefix := "  "
+	if m.entryFieldIdx == 1 {
+		durPrefix = "  "
+		notePrefix = "▶ "
+	}
+	return []string{
+		m.styles.ModalTitle.Render(truncateText(title+" (Tab cambiar · Enter guardar · Esc cancelar)", innerW)),
+		truncateText(durPrefix+"Duración: "+m.entryDurInput.View(), innerW),
+		truncateText(notePrefix+"Nota    : "+m.entryNoteInput.View(), innerW),
+	}
+}
+
+func (m Model) renderDailyReview(w int) string {
+	innerW := maxInt(w-4, 24)
+	var lines []string
+
+	if m.reviewReport == nil {
+		lines = append(lines, m.styles.SectionTitle.Render("Resumen Diario"))
+		lines = append(lines, m.styles.EmptyState.Render("Cargando resumen de hoy..."))
+		lines = append(lines, m.styles.ModalHint.Render("Esc / r cerrar"))
+		return m.styles.DetailBox.Width(maxInt(w-2, 24)).Render(strings.Join(lines, "\n"))
+	}
+
+	rep := m.reviewReport
+	loc := rep.Location
+	if loc == nil {
+		loc = m.location
+	}
+	dateStr := rep.From.In(loc).Format("2006-01-02")
+
+	lines = append(lines, m.styles.SectionTitle.Render(truncateText(fmt.Sprintf("Resumen Diario — %s (%s)", dateStr, loc.String()), innerW)))
+	lines = append(lines, truncateText(
+		fmt.Sprintf("Tiempo total trabajado hoy: %s  ·  Tareas completadas hoy: %d", formatHMS(rep.TotalDuration), len(rep.CompletedTasks)),
+		innerW,
+	))
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+
+	lines = append(lines, m.styles.SectionTitle.Render("Desglose por proyecto"))
+	if len(rep.ByProject) == 0 {
+		lines = append(lines, m.styles.EmptyState.Render("Sin tiempo registrado hoy."))
+	} else {
+		for _, p := range rep.ByProject {
+			row := fmt.Sprintf("  %s (%s): %s · %d tarea(s)", p.ProjectKey, p.ProjectName, formatHMS(p.Duration), p.TaskCount)
+			lines = append(lines, truncateText(row, innerW))
+		}
+	}
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+	lines = append(lines, m.styles.SectionTitle.Render("Tareas completadas hoy"))
+	if len(rep.CompletedTasks) == 0 {
+		lines = append(lines, m.styles.EmptyState.Render("Ninguna tarea completada hoy."))
+	} else {
+		for _, t := range rep.CompletedTasks {
+			lines = append(lines, truncateText(fmt.Sprintf("  ✓ %s — %s", t.Code, t.Title), innerW))
+		}
+	}
+
+	if len(rep.ByTask) > 0 {
+		lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+		lines = append(lines, m.styles.SectionTitle.Render("Tareas trabajadas hoy (Est vs Real)"))
+		for _, bt := range rep.ByTask {
+			est := formatEstimate(bt.EstimateMinutes)
+			comp := "-"
+			if bt.HasEstimate {
+				comp = fmt.Sprintf("%.0f%%", bt.CompliancePercent)
+			}
+			row := fmt.Sprintf("  %s  est:%s  real:%s (%s)  %s", bt.Task.Code, est, formatHMS(bt.Duration), comp, bt.Task.Title)
+			lines = append(lines, truncateText(row, innerW))
+		}
+	}
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+	lines = append(lines, m.styles.ModalHint.Render(truncateText("Esc / r volver a la lista", innerW)))
+
+	return m.styles.DetailBox.Width(maxInt(w-2, 24)).Render(strings.Join(lines, "\n"))
+}
+
+func (m Model) renderFooter(w int) string {
+	var pomoBadge string
+	if m.pomodoroEnabled {
+		rem := formatMMSS(m.pomodoroRemaining)
+		if m.pomodoroPhase == pomodoroBreak {
+			pomoBadge = m.styles.PomodoroBreak.Render(fmt.Sprintf("☕ DESCANSO %s", rem))
+		} else if m.activeTimer.Active {
+			pomoBadge = m.styles.PomodoroFocus.Render(fmt.Sprintf("🍅 FOCO %s", rem))
+		} else {
+			pomoBadge = m.styles.PomodoroFocus.Render(fmt.Sprintf("🍅 FOCO %s (pausa)", rem))
+		}
+	}
+
+	var left string
+	pomoW := lipgloss.Width(pomoBadge)
+	availLeft := w
+	if pomoW > 0 {
+		availLeft = w - pomoW - 2
+	}
+	if availLeft < 10 {
+		availLeft = w
+	}
+
+	if !m.activeTimer.Active || m.activeTimer.Task == nil {
+		left = m.styles.FooterIdle.Render(truncateText("○ Sin timer activo", availLeft))
+	} else {
+		code := m.activeTimer.Task.Code
+		elapsed := formatHMS(m.ActiveElapsed())
+		prefix := fmt.Sprintf("● %s — ", code)
+		suffix := fmt.Sprintf(" [%s]", elapsed)
+		availTitle := availLeft - lipgloss.Width(prefix) - lipgloss.Width(suffix)
+
+		var line string
+		if availTitle >= 4 {
+			line = prefix + truncateText(m.activeTimer.Task.Title, availTitle) + suffix
+		} else {
+			line = truncateText(fmt.Sprintf("● %s [%s]", code, elapsed), availLeft)
+		}
+		left = m.styles.FooterActive.Render(line)
+	}
+
+	if pomoBadge == "" {
+		return left
+	}
+	if lipgloss.Width(left)+2+pomoW > w {
+		return lipgloss.NewStyle().MaxWidth(w).Render(pomoBadge + " " + left)
+	}
+	gap := strings.Repeat(" ", w-lipgloss.Width(left)-pomoW)
+	return left + gap + pomoBadge
 }
 
 func maxInt(a, b int) int {

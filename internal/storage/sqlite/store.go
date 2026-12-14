@@ -20,6 +20,7 @@ var (
 	_ domain.CycleRepository     = (*Store)(nil)
 	_ domain.TaskRepository      = (*Store)(nil)
 	_ domain.TimeEntryRepository = (*Store)(nil)
+	_ domain.ReportRepository    = (*Store)(nil)
 )
 
 type Store struct {
@@ -222,6 +223,9 @@ func (s *Store) CreateCycle(ctx context.Context, cycle domain.Cycle) (domain.Cyc
 		string(cycle.Status),
 	)
 	if err != nil {
+		if isUniqueViolation(err) {
+			return domain.Cycle{}, domain.ErrActiveCycleExists
+		}
 		return domain.Cycle{}, fmt.Errorf("insert cycle: %w", err)
 	}
 
@@ -235,6 +239,15 @@ func (s *Store) CreateCycle(ctx context.Context, cycle domain.Cycle) (domain.Cyc
 
 func (s *Store) GetCycleByID(ctx context.Context, id int64) (domain.Cycle, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT id, name, start_date, end_date, status FROM cycles WHERE id = ?`, id)
+	return scanCycle(row)
+}
+
+func (s *Store) GetActiveCycle(ctx context.Context) (domain.Cycle, error) {
+	row := s.db.QueryRowContext(
+		ctx,
+		`SELECT id, name, start_date, end_date, status FROM cycles WHERE status = ? LIMIT 1`,
+		string(domain.CycleStatusActive),
+	)
 	return scanCycle(row)
 }
 
@@ -257,6 +270,122 @@ func (s *Store) ListCycles(ctx context.Context) ([]domain.Cycle, error) {
 		return nil, fmt.Errorf("iterate cycles: %w", err)
 	}
 	return out, nil
+}
+
+func (s *Store) UpdateCycleStatus(ctx context.Context, id int64, status domain.CycleStatus) (domain.Cycle, error) {
+	if !status.Valid() {
+		return domain.Cycle{}, fmt.Errorf("%w: invalid cycle status %q", domain.ErrInvalidInput, status)
+	}
+
+	res, err := s.db.ExecContext(
+		ctx,
+		`UPDATE cycles SET status = ? WHERE id = ?`,
+		string(status),
+		id,
+	)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return domain.Cycle{}, domain.ErrActiveCycleExists
+		}
+		return domain.Cycle{}, fmt.Errorf("update cycle status: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return domain.Cycle{}, fmt.Errorf("read updated cycle rows: %w", err)
+	}
+	if affected == 0 {
+		return domain.Cycle{}, domain.ErrCycleNotFound
+	}
+	return s.GetCycleByID(ctx, id)
+}
+
+func (s *Store) CloseCycle(
+	ctx context.Context,
+	id int64,
+	nextCycleID *int64,
+	updatedAt time.Time,
+) (domain.CloseCycleOutcome, error) {
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	} else {
+		updatedAt = updatedAt.UTC()
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.CloseCycleOutcome{}, fmt.Errorf("begin close cycle tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	cycleRow := tx.QueryRowContext(
+		ctx,
+		`SELECT id, name, start_date, end_date, status FROM cycles WHERE id = ?`,
+		id,
+	)
+	cycle, err := scanCycle(cycleRow)
+	if err != nil {
+		return domain.CloseCycleOutcome{}, err
+	}
+
+	if nextCycleID != nil {
+		if *nextCycleID == id {
+			return domain.CloseCycleOutcome{}, fmt.Errorf("%w: next cycle cannot be the same as the cycle being closed", domain.ErrInvalidInput)
+		}
+		nextRow := tx.QueryRowContext(
+			ctx,
+			`SELECT id, name, start_date, end_date, status FROM cycles WHERE id = ?`,
+			*nextCycleID,
+		)
+		nextCycle, err := scanCycle(nextRow)
+		if err != nil {
+			return domain.CloseCycleOutcome{}, err
+		}
+		if nextCycle.Status == domain.CycleStatusClosed {
+			return domain.CloseCycleOutcome{}, fmt.Errorf("%w: cannot migrate tasks into a closed cycle", domain.ErrInvalidInput)
+		}
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE cycles SET status = ? WHERE id = ?`,
+		string(domain.CycleStatusClosed),
+		id,
+	); err != nil {
+		return domain.CloseCycleOutcome{}, fmt.Errorf("close cycle: %w", err)
+	}
+	cycle.Status = domain.CycleStatusClosed
+
+	var migrated int64
+	if nextCycleID != nil {
+		res, err := tx.ExecContext(
+			ctx,
+			`UPDATE tasks
+			 SET cycle_id = ?, updated_at = ?
+			 WHERE cycle_id = ? AND status IN (?, ?, ?)`,
+			*nextCycleID,
+			formatTime(updatedAt),
+			id,
+			string(domain.StatusBacklog),
+			string(domain.StatusTodo),
+			string(domain.StatusInProgress),
+		)
+		if err != nil {
+			return domain.CloseCycleOutcome{}, fmt.Errorf("migrate pending tasks on cycle close: %w", err)
+		}
+		migrated, err = res.RowsAffected()
+		if err != nil {
+			return domain.CloseCycleOutcome{}, fmt.Errorf("read migrated tasks count: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.CloseCycleOutcome{}, fmt.Errorf("commit close cycle: %w", err)
+	}
+
+	return domain.CloseCycleOutcome{
+		Cycle:         cycle,
+		MigratedTasks: migrated,
+	}, nil
 }
 
 // TaskRepository
@@ -427,6 +556,8 @@ func (s *Store) ListTasks(ctx context.Context, filter domain.TaskFilter) ([]doma
 	if filter.CycleID != nil {
 		query += ` AND t.cycle_id = ?`
 		args = append(args, *filter.CycleID)
+	} else if filter.OnlyNoCycle {
+		query += ` AND t.cycle_id IS NULL`
 	}
 	query += ` ORDER BY t.id ASC`
 
@@ -448,6 +579,127 @@ func (s *Store) ListTasks(ctx context.Context, filter domain.TaskFilter) ([]doma
 		return nil, fmt.Errorf("iterate tasks: %w", err)
 	}
 	return out, nil
+}
+
+func (s *Store) UpdateTask(ctx context.Context, task domain.Task) (domain.Task, error) {
+	task.Title = strings.TrimSpace(task.Title)
+	task.Description = strings.TrimSpace(task.Description)
+	if task.ID <= 0 {
+		return domain.Task{}, domain.ErrTaskNotFound
+	}
+	if task.Title == "" {
+		return domain.Task{}, fmt.Errorf("%w: task title is required", domain.ErrInvalidInput)
+	}
+	if task.EstimateMinutes < 0 {
+		return domain.Task{}, fmt.Errorf("%w: estimate_minutes cannot be negative", domain.ErrInvalidInput)
+	}
+
+	updatedAt := task.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	} else {
+		updatedAt = updatedAt.UTC()
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Task{}, fmt.Errorf("begin update task tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var taskExists int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id = ?`, task.ID).Scan(&taskExists); err != nil {
+		return domain.Task{}, fmt.Errorf("check task exists: %w", err)
+	}
+	if taskExists == 0 {
+		return domain.Task{}, domain.ErrTaskNotFound
+	}
+
+	var cycleVal any
+	if task.CycleID != nil {
+		var cycleExists int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM cycles WHERE id = ?`, *task.CycleID).Scan(&cycleExists); err != nil {
+			return domain.Task{}, fmt.Errorf("check cycle exists: %w", err)
+		}
+		if cycleExists == 0 {
+			return domain.Task{}, domain.ErrCycleNotFound
+		}
+		cycleVal = *task.CycleID
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE tasks
+		 SET title = ?, description = ?, estimate_minutes = ?, cycle_id = ?, updated_at = ?
+		 WHERE id = ?`,
+		task.Title,
+		task.Description,
+		task.EstimateMinutes,
+		cycleVal,
+		formatTime(updatedAt),
+		task.ID,
+	); err != nil {
+		return domain.Task{}, fmt.Errorf("update task: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.Task{}, fmt.Errorf("commit update task: %w", err)
+	}
+	return s.GetTaskByID(ctx, task.ID)
+}
+
+func (s *Store) AssignTaskToCycle(
+	ctx context.Context,
+	taskID int64,
+	cycleID *int64,
+	updatedAt time.Time,
+) (domain.Task, error) {
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	} else {
+		updatedAt = updatedAt.UTC()
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Task{}, fmt.Errorf("begin assign task to cycle tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var taskExists int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id = ?`, taskID).Scan(&taskExists); err != nil {
+		return domain.Task{}, fmt.Errorf("check task exists: %w", err)
+	}
+	if taskExists == 0 {
+		return domain.Task{}, domain.ErrTaskNotFound
+	}
+
+	var cycleVal any
+	if cycleID != nil {
+		var cycleExists int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM cycles WHERE id = ?`, *cycleID).Scan(&cycleExists); err != nil {
+			return domain.Task{}, fmt.Errorf("check cycle exists: %w", err)
+		}
+		if cycleExists == 0 {
+			return domain.Task{}, domain.ErrCycleNotFound
+		}
+		cycleVal = *cycleID
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE tasks SET cycle_id = ?, updated_at = ? WHERE id = ?`,
+		cycleVal,
+		formatTime(updatedAt),
+		taskID,
+	); err != nil {
+		return domain.Task{}, fmt.Errorf("assign task to cycle: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.Task{}, fmt.Errorf("commit assign task to cycle: %w", err)
+	}
+	return s.GetTaskByID(ctx, taskID)
 }
 
 func (s *Store) UpdateTaskStatus(
@@ -798,6 +1050,178 @@ func (s *Store) GetActiveTimer(ctx context.Context) (domain.ActiveTimer, error) 
 	}, nil
 }
 
+func (s *Store) GetTimeEntryByID(ctx context.Context, id int64) (domain.TimeEntry, error) {
+	if id <= 0 {
+		return domain.TimeEntry{}, domain.ErrTimeEntryNotFound
+	}
+	row := s.db.QueryRowContext(
+		ctx,
+		`SELECT id, task_id, started_at, ended_at, note
+		 FROM time_entries
+		 WHERE id = ?`,
+		id,
+	)
+	entry, err := scanTimeEntry(row)
+	if errors.Is(err, domain.ErrNoActiveTimer) {
+		return domain.TimeEntry{}, domain.ErrTimeEntryNotFound
+	}
+	return entry, err
+}
+
+func (s *Store) CreateManualTimeEntry(ctx context.Context, entry domain.TimeEntry) (domain.TimeEntry, error) {
+	if entry.EndedAt == nil || entry.EndedAt.IsZero() {
+		return domain.TimeEntry{}, fmt.Errorf("%w: manual time entry requires ended_at", domain.ErrInvalidInput)
+	}
+	entry.StartedAt = entry.StartedAt.UTC()
+	endedUTC := entry.EndedAt.UTC()
+	entry.EndedAt = &endedUTC
+	entry.Note = strings.TrimSpace(entry.Note)
+
+	if err := entry.Validate(); err != nil {
+		return domain.TimeEntry{}, err
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.TimeEntry{}, fmt.Errorf("begin create manual time entry tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var taskExists int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id = ?`, entry.TaskID).Scan(&taskExists); err != nil {
+		return domain.TimeEntry{}, fmt.Errorf("check task exists: %w", err)
+	}
+	if taskExists == 0 {
+		return domain.TimeEntry{}, domain.ErrTaskNotFound
+	}
+
+	res, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO time_entries (task_id, started_at, ended_at, note) VALUES (?, ?, ?, ?)`,
+		entry.TaskID,
+		formatTime(entry.StartedAt),
+		formatTime(*entry.EndedAt),
+		entry.Note,
+	)
+	if err != nil {
+		return domain.TimeEntry{}, fmt.Errorf("insert manual time entry: %w", err)
+	}
+
+	id, err := res.LastInsertId()
+	if err != nil {
+		return domain.TimeEntry{}, fmt.Errorf("read manual time entry id: %w", err)
+	}
+	entry.ID = id
+
+	if err := tx.Commit(); err != nil {
+		return domain.TimeEntry{}, fmt.Errorf("commit manual time entry: %w", err)
+	}
+	return entry, nil
+}
+
+func (s *Store) UpdateTimeEntry(ctx context.Context, entry domain.TimeEntry) (domain.TimeEntry, error) {
+	if entry.ID <= 0 {
+		return domain.TimeEntry{}, domain.ErrTimeEntryNotFound
+	}
+	if entry.EndedAt == nil || entry.EndedAt.IsZero() {
+		return domain.TimeEntry{}, fmt.Errorf("%w: ended_at is required when updating a time entry", domain.ErrInvalidInput)
+	}
+	entry.StartedAt = entry.StartedAt.UTC()
+	endedUTC := entry.EndedAt.UTC()
+	entry.EndedAt = &endedUTC
+	entry.Note = strings.TrimSpace(entry.Note)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.TimeEntry{}, fmt.Errorf("begin update time entry tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	row := tx.QueryRowContext(
+		ctx,
+		`SELECT id, task_id, started_at, ended_at, note
+		 FROM time_entries
+		 WHERE id = ?`,
+		entry.ID,
+	)
+	existing, err := scanTimeEntry(row)
+	if errors.Is(err, domain.ErrNoActiveTimer) {
+		return domain.TimeEntry{}, domain.ErrTimeEntryNotFound
+	}
+	if err != nil {
+		return domain.TimeEntry{}, err
+	}
+	if existing.EndedAt == nil {
+		return domain.TimeEntry{}, fmt.Errorf("%w: cannot modify active time entry; stop the timer first", domain.ErrInvalidInput)
+	}
+	if err := existing.Validate(); err != nil {
+		return domain.TimeEntry{}, fmt.Errorf("%w: existing time entry has invalid timestamps", err)
+	}
+
+	entry.TaskID = existing.TaskID
+	if err := entry.Validate(); err != nil {
+		return domain.TimeEntry{}, err
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE time_entries SET started_at = ?, ended_at = ?, note = ? WHERE id = ?`,
+		formatTime(entry.StartedAt),
+		formatTime(*entry.EndedAt),
+		entry.Note,
+		entry.ID,
+	); err != nil {
+		return domain.TimeEntry{}, fmt.Errorf("update time entry: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.TimeEntry{}, fmt.Errorf("commit update time entry: %w", err)
+	}
+	return entry, nil
+}
+
+func (s *Store) DeleteTimeEntry(ctx context.Context, id int64) error {
+	if id <= 0 {
+		return domain.ErrTimeEntryNotFound
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete time entry tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	row := tx.QueryRowContext(
+		ctx,
+		`SELECT id, task_id, started_at, ended_at, note
+		 FROM time_entries
+		 WHERE id = ?`,
+		id,
+	)
+	existing, err := scanTimeEntry(row)
+	if errors.Is(err, domain.ErrNoActiveTimer) {
+		return domain.ErrTimeEntryNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if existing.EndedAt == nil {
+		return fmt.Errorf("%w: cannot delete active time entry; stop the timer first", domain.ErrInvalidInput)
+	}
+	if err := existing.Validate(); err != nil {
+		return fmt.Errorf("%w: existing time entry has invalid timestamps", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM time_entries WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete time entry: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete time entry: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) ListTimeEntriesByTask(ctx context.Context, taskID int64) ([]domain.TimeEntry, error) {
 	rows, err := s.db.QueryContext(
 		ctx,
@@ -873,6 +1297,155 @@ func (s *Store) TotalDurationsByTask(ctx context.Context, now time.Time) (map[in
 		return nil, fmt.Errorf("iterate all time entries: %w", err)
 	}
 	return totals, nil
+}
+
+// ReportRepository
+
+func (s *Store) ListTimeEntriesInRange(ctx context.Context, filter domain.ReportFilter) ([]domain.ReportTimeRow, error) {
+	query := `
+		SELECT e.id, e.task_id, e.started_at, e.ended_at, e.note,
+		       t.id, t.project_id, t.cycle_id, t.code, t.title, t.description,
+		       t.status, t.priority, t.estimate_minutes, t.created_at, t.updated_at, t.completed_at,
+		       p.key, p.name
+		FROM time_entries e
+		JOIN tasks t ON t.id = e.task_id
+		JOIN projects p ON p.id = t.project_id
+		WHERE 1 = 1`
+	var args []any
+
+	if key := domain.NormalizeProjectKey(filter.ProjectKey); key != "" {
+		query += ` AND p.key = ?`
+		args = append(args, key)
+	}
+	if filter.CycleID != nil {
+		query += ` AND t.cycle_id = ?`
+		args = append(args, *filter.CycleID)
+	}
+	query += ` ORDER BY e.started_at ASC, e.id ASC`
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query report time entries: %w", err)
+	}
+	defer rows.Close()
+
+	hasFrom := !filter.From.IsZero()
+	hasTo := !filter.To.IsZero()
+	fromUTC := filter.From.UTC()
+	toUTC := filter.To.UTC()
+
+	var out []domain.ReportTimeRow
+	for rows.Next() {
+		var (
+			e            domain.TimeEntry
+			startedStr   string
+			endedStr     sql.NullString
+			t            domain.Task
+			cycleID      sql.NullInt64
+			statusStr    string
+			priorityInt  int
+			createdStr   string
+			updatedStr   string
+			completedStr sql.NullString
+			projKey      string
+			projName     string
+		)
+		if err := rows.Scan(
+			&e.ID, &e.TaskID, &startedStr, &endedStr, &e.Note,
+			&t.ID, &t.ProjectID, &cycleID, &t.Code, &t.Title, &t.Description,
+			&statusStr, &priorityInt, &t.EstimateMinutes, &createdStr, &updatedStr, &completedStr,
+			&projKey, &projName,
+		); err != nil {
+			return nil, fmt.Errorf("scan report time entry: %w", err)
+		}
+		e.StartedAt, err = parseTime(startedStr)
+		if err != nil {
+			return nil, fmt.Errorf("parse report entry started_at: %w", err)
+		}
+		if endedStr.Valid {
+			ended, err := parseTime(endedStr.String)
+			if err != nil {
+				return nil, fmt.Errorf("parse report entry ended_at: %w", err)
+			}
+			e.EndedAt = &ended
+		}
+		if err := populateTaskFields(&t, cycleID, statusStr, priorityInt, createdStr, updatedStr, completedStr); err != nil {
+			return nil, err
+		}
+
+		// Exact UTC time.Time overlap check avoids RFC3339Nano string ordering pitfalls.
+		if hasTo && !e.StartedAt.Before(toUTC) {
+			continue
+		}
+		if hasFrom && e.EndedAt != nil && !e.EndedAt.After(fromUTC) {
+			continue
+		}
+
+		out = append(out, domain.ReportTimeRow{
+			Entry:       e,
+			Task:        t,
+			ProjectKey:  projKey,
+			ProjectName: projName,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate report time entries: %w", err)
+	}
+	return out, nil
+}
+
+func (s *Store) ListCompletedTasksInRange(ctx context.Context, filter domain.ReportFilter) ([]domain.Task, error) {
+	query := `
+		SELECT t.id, t.project_id, t.cycle_id, t.code, t.title, t.description,
+		       t.status, t.priority, t.estimate_minutes, t.created_at, t.updated_at, t.completed_at
+		FROM tasks t
+		JOIN projects p ON p.id = t.project_id
+		WHERE t.status = ? AND t.completed_at IS NOT NULL`
+	args := []any{string(domain.StatusDone)}
+
+	if key := domain.NormalizeProjectKey(filter.ProjectKey); key != "" {
+		query += ` AND p.key = ?`
+		args = append(args, key)
+	}
+	if filter.CycleID != nil {
+		query += ` AND t.cycle_id = ?`
+		args = append(args, *filter.CycleID)
+	}
+	query += ` ORDER BY t.completed_at ASC, t.id ASC`
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query completed tasks in range: %w", err)
+	}
+	defer rows.Close()
+
+	hasFrom := !filter.From.IsZero()
+	hasTo := !filter.To.IsZero()
+	fromUTC := filter.From.UTC()
+	toUTC := filter.To.UTC()
+
+	var out []domain.Task
+	for rows.Next() {
+		task, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		if task.CompletedAt == nil {
+			continue
+		}
+		comp := task.CompletedAt.UTC()
+		if hasFrom && comp.Before(fromUTC) {
+			continue
+		}
+		if hasTo && !comp.Before(toUTC) {
+			continue
+		}
+		out = append(out, task)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate completed tasks in range: %w", err)
+	}
+	return out, nil
 }
 
 // Helpers & scanners

@@ -12,13 +12,13 @@ func newDoneCmd(rt *appRuntime) *cobra.Command {
 		Short: "Mark a task as done",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			taskSvc, _, closeFn, err := rt.openServices(cmd.Context())
+			svcs, closeFn, err := rt.openServices(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer func() { _ = closeFn() }()
 
-			task, err := taskSvc.CompleteTask(cmd.Context(), args[0])
+			task, err := svcs.task.CompleteTask(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}

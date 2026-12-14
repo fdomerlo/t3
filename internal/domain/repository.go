@@ -15,7 +15,10 @@ type ProjectRepository interface {
 type CycleRepository interface {
 	CreateCycle(ctx context.Context, cycle Cycle) (Cycle, error)
 	GetCycleByID(ctx context.Context, id int64) (Cycle, error)
+	GetActiveCycle(ctx context.Context) (Cycle, error)
 	ListCycles(ctx context.Context) ([]Cycle, error)
+	UpdateCycleStatus(ctx context.Context, id int64, status CycleStatus) (Cycle, error)
+	CloseCycle(ctx context.Context, id int64, nextCycleID *int64, updatedAt time.Time) (CloseCycleOutcome, error)
 }
 
 type TaskRepository interface {
@@ -23,8 +26,10 @@ type TaskRepository interface {
 	GetTaskByID(ctx context.Context, id int64) (Task, error)
 	GetTaskByCode(ctx context.Context, code string) (Task, error)
 	ListTasks(ctx context.Context, filter TaskFilter) ([]Task, error)
+	UpdateTask(ctx context.Context, task Task) (Task, error)
 	UpdateTaskStatus(ctx context.Context, id int64, status TaskStatus, updatedAt time.Time, completedAt *time.Time) (Task, error)
 	UpdateTaskPriority(ctx context.Context, id int64, priority Priority, updatedAt time.Time) (Task, error)
+	AssignTaskToCycle(ctx context.Context, taskID int64, cycleID *int64, updatedAt time.Time) (Task, error)
 }
 
 type TimeEntryRepository interface {
@@ -32,7 +37,16 @@ type TimeEntryRepository interface {
 	StopActiveTimer(ctx context.Context, now time.Time) (ActiveTimer, error)
 	StopActiveTimerForTask(ctx context.Context, taskID int64, now time.Time) (*TimeEntry, error)
 	GetActiveTimer(ctx context.Context) (ActiveTimer, error)
+	GetTimeEntryByID(ctx context.Context, id int64) (TimeEntry, error)
+	CreateManualTimeEntry(ctx context.Context, entry TimeEntry) (TimeEntry, error)
+	UpdateTimeEntry(ctx context.Context, entry TimeEntry) (TimeEntry, error)
+	DeleteTimeEntry(ctx context.Context, id int64) error
 	ListTimeEntriesByTask(ctx context.Context, taskID int64) ([]TimeEntry, error)
 	TotalDurationByTask(ctx context.Context, taskID int64, now time.Time) (time.Duration, error)
 	TotalDurationsByTask(ctx context.Context, now time.Time) (map[int64]time.Duration, error)
+}
+
+type ReportRepository interface {
+	ListTimeEntriesInRange(ctx context.Context, filter ReportFilter) ([]ReportTimeRow, error)
+	ListCompletedTasksInRange(ctx context.Context, filter ReportFilter) ([]Task, error)
 }

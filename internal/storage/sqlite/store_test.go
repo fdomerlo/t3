@@ -366,3 +366,258 @@ func TestUpdateTaskPriorityAndTotalDurationsByTask(t *testing.T) {
 		t.Fatalf("t2 total = %v, want 5m", totals[t2.ID])
 	}
 }
+
+func TestCyclesSingleActiveAndCloseMigration(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	// Verify migration 002 was applied.
+	var migCount int
+	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = '002_cycles_and_indexes.sql'`).Scan(&migCount); err != nil {
+		t.Fatalf("query schema_migrations: %v", err)
+	}
+	if migCount != 1 {
+		t.Fatalf("expected 002_cycles_and_indexes.sql applied once, got %d", migCount)
+	}
+
+	c1, err := store.CreateCycle(ctx, domain.Cycle{
+		Name:      "Sprint 1",
+		StartDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC),
+		Status:    domain.CycleStatusActive,
+	})
+	if err != nil {
+		t.Fatalf("create active cycle c1: %v", err)
+	}
+
+	// Second active cycle must be rejected by idx_cycles_single_active.
+	if _, err := store.CreateCycle(ctx, domain.Cycle{
+		Name:      "Sprint 2 Bad",
+		StartDate: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC),
+		Status:    domain.CycleStatusActive,
+	}); !errors.Is(err, domain.ErrActiveCycleExists) {
+		t.Fatalf("expected ErrActiveCycleExists creating second active cycle, got %v", err)
+	}
+
+	c2, err := store.CreateCycle(ctx, domain.Cycle{
+		Name:      "Sprint 2",
+		StartDate: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC),
+		Status:    domain.CycleStatusUpcoming,
+	})
+	if err != nil {
+		t.Fatalf("create upcoming cycle c2: %v", err)
+	}
+
+	// Activating c2 while c1 is active must also fail.
+	if _, err := store.UpdateCycleStatus(ctx, c2.ID, domain.CycleStatusActive); !errors.Is(err, domain.ErrActiveCycleExists) {
+		t.Fatalf("expected ErrActiveCycleExists activating c2, got %v", err)
+	}
+
+	active, err := store.GetActiveCycle(ctx)
+	if err != nil || active.ID != c1.ID {
+		t.Fatalf("expected c1 active, got %+v err=%v", active, err)
+	}
+
+	// Create tasks across all 5 statuses in c1.
+	core, err := store.GetProjectByKey(ctx, "CORE")
+	if err != nil {
+		t.Fatalf("get CORE: %v", err)
+	}
+	doneAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	createInC1 := func(title string, st domain.TaskStatus) domain.Task {
+		var comp *time.Time
+		if st == domain.StatusDone {
+			comp = &doneAt
+		}
+		tsk, err := store.CreateTask(ctx, domain.Task{
+			ProjectID:   core.ID,
+			CycleID:     &c1.ID,
+			Title:       title,
+			Status:      st,
+			CompletedAt: comp,
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", title, err)
+		}
+		return tsk
+	}
+
+	tBacklog := createInC1("Backlog item", domain.StatusBacklog)
+	tTodo := createInC1("Todo item", domain.StatusTodo)
+	tInProg := createInC1("In progress item", domain.StatusInProgress)
+	tDone := createInC1("Done item", domain.StatusDone)
+	tCanceled := createInC1("Canceled item", domain.StatusCanceled)
+
+	// Close c1 and migrate pending tasks to c2.
+	closeAt := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+	outcome, err := store.CloseCycle(ctx, c1.ID, &c2.ID, closeAt)
+	if err != nil {
+		t.Fatalf("close cycle c1: %v", err)
+	}
+	if outcome.Cycle.Status != domain.CycleStatusClosed {
+		t.Fatalf("expected c1 closed, got %q", outcome.Cycle.Status)
+	}
+	if outcome.MigratedTasks != 3 {
+		t.Fatalf("expected 3 migrated pending tasks, got %d", outcome.MigratedTasks)
+	}
+
+	// Verify backlog/todo/in_progress moved to c2, while done/canceled stayed in c1.
+	for _, id := range []int64{tBacklog.ID, tTodo.ID, tInProg.ID} {
+		got, err := store.GetTaskByID(ctx, id)
+		if err != nil {
+			t.Fatalf("get migrated task %d: %v", id, err)
+		}
+		if got.CycleID == nil || *got.CycleID != c2.ID {
+			t.Fatalf("expected task %d migrated to c2 (%d), got %v", id, c2.ID, got.CycleID)
+		}
+	}
+	for _, id := range []int64{tDone.ID, tCanceled.ID} {
+		got, err := store.GetTaskByID(ctx, id)
+		if err != nil {
+			t.Fatalf("get historical task %d: %v", id, err)
+		}
+		if got.CycleID == nil || *got.CycleID != c1.ID {
+			t.Fatalf("expected historical task %d to remain in c1 (%d), got %v", id, c1.ID, got.CycleID)
+		}
+	}
+
+	// Now c2 can be activated cleanly.
+	activated, err := store.UpdateCycleStatus(ctx, c2.ID, domain.CycleStatusActive)
+	if err != nil || activated.Status != domain.CycleStatusActive {
+		t.Fatalf("expected c2 activated, got %+v err=%v", activated, err)
+	}
+}
+
+func TestUpdateTaskAndTimeEntryCRUD(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	core, err := store.GetProjectByKey(ctx, "CORE")
+	if err != nil {
+		t.Fatalf("get CORE: %v", err)
+	}
+	c1, err := store.CreateCycle(ctx, domain.Cycle{
+		Name:      "Sprint 1",
+		StartDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC),
+		Status:    domain.CycleStatusActive,
+	})
+	if err != nil {
+		t.Fatalf("create cycle: %v", err)
+	}
+
+	task, err := store.CreateTask(ctx, domain.Task{
+		ProjectID: core.ID,
+		Title:     "Original title",
+		Status:    domain.StatusTodo,
+	})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	updated, err := store.UpdateTask(ctx, domain.Task{
+		ID:              task.ID,
+		Title:           "Updated title",
+		Description:     "Detailed description",
+		EstimateMinutes: 90,
+		CycleID:         &c1.ID,
+		UpdatedAt:       time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("update task: %v", err)
+	}
+	if updated.Title != "Updated title" || updated.Description != "Detailed description" || updated.EstimateMinutes != 90 || updated.CycleID == nil || *updated.CycleID != c1.ID {
+		t.Fatalf("unexpected updated task: %+v", updated)
+	}
+
+	// Manual TimeEntry CRUD.
+	s1 := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	e1 := s1.Add(45 * time.Minute)
+	manual, err := store.CreateManualTimeEntry(ctx, domain.TimeEntry{
+		TaskID:    task.ID,
+		StartedAt: s1,
+		EndedAt:   &e1,
+		Note:      "initial log",
+	})
+	if err != nil {
+		t.Fatalf("create manual time entry: %v", err)
+	}
+
+	// Reject ended_at < started_at on create and update.
+	badEnd := s1.Add(-5 * time.Minute)
+	if _, err := store.CreateManualTimeEntry(ctx, domain.TimeEntry{
+		TaskID:    task.ID,
+		StartedAt: s1,
+		EndedAt:   &badEnd,
+	}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for ended_at < started_at on create, got %v", err)
+	}
+	if _, err := store.UpdateTimeEntry(ctx, domain.TimeEntry{
+		ID:        manual.ID,
+		StartedAt: s1,
+		EndedAt:   &badEnd,
+	}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for ended_at < started_at on update, got %v", err)
+	}
+
+	// Valid update.
+	newEnd := s1.Add(time.Hour)
+	edited, err := store.UpdateTimeEntry(ctx, domain.TimeEntry{
+		ID:        manual.ID,
+		StartedAt: s1,
+		EndedAt:   &newEnd,
+		Note:      "revised log",
+	})
+	if err != nil {
+		t.Fatalf("update time entry: %v", err)
+	}
+	if edited.Duration(s1) != time.Hour || edited.Note != "revised log" {
+		t.Fatalf("unexpected edited entry: %+v", edited)
+	}
+
+	// Active timer entry cannot be modified or deleted directly.
+	activeOut, err := store.StartTimer(ctx, task.ID, "running", s1.Add(2*time.Hour))
+	if err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
+	activeEnd := activeOut.Entry.StartedAt.Add(10 * time.Minute)
+	if _, err := store.UpdateTimeEntry(ctx, domain.TimeEntry{
+		ID:        activeOut.Entry.ID,
+		StartedAt: activeOut.Entry.StartedAt,
+		EndedAt:   &activeEnd,
+	}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput modifying active entry, got %v", err)
+	}
+	if err := store.DeleteTimeEntry(ctx, activeOut.Entry.ID); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput deleting active entry, got %v", err)
+	}
+
+	// Entry with corrupted invalid timestamps in DB cannot be modified or deleted.
+	if _, err := store.DB().ExecContext(
+		ctx,
+		`INSERT INTO time_entries (task_id, started_at, ended_at, note) VALUES (?, ?, ?, ?)`,
+		task.ID,
+		s1.Add(time.Hour).Format(time.RFC3339Nano),
+		s1.Format(time.RFC3339Nano),
+		"corrupt",
+	); err != nil {
+		t.Fatalf("insert corrupt row: %v", err)
+	}
+	var corruptID int64
+	if err := store.DB().QueryRowContext(ctx, `SELECT id FROM time_entries WHERE note = 'corrupt'`).Scan(&corruptID); err != nil {
+		t.Fatalf("find corrupt row: %v", err)
+	}
+	if err := store.DeleteTimeEntry(ctx, corruptID); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput deleting corrupt timestamp row, got %v", err)
+	}
+
+	// Delete valid manual entry.
+	if err := store.DeleteTimeEntry(ctx, manual.ID); err != nil {
+		t.Fatalf("delete manual entry: %v", err)
+	}
+	if _, err := store.GetTimeEntryByID(ctx, manual.ID); !errors.Is(err, domain.ErrTimeEntryNotFound) {
+		t.Fatalf("expected ErrTimeEntryNotFound after delete, got %v", err)
+	}
+}

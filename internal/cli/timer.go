@@ -15,13 +15,13 @@ func newStartCmd(rt *appRuntime) *cobra.Command {
 		Short: "Start timer on a task",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, timerSvc, closeFn, err := rt.openServices(cmd.Context())
+			svcs, closeFn, err := rt.openServices(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer func() { _ = closeFn() }()
 
-			outcome, err := timerSvc.StartTimer(cmd.Context(), args[0], note)
+			outcome, err := svcs.timer.StartTimer(cmd.Context(), args[0], note)
 			if err != nil {
 				return err
 			}
@@ -50,13 +50,13 @@ func newStopCmd(rt *appRuntime) *cobra.Command {
 		Short: "Stop the active timer",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, timerSvc, closeFn, err := rt.openServices(cmd.Context())
+			svcs, closeFn, err := rt.openServices(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer func() { _ = closeFn() }()
 
-			stopped, err := timerSvc.StopTimer(cmd.Context())
+			stopped, err := svcs.timer.StopTimer(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -78,13 +78,13 @@ func newStatusCmd(rt *appRuntime) *cobra.Command {
 		Short: "Show active timer status for scripts and status bars",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, timerSvc, closeFn, err := rt.openServices(cmd.Context())
+			svcs, closeFn, err := rt.openServices(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer func() { _ = closeFn() }()
 
-			status, err := timerSvc.Status(cmd.Context())
+			status, err := svcs.timer.Status(cmd.Context())
 			if err != nil {
 				return err
 			}

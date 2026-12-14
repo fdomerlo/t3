@@ -45,14 +45,14 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 				}
 			}
 
-			taskSvc, _, closeFn, err := rt.openServices(cmd.Context())
+			svcs, closeFn, err := rt.openServices(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer func() { _ = closeFn() }()
 
 			title := strings.Join(args, " ")
-			task, err := taskSvc.CreateTask(cmd.Context(), service.CreateTaskInput{
+			task, err := svcs.task.CreateTask(cmd.Context(), service.CreateTaskInput{
 				ProjectKey:      projectKey,
 				Title:           title,
 				Description:     description,

@@ -12,7 +12,7 @@ const (
 	DefaultProjectName = "Default"
 )
 
-var projectKeyRegex = regexp.MustCompile(`^[A-Z][A-Z0-9_-]{0,15}$`)
+var projectKeyRegex = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,7}$`)
 
 // CycleStatus represents the lifecycle state of a Cycle.
 type CycleStatus string
@@ -278,9 +278,10 @@ func (e TimeEntry) Validate() error {
 }
 
 type TaskFilter struct {
-	ProjectKey string
-	Status     *TaskStatus
-	CycleID    *int64
+	ProjectKey  string
+	Status      *TaskStatus
+	CycleID     *int64
+	OnlyNoCycle bool
 }
 
 type ActiveTimer struct {
@@ -292,4 +293,23 @@ type StartTimerOutcome struct {
 	Entry         TimeEntry
 	Task          Task
 	PreviousEntry *TimeEntry
+}
+
+type CloseCycleOutcome struct {
+	Cycle         Cycle
+	MigratedTasks int64
+}
+
+type ReportFilter struct {
+	From       time.Time
+	To         time.Time
+	ProjectKey string
+	CycleID    *int64
+}
+
+type ReportTimeRow struct {
+	Entry       TimeEntry
+	Task        Task
+	ProjectKey  string
+	ProjectName string
 }

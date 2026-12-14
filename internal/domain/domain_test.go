@@ -100,8 +100,16 @@ func TestEntityValidation(t *testing.T) {
 	if err := (domain.Project{Key: "core", Name: "Core"}).Validate(); err != nil {
 		t.Fatalf("expected valid project, got %v", err)
 	}
-	if err := (domain.Project{Key: "1BAD", Name: "Bad"}).Validate(); !errors.Is(err, domain.ErrInvalidInput) {
-		t.Fatalf("expected invalid project key error, got %v", err)
+	if err := (domain.Project{Key: "AB", Name: "Short"}).Validate(); err != nil {
+		t.Fatalf("expected 2-char key valid, got %v", err)
+	}
+	if err := (domain.Project{Key: "A1234567", Name: "Eight"}).Validate(); err != nil {
+		t.Fatalf("expected 8-char alphanumeric key valid, got %v", err)
+	}
+	for _, badKey := range []string{"A", "ABCDEFGHI", "1BAD", "AB_CD", "AB-CD"} {
+		if err := (domain.Project{Key: badKey, Name: "Bad"}).Validate(); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Fatalf("expected invalid project key error for %q, got %v", badKey, err)
+		}
 	}
 	if err := (domain.Project{Key: "OPS", Name: "  "}).Validate(); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("expected invalid project name error, got %v", err)

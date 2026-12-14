@@ -1,0 +1,126 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
+)
+
+type CycleService struct {
+	cycles domain.CycleRepository
+	tasks  domain.TaskRepository
+	now    Clock
+}
+
+type CycleOption func(*CycleService)
+
+func WithCycleClock(clock Clock) CycleOption {
+	return func(s *CycleService) {
+		if clock != nil {
+			s.now = clock
+		}
+	}
+}
+
+func NewCycleService(cycles domain.CycleRepository, tasks domain.TaskRepository, opts ...CycleOption) *CycleService {
+	svc := &CycleService{
+		cycles: cycles,
+		tasks:  tasks,
+		now:    defaultClock,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(svc)
+		}
+	}
+	return svc
+}
+
+type CreateCycleInput struct {
+	Name      string
+	StartDate time.Time
+	EndDate   time.Time
+	Active    bool
+}
+
+func (s *CycleService) Create(ctx context.Context, input CreateCycleInput) (domain.Cycle, error) {
+	now := s.now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+
+	start := input.StartDate
+	if start.IsZero() {
+		start = today
+	} else {
+		start = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
+	}
+
+	end := input.EndDate
+	if end.IsZero() {
+		end = start.AddDate(0, 0, 14)
+	} else {
+		end = time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
+	}
+
+	status := domain.CycleStatusUpcoming
+	if input.Active {
+		status = domain.CycleStatusActive
+	}
+
+	cycle := domain.Cycle{
+		Name:      strings.TrimSpace(input.Name),
+		StartDate: start,
+		EndDate:   end,
+		Status:    status,
+	}
+	if err := cycle.Validate(); err != nil {
+		return domain.Cycle{}, err
+	}
+	return s.cycles.CreateCycle(ctx, cycle)
+}
+
+func (s *CycleService) List(ctx context.Context) ([]domain.Cycle, error) {
+	return s.cycles.ListCycles(ctx)
+}
+
+func (s *CycleService) GetActive(ctx context.Context) (domain.Cycle, error) {
+	return s.cycles.GetActiveCycle(ctx)
+}
+
+func (s *CycleService) GetByID(ctx context.Context, id int64) (domain.Cycle, error) {
+	return s.cycles.GetCycleByID(ctx, id)
+}
+
+func (s *CycleService) Activate(ctx context.Context, cycleID int64) (domain.Cycle, error) {
+	if cycleID <= 0 {
+		return domain.Cycle{}, domain.ErrCycleNotFound
+	}
+	cycle, err := s.cycles.GetCycleByID(ctx, cycleID)
+	if err != nil {
+		return domain.Cycle{}, err
+	}
+	if cycle.Status == domain.CycleStatusClosed {
+		return domain.Cycle{}, fmt.Errorf("%w: cannot activate a closed cycle", domain.ErrInvalidInput)
+	}
+	if cycle.Status == domain.CycleStatusActive {
+		return cycle, nil
+	}
+	return s.cycles.UpdateCycleStatus(ctx, cycleID, domain.CycleStatusActive)
+}
+
+func (s *CycleService) Close(ctx context.Context, cycleID int64, nextCycleID *int64) (domain.CloseCycleOutcome, error) {
+	if cycleID <= 0 {
+		return domain.CloseCycleOutcome{}, domain.ErrCycleNotFound
+	}
+	return s.cycles.CloseCycle(ctx, cycleID, nextCycleID, s.now().UTC())
+}
+
+func (s *CycleService) AssignTask(ctx context.Context, taskRef string, cycleID *int64) (domain.Task, error) {
+	task, err := resolveTaskRef(ctx, s.tasks, taskRef)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	return s.tasks.AssignTaskToCycle(ctx, task.ID, cycleID, s.now().UTC())
+}
