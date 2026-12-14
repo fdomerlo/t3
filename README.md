@@ -14,7 +14,7 @@ Local-first CLI, TUI, and MCP task & time tracker written in pure Go without CGO
 
 - **Agile Project & Cycle Management**: Multi-project support with correlative task codes (`CORE-1`, `OPS-4`), sprint/cycle lifecycle (`upcoming`, `active`, `closed`), and transactional cycle closing with automatic migration of open tasks (`--next`).
 - **Persistent Time Tracking**: SQLite-enforced single-active-timer invariant (starting a new timer atomically stops the previous one), manual retroactive time logs (`t3 log add`), and inline session editing in the TUI.
-- **Responsive Bubble Tea TUI**: Semantic-colored task table with over-estimate highlighting, pagination, and pill filter tabs (`Activas`, `Todas`, `Backlog`); Split View with active pane focus and live preview; quick-capture tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`), statusline footer, contextual help (`?`), Pomodoro timer (`--pomodoro`, `--break`), and interactive Daily Review (`r`).
+- **Responsive Bubble Tea TUI**: Semantic-colored task table with over-estimate highlighting, pagination, and pill filter tabs (`Activas`, `Todas`, `Backlog`); Split View with active pane focus and live preview; quick-capture tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`), statusline footer, contextual help (`?`), Pomodoro timer (`--pomodoro`, `--break`), interactive Daily Review (`r`), and in-TUI creation forms for cycles (`C`) and projects (`N`).
 - **Script-Friendly `--json` Outputs**: Single-line `t3 status --json` with `--warn-after` overdue session alerts for Waybar/tmux, plus structured `--json` output on `list`, `report`, `review`, `import`, and `version`.
 - **Safe Backups & Remote Sync**: Hot, consistent single-file SQLite snapshots via `VACUUM INTO` (`t3 snapshot`) with integrity verification and `rclone` sync (`t3 sync push` / `pull`).
 - **Native MCP Stdio Server**: Zero-dependency JSON-RPC 2.0 server (`t3 mcp`) exposing projects, tasks, status transitions, and timer controls to AI coding assistants.
@@ -54,6 +54,8 @@ Launch the interactive TUI with no subcommands (`t3`, optionally with `--pomodor
 
 ### Tasks & Projects
 
+From the TUI, press `N` to open the "Nuevo proyecto" form (key and name). The key is normalized to uppercase and must be 2-8 alphanumeric characters starting with a letter. You can also manage them from the CLI:
+
 ```bash
 # Create projects (2-8 uppercase alphanumeric characters; CORE is seeded automatically)
 t3 project add OPS "Operations"
@@ -76,12 +78,21 @@ t3 delete OPS-1
 
 ### Cycles / Sprints
 
+To **start a new cycle from the TUI**, press `C`: it opens the "Nuevo ciclo" form with name, start date (`YYYY-MM-DD`), end date, and the `Activar` and `Cerrar ciclo activo y migrar tareas` toggles (both enabled by default; when there is an active cycle, Enter creates the new cycle, closes the previous one while migrating its open tasks, and activates the new one). You can also do it from the CLI:
+
 ```bash
-t3 cycle add "Sprint 1" --start 2026-12-01 --end 2026-12-14 --active
-t3 cycle list
+# 1. Create the cycle. Without --start/--end it defaults to today .. today+14 days.
 t3 cycle add "Sprint 2" --start 2026-12-15 --end 2026-12-28
+
+# 2. Close the previous cycle, migrating its open tasks to the new one.
 t3 cycle close 1 --next 2
+
+# 3. Activate the new cycle (or create it directly with --active).
+t3 cycle activate 2
+t3 cycle list   # verify status: upcoming | active | closed
 ```
+
+`t3 cycle close 1 --next 2` moves `backlog`, `todo`, and `in_progress` tasks to cycle 2 while leaving `done`/`canceled` tasks untouched. Only one cycle can be `active` at a time; new tasks join it automatically unless they are backlog tasks.
 
 ### Time Tracking, Reports & Daily Review
 
@@ -145,6 +156,8 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `c` | Toggle active cycle filter |
 | `/` | Search by code, title, or status |
 | `n` | Create a new task inline (supports `@PROJ`, `!priority`, `~estimate`, `#status` tokens) |
+| `C` | Create a new cycle (name, dates, activate, and close/migrate the active cycle) |
+| `N` | Create a new project (2-8 character key and name) |
 | `x` / `Del` | Delete selected task (with confirmation) |
 | `Enter` / `e` | Open task detail panel |
 | `←` / `h`, `→` / `l` | Switch focus between task list and detail pane in Split View |

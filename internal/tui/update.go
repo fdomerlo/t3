@@ -243,7 +243,7 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 			cycles:        cycles,
 			activeCycle:   activeCycle,
 			tasks:         tasks,
-			active:       active,
+			active:        active,
 			totals:        totals,
 			detailEntries: entries,
 			loadedAt:      m.currentTime(),
@@ -394,6 +394,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.editTitleInput.Width = detailInputW
 		m.editDescInput.Width = detailInputW
 		m.entryNoteInput.Width = detailInputW
+		m.cycleNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
+		m.projectNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.adjustScroll()
 		m.syncWidgets()
 		if m.detailOpen {
@@ -549,6 +551,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateConfirmDeleteMode(msg)
 		case modeConfirmDeleteTask:
 			return m.updateConfirmDeleteTaskMode(msg)
+		case modeNewCycle:
+			return m.updateNewCycleMode(msg)
+		case modeNewProject:
+			return m.updateNewProjectMode(msg)
 		default:
 			if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
 				return m.updateDetailBrowseMode(msg)
@@ -672,6 +678,276 @@ func (m Model) updateNewTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.newTaskInput, cmd = m.newTaskInput.Update(msg)
 	return m, cmd
+}
+
+func (m *Model) startNewCycleForm() {
+	m.mode = modeNewCycle
+	m.cycleFieldIdx = 0
+	today := m.currentTime().UTC()
+	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+	m.cycleNameInput.SetValue("")
+	m.cycleNameInput.CursorEnd()
+	m.cycleStartInput.SetValue(today.Format(time.DateOnly))
+	m.cycleStartInput.CursorEnd()
+	m.cycleEndInput.SetValue(today.AddDate(0, 0, 14).Format(time.DateOnly))
+	m.cycleEndInput.CursorEnd()
+	m.cycleActivate = true
+	m.cycleCloseActive = m.activeCycle != nil
+	m.focusNewCycleField(0)
+}
+
+func (m *Model) focusNewCycleField(idx int) {
+	m.cycleFieldIdx = idx
+	if idx == 0 {
+		m.cycleNameInput.Focus()
+	} else {
+		m.cycleNameInput.Blur()
+	}
+	if idx == 1 {
+		m.cycleStartInput.Focus()
+	} else {
+		m.cycleStartInput.Blur()
+	}
+	if idx == 2 {
+		m.cycleEndInput.Focus()
+	} else {
+		m.cycleEndInput.Blur()
+	}
+}
+
+func (m Model) cycleFieldCount() int {
+	if m.activeCycle != nil {
+		return 5
+	}
+	return 4
+}
+
+func (m Model) updateNewCycleMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	fieldCount := m.cycleFieldCount()
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.focusNewCycleField(-1)
+		m.syncWidgets()
+		return m, nil
+
+	case tea.KeyTab, tea.KeyDown:
+		m.focusNewCycleField((m.cycleFieldIdx + 1) % fieldCount)
+		m.syncWidgets()
+		return m, nil
+
+	case tea.KeyShiftTab, tea.KeyUp:
+		m.focusNewCycleField((m.cycleFieldIdx + fieldCount - 1) % fieldCount)
+		m.syncWidgets()
+		return m, nil
+
+	case tea.KeyLeft, tea.KeyRight, tea.KeySpace:
+		switch m.cycleFieldIdx {
+		case 3:
+			m.cycleActivate = !m.cycleActivate
+			m.syncWidgets()
+			return m, nil
+		case 4:
+			if m.activeCycle != nil {
+				m.cycleCloseActive = !m.cycleCloseActive
+			}
+			m.syncWidgets()
+			return m, nil
+		}
+
+	case tea.KeyEnter:
+		name := strings.TrimSpace(m.cycleNameInput.Value())
+		if name == "" {
+			m.setFeedback("El nombre del ciclo no puede estar vacío", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		start, err := parseCycleDate(m.cycleStartInput.Value())
+		if err != nil {
+			m.setFeedback(err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		end, err := parseCycleDate(m.cycleEndInput.Value())
+		if err != nil {
+			m.setFeedback(err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		if !start.IsZero() && !end.IsZero() && end.Before(start) {
+			m.setFeedback("La fecha de fin no puede ser anterior al inicio", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		if m.cycleActivate && m.activeCycle != nil && !m.cycleCloseActive {
+			m.setFeedback("Ya hay un ciclo activo: activa 'Cerrar ciclo activo' o desactiva 'Activar'", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		activate := m.cycleActivate
+		closeActive := m.cycleCloseActive && m.activeCycle != nil
+		m.mode = modeNormal
+		m.focusNewCycleField(-1)
+		m.syncWidgets()
+		return m, m.createCycleCmd(name, start, end, activate, closeActive)
+	}
+
+	if m.cycleFieldIdx >= 0 && m.cycleFieldIdx <= 2 {
+		var cmd tea.Cmd
+		switch m.cycleFieldIdx {
+		case 0:
+			m.cycleNameInput, cmd = m.cycleNameInput.Update(msg)
+		case 1:
+			m.cycleStartInput, cmd = m.cycleStartInput.Update(msg)
+		case 2:
+			m.cycleEndInput, cmd = m.cycleEndInput.Update(msg)
+		}
+		return m, cmd
+	}
+	return m, nil
+}
+
+func parseCycleDate(raw string) (time.Time, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.DateOnly, trimmed)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("fecha inválida %q (formato YYYY-MM-DD)", trimmed)
+	}
+	return t, nil
+}
+
+func (m Model) createCycleCmd(name string, start, end time.Time, activate, closeActive bool) tea.Cmd {
+	return func() tea.Msg {
+		if m.cycleSvc == nil {
+			return dataLoadedMsg{err: fmt.Errorf("cycle service not configured")}
+		}
+		var activeID int64
+		if ac, err := m.cycleSvc.GetActive(m.ctx); err == nil {
+			activeID = ac.ID
+		}
+		if activate && activeID > 0 && !closeActive {
+			return dataLoadedMsg{err: domain.ErrActiveCycleExists}
+		}
+		created, err := m.cycleSvc.Create(m.ctx, service.CreateCycleInput{
+			Name:      name,
+			StartDate: start,
+			EndDate:   end,
+		})
+		if err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		feedback := fmt.Sprintf("Ciclo creado: %s (%s..%s)", created.Name, created.StartDate.Format(time.DateOnly), created.EndDate.Format(time.DateOnly))
+		if closeActive && activeID > 0 && activeID != created.ID {
+			nextID := created.ID
+			outcome, err := m.cycleSvc.Close(m.ctx, activeID, &nextID)
+			if err != nil {
+				return dataLoadedMsg{err: err}
+			}
+			feedback += fmt.Sprintf(" · ciclo #%d cerrado (%d tareas migradas)", activeID, outcome.MigratedTasks)
+		}
+		if activate {
+			if _, err := m.cycleSvc.Activate(m.ctx, created.ID); err != nil {
+				return dataLoadedMsg{err: err}
+			}
+			feedback += " · activado"
+		}
+		return m.loadDataCmd(0, feedback)()
+	}
+}
+
+func (m *Model) startNewProjectForm() {
+	m.mode = modeNewProject
+	m.projectFieldIdx = 0
+	m.projectKeyInput.SetValue("")
+	m.projectKeyInput.CursorEnd()
+	m.projectNameInput.SetValue("")
+	m.projectNameInput.CursorEnd()
+	m.focusNewProjectField(0)
+}
+
+func (m *Model) focusNewProjectField(idx int) {
+	m.projectFieldIdx = idx
+	if idx == 0 {
+		m.projectKeyInput.Focus()
+	} else {
+		m.projectKeyInput.Blur()
+	}
+	if idx == 1 {
+		m.projectNameInput.Focus()
+	} else {
+		m.projectNameInput.Blur()
+	}
+}
+
+func (m Model) updateNewProjectMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	const fieldCount = 2
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.focusNewProjectField(-1)
+		m.syncWidgets()
+		return m, nil
+
+	case tea.KeyTab, tea.KeyDown:
+		m.focusNewProjectField((m.projectFieldIdx + 1) % fieldCount)
+		m.syncWidgets()
+		return m, nil
+
+	case tea.KeyShiftTab, tea.KeyUp:
+		m.focusNewProjectField((m.projectFieldIdx + fieldCount - 1) % fieldCount)
+		m.syncWidgets()
+		return m, nil
+
+	case tea.KeyEnter:
+		key := domain.NormalizeProjectKey(m.projectKeyInput.Value())
+		if key == "" {
+			m.setFeedback("La clave del proyecto no puede estar vacía", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		if len(key) < 2 || len(key) > 8 || key[0] < 'A' || key[0] > 'Z' {
+			m.setFeedback("Clave inválida: 2-8 caracteres, empieza con letra (A-Z, 0-9)", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		name := strings.TrimSpace(m.projectNameInput.Value())
+		if name == "" {
+			m.setFeedback("El nombre del proyecto no puede estar vacío", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.mode = modeNormal
+		m.focusNewProjectField(-1)
+		m.syncWidgets()
+		return m, m.createProjectCmd(key, name)
+	}
+
+	if m.projectFieldIdx >= 0 && m.projectFieldIdx <= 1 {
+		var cmd tea.Cmd
+		if m.projectFieldIdx == 0 {
+			m.projectKeyInput, cmd = m.projectKeyInput.Update(msg)
+		} else {
+			m.projectNameInput, cmd = m.projectNameInput.Update(msg)
+		}
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m Model) createProjectCmd(key, name string) tea.Cmd {
+	return func() tea.Msg {
+		if m.projectSvc == nil {
+			return dataLoadedMsg{err: fmt.Errorf("project service not configured")}
+		}
+		project, err := m.projectSvc.Create(m.ctx, key, name)
+		if err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		return m.loadDataCmd(0, fmt.Sprintf("Proyecto creado: %s (%s)", project.Key, project.Name))()
+	}
 }
 
 func (m Model) updateSearchMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -1294,6 +1570,16 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd := m.newTaskInput.Focus()
 		m.syncWidgets()
 		return m, cmd
+
+	case key.Matches(msg, m.keys.NewCycle):
+		m.startNewCycleForm()
+		m.syncWidgets()
+		return m, nil
+
+	case key.Matches(msg, m.keys.NewProject):
+		m.startNewProjectForm()
+		m.syncWidgets()
+		return m, nil
 
 	case key.Matches(msg, m.keys.DeleteTask):
 		task, ok := m.SelectedTask()

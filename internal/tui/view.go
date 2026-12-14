@@ -19,6 +19,7 @@ func (m Model) View() string {
 
 	var sections []string
 	sections = append(sections, m.renderHeader(w))
+	sections = append(sections, "")
 	sections = append(sections, m.renderContextBar(w))
 
 	if m.mode == modeSearch {
@@ -29,10 +30,17 @@ func (m Model) View() string {
 	}
 
 	if m.mode == modeNewTask {
+		modalInner := maxInt(w-6, 16)
 		modalContent := m.styles.ModalTitle.Render("Nueva tarea") + "\n" +
 			m.newTaskInput.View() + "\n" +
-			m.styles.ModalHint.Render(truncateText("Tokens: @PROJ !prio ~30m #backlog · Enter guardar · Esc cancelar", maxInt(w-4, 16)))
+			m.styles.ModalHint.Render(truncateText("Tokens: @PROJ !prio ~30m #backlog · Enter guardar · Esc cancelar", modalInner))
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(modalContent))
+	}
+	if m.mode == modeNewCycle {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderNewCycleForm(maxInt(w-6, 16))))
+	}
+	if m.mode == modeNewProject {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderNewProjectForm(maxInt(w-6, 16))))
 	}
 	if m.mode == modeConfirmDeleteTask {
 		msg := fmt.Sprintf("¿Eliminar tarea %s? (y/Enter confirmar, n/Esc cancelar)", m.deletingTaskCode)
@@ -73,7 +81,16 @@ func (m Model) View() string {
 	sections = append(sections, m.renderFooter(w))
 	sections = append(sections, m.help.View(m.activeHelpMap()))
 
-	return strings.Join(sections, "\n")
+	// Final guard: never emit lines wider than the terminal, otherwise the
+	// renderer wraps them and the layout (header, modal, table) gets shifted.
+	lines := strings.Split(strings.Join(sections, "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = truncateText(line, w)
+	}
+	if m.height > 0 && len(lines) > m.height {
+		lines = lines[:m.height]
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) renderHeader(w int) string {
@@ -86,9 +103,9 @@ func (m Model) renderHeader(w int) string {
 		short string
 		full  string
 	}{
-		{FilterActive, fmt.Sprintf("[1]Act(%d)", activeCnt), fmt.Sprintf("[1] Activas (%d)", activeCnt)},
-		{FilterAll, fmt.Sprintf("[2]Tod(%d)", allCnt), fmt.Sprintf("[2] Todas (%d)", allCnt)},
-		{FilterBacklog, fmt.Sprintf("[3]Bkl(%d)", backlogCnt), fmt.Sprintf("[3] Backlog (%d)", backlogCnt)},
+		{FilterActive, fmt.Sprintf("Act(%d)", activeCnt), fmt.Sprintf("Activas (%d)", activeCnt)},
+		{FilterAll, fmt.Sprintf("Tod(%d)", allCnt), fmt.Sprintf("Todas (%d)", allCnt)},
+		{FilterBacklog, fmt.Sprintf("Bkl(%d)", backlogCnt), fmt.Sprintf("Backlog (%d)", backlogCnt)},
 	}
 
 	compact := w < 64
@@ -137,7 +154,7 @@ func (m Model) renderContextBar(w int) string {
 		cyclePill = m.styles.ContextPill.Render("Ciclo: " + cycleLabel)
 	}
 
-	left := projPill + " " + cyclePill
+	left := projPill + "   " + cyclePill
 	if w < 72 {
 		return lipgloss.NewStyle().MaxWidth(w).Render(left)
 	}
@@ -442,6 +459,55 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 	}
 
 	return strings.Join(lines, "\n"), focusLine
+}
+
+func (m Model) renderNewProjectForm(innerW int) string {
+	fieldLabel := func(idx int, label, value string) string {
+		prefix := "  "
+		if m.projectFieldIdx == idx {
+			prefix = "▶ "
+		}
+		return truncateText(fmt.Sprintf("%s%-7s %s", prefix, label, value), innerW)
+	}
+	lines := []string{
+		m.styles.ModalTitle.Render("Nuevo proyecto"),
+		fieldLabel(0, "Clave", m.projectKeyInput.View()),
+		fieldLabel(1, "Nombre", m.projectNameInput.View()),
+		m.styles.ModalHint.Render(truncateText("Clave 2-8 (A-Z, 0-9) · Tab/↑↓ mover · Enter crear · Esc cancelar", innerW)),
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) renderNewCycleForm(innerW int) string {
+	fieldLabel := func(idx int, label, value string) string {
+		prefix := "  "
+		if m.cycleFieldIdx == idx {
+			prefix = "▶ "
+		}
+		return truncateText(fmt.Sprintf("%s%-7s %s", prefix, label, value), innerW)
+	}
+	toggle := func(on bool) string {
+		if on {
+			return "Sí"
+		}
+		return "No"
+	}
+
+	lines := []string{
+		m.styles.ModalTitle.Render("Nuevo ciclo"),
+		fieldLabel(0, "Nombre", m.cycleNameInput.View()),
+		fieldLabel(1, "Inicio", m.cycleStartInput.View()),
+		fieldLabel(2, "Fin", m.cycleEndInput.View()),
+		fieldLabel(3, "Activar", toggle(m.cycleActivate)+"  (←/→)"),
+	}
+	if m.activeCycle != nil {
+		label := "Cerrar"
+		lines = append(lines, fieldLabel(4, label, fmt.Sprintf("%s y migrar tareas a este ciclo  (←/→)", toggle(m.cycleCloseActive))))
+	} else {
+		lines = append(lines, m.styles.Muted.Render(truncateText("  Cerrar ciclo activo: — (no hay ciclo activo)", innerW)))
+	}
+	lines = append(lines, m.styles.ModalHint.Render(truncateText("Tab/↑↓ mover · ←/→ cambiar · Enter crear · Esc cancelar", innerW)))
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) renderEditTaskForm(innerW int) []string {

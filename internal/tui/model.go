@@ -60,6 +60,8 @@ const (
 	modeEditEntry
 	modeConfirmDeleteEntry
 	modeConfirmDeleteTask
+	modeNewCycle
+	modeNewProject
 )
 
 type pomodoroPhase string
@@ -187,6 +189,17 @@ type Model struct {
 	deletingTaskID   int64
 	deletingTaskCode string
 
+	cycleNameInput   textinput.Model
+	cycleStartInput  textinput.Model
+	cycleEndInput    textinput.Model
+	cycleActivate    bool
+	cycleCloseActive bool
+	cycleFieldIdx    int
+
+	projectKeyInput  textinput.Model
+	projectNameInput textinput.Model
+	projectFieldIdx  int
+
 	help         help.Model
 	showFullHelp bool
 
@@ -247,6 +260,36 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	entryNoteIn.Prompt = ""
 	entryNoteIn.CharLimit = 200
 	entryNoteIn.Width = 44
+
+	cycleNameIn := textinput.New()
+	cycleNameIn.Placeholder = "Nombre del ciclo (ej: Sprint 2)..."
+	cycleNameIn.Prompt = ""
+	cycleNameIn.CharLimit = 80
+	cycleNameIn.Width = 44
+
+	cycleStartIn := textinput.New()
+	cycleStartIn.Placeholder = "YYYY-MM-DD"
+	cycleStartIn.Prompt = ""
+	cycleStartIn.CharLimit = 10
+	cycleStartIn.Width = 12
+
+	cycleEndIn := textinput.New()
+	cycleEndIn.Placeholder = "YYYY-MM-DD"
+	cycleEndIn.Prompt = ""
+	cycleEndIn.CharLimit = 10
+	cycleEndIn.Width = 12
+
+	projectKeyIn := textinput.New()
+	projectKeyIn.Placeholder = "OPS"
+	projectKeyIn.Prompt = ""
+	projectKeyIn.CharLimit = 8
+	projectKeyIn.Width = 10
+
+	projectNameIn := textinput.New()
+	projectNameIn.Placeholder = "Nombre del proyecto..."
+	projectNameIn.Prompt = ""
+	projectNameIn.CharLimit = 80
+	projectNameIn.Width = 44
 
 	styles := DefaultStyles()
 
@@ -311,6 +354,11 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		editEstInput:      editEstIn,
 		entryDurInput:     entryDurIn,
 		entryNoteInput:    entryNoteIn,
+		cycleNameInput:    cycleNameIn,
+		cycleStartInput:   cycleStartIn,
+		cycleEndInput:     cycleEndIn,
+		projectKeyInput:   projectKeyIn,
+		projectNameInput:  projectNameIn,
 		help:              h,
 		keys:              DefaultKeyMap(),
 		styles:            styles,
@@ -501,8 +549,8 @@ func (m Model) visibleTaskRows() int {
 	if h <= 0 {
 		h = 24
 	}
-	// Fixed chrome: header (1) + context (1) + divider (1) + table header (1) + divider (1) + footer (1) + help (1)
-	reserved := 7
+	// Fixed chrome: header (1) + gap (1) + context (1) + divider (1) + table header (1) + divider (1) + footer (1) + help (1)
+	reserved := 8
 	if m.showFullHelp {
 		reserved += 5
 	}
@@ -513,6 +561,14 @@ func (m Model) visibleTaskRows() int {
 	}
 	if m.mode == modeNewTask {
 		reserved += 5
+	}
+	if m.mode == modeNewCycle {
+		// Modal box: 7 content lines (title, 3 inputs, 2 toggles/placeholder, hint) + 2 border lines.
+		reserved += 9
+	}
+	if m.mode == modeNewProject {
+		// Modal box: 4 content lines (title, key, name, hint) + 2 border lines.
+		reserved += 6
 	}
 	if m.mode == modeConfirmDeleteTask {
 		reserved++

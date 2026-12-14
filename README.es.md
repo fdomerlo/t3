@@ -14,7 +14,7 @@ Gestor de tareas, ciclos/sprints y seguimiento de tiempo (*time tracking*) **loc
 
 - **Gestión ágil de proyectos y ciclos**: soporte multi-proyecto con códigos correlativos (`CORE-1`, `OPS-4`), ciclo de vida de sprints (`upcoming`, `active`, `closed`) y cierre transaccional con migración automática de tareas pendientes (`--next`).
 - **Time tracking persistente**: invariante en SQLite de un único cronómetro activo (iniciar un timer nuevo cierra atómicamente el anterior), registros manuales retroactivos (`t3 log add`) y edición de sesiones desde la TUI.
-- **TUI responsiva en Bubble Tea**: tabla con colores semánticos, alerta visual de sobre-estimación, paginación y pestañas tipo botón (`Activas`, `Todas`, `Backlog`); vista dividida (*Split View*) con foco por panel y vista previa en vivo; captura rápida con tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`), barra inferior tipo *statusline*, ayuda contextual (`?`), modo Pomodoro (`--pomodoro`, `--break`) y Resumen Diario interactivo (`r`).
+- **TUI responsiva en Bubble Tea**: tabla con colores semánticos, alerta visual de sobre-estimación, paginación y pestañas tipo botón (`Activas`, `Todas`, `Backlog`); vista dividida (*Split View*) con foco por panel y vista previa en vivo; captura rápida con tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`), barra inferior tipo *statusline*, ayuda contextual (`?`), modo Pomodoro (`--pomodoro`, `--break`), Resumen Diario interactivo (`r`) y formularios de alta de ciclos (`C`) y proyectos (`N`).
 - **Salidas `--json` para scripts**: `t3 status --json` en una única línea sin códigos ANSI con detección de sesión excedida (`--warn-after`) para Waybar/tmux, además de `--json` en `list`, `report`, `review`, `import` y `version`.
 - **Respaldos seguros y sincronización remota**: snapshots consistentes en caliente vía `VACUUM INTO` (`t3 snapshot`) con verificación de integridad y sincronización con `rclone` (`t3 sync push` / `pull`).
 - **Servidor MCP nativo por stdio**: servidor JSON-RPC 2.0 sin dependencias externas (`t3 mcp`) que expone proyectos, tareas, cambios de estado y cronómetro a asistentes de IA.
@@ -54,6 +54,8 @@ Ejecuta `t3` sin subcomandos para abrir la interfaz interactiva (opcionalmente c
 
 ### Tareas y proyectos
 
+Desde la TUI, pulsa `N` para abrir el formulario "Nuevo proyecto" (clave y nombre). La clave se normaliza a mayúsculas y debe tener 2-8 caracteres alfanuméricos empezando por letra. También puedes gestionarlos desde la CLI:
+
 ```bash
 # Crear proyectos (clave alfanumérica de 2 a 8 caracteres en mayúsculas; CORE se crea por defecto)
 t3 project add OPS "Operaciones"
@@ -76,12 +78,21 @@ t3 delete OPS-1
 
 ### Ciclos / Sprints
 
+Para **iniciar un ciclo nuevo desde la TUI**, pulsa `C`: se abre el formulario "Nuevo ciclo" con nombre, fecha de inicio (`YYYY-MM-DD`), fecha de fin, y las opciones `Activar` y `Cerrar ciclo activo y migrar tareas` (ambas activadas por defecto; si hay un ciclo activo, Enter crea el nuevo, cierra y migra las tareas pendientes del anterior, y activa el nuevo). También puedes hacerlo desde la CLI:
+
 ```bash
-t3 cycle add "Sprint 1" --start 2026-12-01 --end 2026-12-14 --active
-t3 cycle list
+# 1. Crear el ciclo. Sin --start/--end usa hoy y hoy+14 días.
 t3 cycle add "Sprint 2" --start 2026-12-15 --end 2026-12-28
+
+# 2. Cerrar el ciclo anterior migrando sus tareas pendientes al nuevo.
 t3 cycle close 1 --next 2
+
+# 3. Activar el nuevo ciclo (o crearlo directamente con --active).
+t3 cycle activate 2
+t3 cycle list   # verifica el estado: upcoming | active | closed
 ```
+
+`t3 cycle close 1 --next 2` mueve automáticamente las tareas en `backlog`, `todo` e `in_progress` al ciclo 2 y deja intactas las `done`/`canceled`. Solo puede haber un ciclo `active` a la vez; las tareas nuevas se asocian a él salvo que sean de backlog.
 
 ### Cronómetro, reportes y resumen diario
 
@@ -145,6 +156,8 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `c` | Activar/desactivar filtro por ciclo activo |
 | `/` | Buscar por código, título o estado |
 | `n` | Crear tarea inline (acepta tokens `@PROJ`, `!prioridad`, `~estimación`, `#estado`) |
+| `C` | Crear un ciclo nuevo (nombre, fechas, activar y cerrar/migrar el ciclo activo) |
+| `N` | Crear un proyecto nuevo (clave de 2-8 caracteres y nombre) |
 | `x` / `Del` | Eliminar tarea seleccionada (con confirmación) |
 | `Enter` / `e` | Abrir panel de detalle de la tarea |
 | `←` / `h`, `→` / `l` | Cambiar foco entre lista y detalle en vista dividida (*Split View*) |

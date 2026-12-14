@@ -840,7 +840,10 @@ func TestTUIHeaderButtonTabsAndHelpContrast(t *testing.T) {
 	}
 
 	header := m.renderHeader(100)
-	if !strings.Contains(header, "[1] Activas") || !strings.Contains(header, "[2] Todas") || !strings.Contains(header, "[3] Backlog") {
+	if !strings.Contains(header, "Activas") || !strings.Contains(header, "Todas") || !strings.Contains(header, "Backlog") {
+		t.Fatalf("unexpected header tabs output: %q", header)
+	}
+	if strings.Contains(header, "[1]") || strings.Contains(header, "[2]") || strings.Contains(header, "[3]") {
 		t.Fatalf("unexpected header tabs output: %q", header)
 	}
 }
@@ -955,5 +958,197 @@ func TestTUIUXQuickTokensSplitFocusDeleteAndContextualHelp(t *testing.T) {
 	m = runModelCmd(t, m, cmd)
 	if _, err := env.taskSvc.GetTask(ctx, "CORE-2"); err == nil {
 		t.Fatal("expected CORE-2 deleted after confirmation")
+	}
+}
+
+func TestTUINewCycleFormCreatesClosesAndActivates(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := env.model
+
+	c1, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{
+		Name:      "Sprint 1",
+		StartDate: start,
+		EndDate:   start.AddDate(0, 0, 14),
+		Active:    true,
+	})
+	if err != nil {
+		t.Fatalf("create cycle 1: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Carry me", Status: domain.StatusTodo}); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Open the new-cycle modal with 'C'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'C')
+	if m.mode != modeNewCycle {
+		t.Fatalf("expected modeNewCycle after 'C', got %v", m.mode)
+	}
+	view := m.View()
+	if !strings.Contains(view, "Nuevo ciclo") || !strings.Contains(view, "2026-12-14") || !strings.Contains(view, "2026-12-28") {
+		t.Fatalf("unexpected new cycle modal view: %q", view)
+	}
+
+	// Defaults: activate=true, closeActive=true (since Sprint 1 is active).
+	m = sendRunesAndExec(t, m, "Sprint 2")
+	m, cmd := sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	if m.mode != modeNormal {
+		t.Fatalf("expected modeNormal after submit, got %v", m.mode)
+	}
+	cycles, err := env.cycleSvc.List(ctx)
+	if err != nil {
+		t.Fatalf("list cycles: %v", err)
+	}
+	if len(cycles) != 2 {
+		t.Fatalf("expected 2 cycles, got %d: %+v", len(cycles), cycles)
+	}
+	if cycles[0].ID != c1.ID || cycles[0].Status != domain.CycleStatusClosed {
+		t.Fatalf("expected Sprint 1 closed, got %+v", cycles[0])
+	}
+	if cycles[1].Name != "Sprint 2" || cycles[1].Status != domain.CycleStatusActive {
+		t.Fatalf("expected Sprint 2 active, got %+v", cycles[1])
+	}
+	if m.activeCycle == nil || m.activeCycle.ID != cycles[1].ID {
+		t.Fatalf("expected activeCycle=Sprint 2, got %+v", m.activeCycle)
+	}
+	task, err := env.taskSvc.GetTask(ctx, "CORE-1")
+	if err != nil {
+		t.Fatalf("get migrated task: %v", err)
+	}
+	if task.CycleID == nil || *task.CycleID != cycles[1].ID {
+		t.Fatalf("expected task migrated to Sprint 2 (id %d), got cycle_id=%v", cycles[1].ID, task.CycleID)
+	}
+	if !strings.Contains(m.feedback, "Ciclo creado: Sprint 2") || !strings.Contains(m.feedback, "1 tareas migradas") {
+		t.Fatalf("unexpected feedback: %q", m.feedback)
+	}
+
+	// Esc cancels without creating.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'C')
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.mode != modeNormal {
+		t.Fatalf("expected Esc to return to modeNormal, got %v", m.mode)
+	}
+	cyclesAfter, _ := env.cycleSvc.List(ctx)
+	if len(cyclesAfter) != 2 {
+		t.Fatalf("expected no cycle created on cancel, got %d", len(cyclesAfter))
+	}
+}
+
+func TestTUINewCycleModalFitsWindow(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	if _, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{
+		Name:      "Sprint 1",
+		StartDate: start,
+		EndDate:   start.AddDate(0, 0, 14),
+		Active:    true,
+	}); err != nil {
+		t.Fatalf("create active cycle: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Task", Status: domain.StatusTodo}); err != nil {
+			t.Fatalf("create task: %v", err)
+		}
+	}
+	m := env.model
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	for _, size := range []struct{ w, h int }{{80, 24}, {100, 30}, {60, 20}} {
+		next, _ := m.Update(tea.WindowSizeMsg{Width: size.w, Height: size.h})
+		m = next.(Model)
+		m, _ = sendKey(t, m, tea.KeyRunes, 'C')
+		view := m.View()
+		lines := strings.Split(view, "\n")
+		if len(lines) > size.h {
+			t.Fatalf("%dx%d: view has %d lines, exceeds window height", size.w, size.h, len(lines))
+		}
+		if !strings.Contains(lines[0], "t3") || len(lines) < 3 || !strings.Contains(lines[2], "Proyecto") {
+			t.Fatalf("%dx%d: header/context bar not visible while modal is open: %q", size.w, size.h, lines[:minInt(3, len(lines))])
+		}
+		if !strings.Contains(view, "Nuevo ciclo") {
+			t.Fatalf("%dx%d: new cycle modal not visible", size.w, size.h)
+		}
+		for i, line := range lines {
+			if w := lipgloss.Width(line); w > size.w {
+				t.Fatalf("%dx%d: line %d is %d cols wide: %q", size.w, size.h, i, w, line)
+			}
+		}
+		m, _ = sendKey(t, m, tea.KeyEsc)
+
+		// Same layout guarantees for the new-project modal.
+		m, _ = sendKey(t, m, tea.KeyRunes, 'N')
+		view = m.View()
+		lines = strings.Split(view, "\n")
+		if len(lines) > size.h {
+			t.Fatalf("%dx%d: project modal view has %d lines, exceeds window height", size.w, size.h, len(lines))
+		}
+		if !strings.Contains(lines[0], "t3") || len(lines) < 3 || !strings.Contains(lines[2], "Proyecto") {
+			t.Fatalf("%dx%d: header/context bar not visible while project modal is open", size.w, size.h)
+		}
+		if !strings.Contains(view, "Nuevo proyecto") {
+			t.Fatalf("%dx%d: new project modal not visible", size.w, size.h)
+		}
+		for i, line := range lines {
+			if w := lipgloss.Width(line); w > size.w {
+				t.Fatalf("%dx%d: project modal line %d is %d cols wide: %q", size.w, size.h, i, w, line)
+			}
+		}
+		m, _ = sendKey(t, m, tea.KeyEsc)
+	}
+}
+
+func TestTUINewProjectFormCreatesProject(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := runModelCmd(t, env.model, env.model.RefreshCmd())
+
+	// Open the new-project modal with 'N'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'N')
+	if m.mode != modeNewProject {
+		t.Fatalf("expected modeNewProject after 'N', got %v", m.mode)
+	}
+	if view := m.View(); !strings.Contains(view, "Nuevo proyecto") {
+		t.Fatalf("expected new project modal, got %q", view)
+	}
+
+	m = sendRunesAndExec(t, m, "ops")
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m = sendRunesAndExec(t, m, "Operations")
+	m, cmd := sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	if m.mode != modeNormal {
+		t.Fatalf("expected modeNormal after submit, got %v", m.mode)
+	}
+	project, err := env.projectSvc.GetByKey(ctx, "OPS")
+	if err != nil {
+		t.Fatalf("expected OPS project created: %v", err)
+	}
+	if project.Name != "Operations" {
+		t.Fatalf("expected project name Operations, got %q", project.Name)
+	}
+	if !strings.Contains(m.feedback, "Proyecto creado: OPS") {
+		t.Fatalf("unexpected feedback: %q", m.feedback)
+	}
+
+	// Invalid short key shows an error and keeps the modal open.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'N')
+	m = sendRunesAndExec(t, m, "X")
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m = sendRunesAndExec(t, m, "Bad")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if m.mode != modeNewProject || !strings.Contains(m.feedback, "Clave inválida") {
+		t.Fatalf("expected validation error in modal, mode=%v feedback=%q", m.mode, m.feedback)
+	}
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.mode != modeNormal {
+		t.Fatalf("expected Esc to return to modeNormal, got %v", m.mode)
 	}
 }

@@ -27,6 +27,8 @@ type KeyMap struct {
 	TogglePomodoro key.Binding
 	DailyReview    key.Binding
 	NewTask        key.Binding
+	NewCycle       key.Binding
+	NewProject     key.Binding
 	DeleteTask     key.Binding
 	CycleStatus    key.Binding
 	CyclePriority  key.Binding
@@ -127,6 +129,14 @@ func DefaultKeyMap() KeyMap {
 		NewTask: key.NewBinding(
 			key.WithKeys("n"),
 			key.WithHelp("n", "nueva tarea"),
+		),
+		NewCycle: key.NewBinding(
+			key.WithKeys("C"),
+			key.WithHelp("C", "nuevo ciclo"),
+		),
+		NewProject: key.NewBinding(
+			key.WithKeys("N"),
+			key.WithHelp("N", "nuevo proyecto"),
 		),
 		DeleteTask: key.NewBinding(
 			key.WithKeys("x", "delete"),
@@ -261,7 +271,7 @@ func (m Model) activeHelpMap() help.KeyMap {
 			short: short,
 			full: [][]key.Binding{
 				row1,
-				{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.NewTask, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+				{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.NewTask, k.NewCycle, k.NewProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
 				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.Search, k.Clear},
 				{k.Help, k.Quit},
 			},

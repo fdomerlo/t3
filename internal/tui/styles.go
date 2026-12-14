@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 )
@@ -330,21 +331,7 @@ func truncateText(s string, maxWidth int) string {
 	if maxWidth == 1 {
 		return "…"
 	}
-
-	runes := []rune(s)
-	var b strings.Builder
-	curWidth := 0
-	target := maxWidth - 1 // reserve 1 cell for ellipsis
-	for _, r := range runes {
-		rw := lipgloss.Width(string(r))
-		if curWidth+rw > target {
-			break
-		}
-		b.WriteRune(r)
-		curWidth += rw
-	}
-	b.WriteRune('…')
-	return b.String()
+	return ansi.Truncate(s, maxWidth, "…")
 }
 
 func wrapText(s string, maxWidth int) []string {
