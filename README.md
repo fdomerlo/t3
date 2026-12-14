@@ -57,8 +57,11 @@ Requisitos para compilar desde el código fuente: **Go 1.26+** (el binario gener
 git clone https://github.com/fdomerlo/tui-task-traker.git
 cd tui-task-traker
 
-# 2. Compilar el binario en ./bin/t3 (CGO_ENABLED=0)
+# 2. Compilar el binario en ./bin/t3 (CGO_ENABLED=0, con metadatos de versión)
 make build
+
+# Opcional: indicar una versión explícita en compilación
+make build VERSION=v0.1.0
 
 # 3. Instalar en $GOPATH/bin (o ~/.local/bin si GOPATH no está definido)
 make install
@@ -132,6 +135,7 @@ Para `t3 sync push` y `t3 sync pull`, el destino remoto se resuelve en este orde
 | `t3 snapshot create \| restore` | Crea snapshots consistentes (`VACUUM INTO`) y restaura con verificación y `.bak` |
 | `t3 sync push \| pull` | Sube o descarga la base de datos mediante `rclone` de forma segura |
 | `t3 completion <shell>` | Genera autocompletado para `bash`, `zsh`, `fish` o `powershell` |
+| `t3 version` | Muestra versión, commit, fecha de compilación, Go y plataforma (`--json` opcional) |
 | `t3 help [comando]` | Muestra la ayuda integrada de cualquier comando o subcomando |
 
 ### Flags globales y referencias de tareas
@@ -139,6 +143,8 @@ Para `t3 sync push` y `t3 sync pull`, el destino remoto se resuelve en este orde
 - **Flag global disponible en todos los subcomandos:**
   - `--db <ruta>`: sobrescribe `T3_DB_PATH` y la ruta XDG por defecto.
   - `-h, --help`: muestra la ayuda del comando actual.
+- **Flag disponible en el comando raíz:**
+  - `--version`: muestra la versión resumida del binario (`t3 v0.1.0 ...`).
 - **Formato de referencia `<code|id>`:** los comandos que operan sobre una tarea aceptan tanto el código legible (`CORE-1`, insensible a mayúsculas/minúsculas como `core-1`) como el ID numérico interno (`1`).
 - **Valores válidos de dominio:**
   - **Estados (`status`):** `backlog`, `todo`, `in_progress` (acepta alias `in-progress`), `done`, `canceled`.

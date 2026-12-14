@@ -12,6 +12,7 @@ import (
 	"github.com/fdomerlo/tui-task-traker/internal/service"
 	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
 	"github.com/fdomerlo/tui-task-traker/internal/tui"
+	"github.com/fdomerlo/tui-task-traker/internal/version"
 )
 
 type TUIRunner func(ctx context.Context, cfg tui.Config, out io.Writer) error
@@ -20,6 +21,7 @@ type Options struct {
 	Clock     service.Clock
 	Location  *time.Location
 	TUIRunner TUIRunner
+	Version   *version.Info
 }
 
 type appRuntime struct {
@@ -88,9 +90,15 @@ func NewRootCmd(opts Options) *cobra.Command {
 		tuiRunner:   runner,
 	}
 
+	verInfo := version.Current()
+	if opts.Version != nil {
+		verInfo = *opts.Version
+	}
+
 	rootCmd := &cobra.Command{
 		Use:           "t3",
 		Short:         "CLI/TUI task tracker and time tracker",
+		Version:       verInfo.Short(),
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -123,6 +131,8 @@ func NewRootCmd(opts Options) *cobra.Command {
 			return rt.tuiRunner(cmd.Context(), cfg, cmd.OutOrStdout())
 		},
 	}
+
+	rootCmd.SetVersionTemplate("{{.Name}} {{.Version}}\n")
 
 	rootCmd.PersistentFlags().StringVar(
 		&rt.dbFlag,
@@ -162,6 +172,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newImportCmd(rt),
 		newSnapshotCmd(rt),
 		newSyncCmd(rt),
+		newVersionCmd(verInfo),
 	)
 
 	return rootCmd

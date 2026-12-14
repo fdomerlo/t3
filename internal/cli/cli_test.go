@@ -13,6 +13,7 @@ import (
 
 	"github.com/fdomerlo/tui-task-traker/internal/cli"
 	"github.com/fdomerlo/tui-task-traker/internal/tui"
+	"github.com/fdomerlo/tui-task-traker/internal/version"
 )
 
 func execCLI(t *testing.T, opts cli.Options, args ...string) (string, error) {
@@ -665,5 +666,51 @@ func TestCLIExportAndImportJSONAndMarkdown(t *testing.T) {
 	listDB3, err := execCLI(t, opts, "--db", db3, "list", "-p", "WEB")
 	if err != nil || !strings.Contains(listDB3, "WEB-1") || !strings.Contains(listDB3, "Release 1") {
 		t.Fatalf("list db3 after md import:\n%s err=%v", listDB3, err)
+	}
+}
+
+func TestCLIVersionFlagAndSubcommand(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "never-created.db")
+	info := version.Info{
+		Version:   "v0.1.0",
+		Commit:    "891bbaf",
+		Date:      "2026-12-14T16:25:00Z",
+		GoVersion: "go1.26.0",
+		Platform:  "linux/amd64",
+	}
+	opts := cli.Options{Version: &info}
+
+	flagOut, err := execCLI(t, opts, "--db", dbPath, "--version")
+	if err != nil {
+		t.Fatalf("--version failed: %v", err)
+	}
+	if flagOut != "t3 v0.1.0 (commit 891bbaf, built 2026-12-14T16:25:00Z)\n" {
+		t.Fatalf("--version output = %q", flagOut)
+	}
+
+	subOut, err := execCLI(t, opts, "--db", dbPath, "version")
+	if err != nil {
+		t.Fatalf("version subcommand failed: %v", err)
+	}
+	for _, want := range []string{"t3 v0.1.0", "commit:  891bbaf", "built:   2026-12-14T16:25:00Z", "go:      go1.26.0", "os/arch: linux/amd64"} {
+		if !strings.Contains(subOut, want) {
+			t.Fatalf("version output missing %q:\n%s", want, subOut)
+		}
+	}
+
+	jsonOut, err := execCLI(t, opts, "--db", dbPath, "version", "--json")
+	if err != nil {
+		t.Fatalf("version --json failed: %v", err)
+	}
+	var decoded version.Info
+	if err := json.Unmarshal([]byte(jsonOut), &decoded); err != nil {
+		t.Fatalf("unmarshal version json: %v\nraw:\n%s", err, jsonOut)
+	}
+	if decoded != info {
+		t.Fatalf("decoded version = %+v, want %+v", decoded, info)
+	}
+
+	if _, statErr := os.Stat(dbPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected version commands not to create db file, stat err=%v", statErr)
 	}
 }
