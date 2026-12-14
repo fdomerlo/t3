@@ -31,7 +31,7 @@ cmd/t3/main.go (entrypoint)
 - **`internal/storage/sqlite`**: Concrete SQLite implementation of all repository interfaces, XDG database path resolution (`--db` > `T3_DB_PATH` > `$XDG_DATA_HOME` > `~/.local/share`), embedded SQL migrations, and snapshot/restore primitives.
 - **`internal/service`**: Application services coordinating business logic, clock injection (`service.Clock` for deterministic UTC testing), local-timezone report slicing, daily review carry-over workflows, and JSON/Markdown export/import.
 - **`internal/cli`**: Thin Cobra adapters translating flags and arguments into service calls, formatting tables or clean JSON payloads (`--json`).
-- **`internal/tui`**: Interactive Elm-architecture terminal UI using `bubbletea`, `bubbles` (`table`, `viewport`, `textinput`, `help`), and `lipgloss`. Leaving the TUI does not stop active timers in SQLite.
+- **`internal/tui`**: Interactive Elm-architecture terminal UI using `bubbletea`, `bubbles` (`viewport`, `textinput`, `help`), and `lipgloss`, with a custom semantic-colored task table renderer, split-view pane focus, inline quick-capture token parsing, and Pomodoro notifications. Leaving the TUI does not stop active timers in SQLite.
 - **`internal/mcp`**: Stdlib-only Model Context Protocol server over `stdin`/`stdout` (`encoding/json` + `bufio.Scanner`), exposing tool calls backed directly by `ProjectService`, `CycleService`, `TaskService`, and `TimerService`.
 
 ## Key Design Decisions

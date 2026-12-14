@@ -844,3 +844,116 @@ func TestTUIHeaderButtonTabsAndHelpContrast(t *testing.T) {
 		t.Fatalf("unexpected header tabs output: %q", header)
 	}
 }
+
+func TestTUIUXQuickTokensSplitFocusDeleteAndContextualHelp(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 14, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := env.model
+
+	if _, err := env.projectSvc.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create OPS: %v", err)
+	}
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// 1. Quick-capture inline tokens with 'n'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'n')
+	m = sendRunesAndExec(t, m, "@OPS !high ~45m #backlog Fix cluster DNS")
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	ops1, err := env.taskSvc.GetTask(ctx, "OPS-1")
+	if err != nil {
+		t.Fatalf("GetTask OPS-1: %v", err)
+	}
+	if ops1.Title != "Fix cluster DNS" || ops1.Priority != domain.PriorityHigh ||
+		ops1.EstimateMinutes != 45 || ops1.Status != domain.StatusBacklog {
+		t.Fatalf("unexpected task from quick tokens: %+v", ops1)
+	}
+
+	// Create two todo tasks in CORE to test split view live preview and delete.
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:           "First active task",
+		EstimateMinutes: 30,
+	}); err != nil {
+		t.Fatalf("create CORE-1: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:           "Second active task",
+		EstimateMinutes: 15,
+	}); err != nil {
+		t.Fatalf("create CORE-2: %v", err)
+	}
+	// Log 45m on CORE-1 (> 30m estimate -> over-estimate state) and refresh.
+	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, "CORE-1", 45*time.Minute, "over"); err != nil {
+		t.Fatalf("log CORE-1: %v", err)
+	}
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Resize wide (120x32) for Split View and verify pagination/summary render cleanly.
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
+	m = next.(Model)
+	if !strings.Contains(m.View(), "✓ 0/3 · ⏱ 00:45:00") {
+		t.Fatalf("expected context summary metrics in view, got:\n%s", m.View())
+	}
+
+	// Open split detail on CORE-1 -> detailFocused=true; contextual help reflects detail keys.
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if !m.DetailOpen() || !m.detailFocused {
+		t.Fatalf("expected detailOpen and detailFocused=true")
+	}
+	detailHelp := m.activeHelpMap().ShortHelp()
+	if detailHelp[0].Help().Key != "←/h" {
+		t.Fatalf("expected FocusList key first in split detail help, got %q", detailHelp[0].Help().Key)
+	}
+
+	// Switch focus back to list with 'h', move down to CORE-2 -> detail preview updates live!
+	m, _ = sendKey(t, m, tea.KeyRunes, 'h')
+	if m.detailFocused {
+		t.Fatal("expected detailFocused=false after 'h'")
+	}
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'j')
+	m = runModelCmd(t, m, cmd)
+	if dt, ok := m.DetailTask(); !ok || dt.Code != "CORE-2" {
+		t.Fatalf("expected live split preview updated to CORE-2, got %+v", dt)
+	}
+
+	// Focus detail with 'l', open unified edit ('i') and update Status (field 4) + Priority (field 5).
+	m, _ = sendKey(t, m, tea.KeyRunes, 'l')
+	if !m.detailFocused {
+		t.Fatal("expected detailFocused=true after 'l'")
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'i')
+	for i := 0; i < 4; i++ {
+		m, _ = sendKey(t, m, tea.KeyTab)
+	}
+	m, _ = sendKey(t, m, tea.KeyRight) // todo -> in_progress
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m, _ = sendKey(t, m, tea.KeyRight) // none -> low
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	got2, err := env.taskSvc.GetTask(ctx, "CORE-2")
+	if err != nil {
+		t.Fatalf("GetTask CORE-2: %v", err)
+	}
+	if got2.Status != domain.StatusInProgress || got2.Priority != domain.PriorityLow {
+		t.Fatalf("expected CORE-2 status=in_progress priority=low, got status=%s prio=%s", got2.Status, got2.Priority)
+	}
+
+	// Close detail, then test delete task ('x') cancel and confirm.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	m, _ = sendKey(t, m, tea.KeyRunes, 'x')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'n')
+	if _, err := env.taskSvc.GetTask(ctx, "CORE-2"); err != nil {
+		t.Fatalf("expected CORE-2 preserved after canceling delete: %v", err)
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'x')
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'y')
+	m = runModelCmd(t, m, cmd)
+	if _, err := env.taskSvc.GetTask(ctx, "CORE-2"); err == nil {
+		t.Fatal("expected CORE-2 deleted after confirmation")
+	}
+}

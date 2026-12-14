@@ -253,18 +253,9 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 	}
 }
 
-func (m Model) createTaskCmd(title string) tea.Cmd {
-	status := domain.StatusTodo
-	if m.filterMode == FilterBacklog {
-		status = domain.StatusBacklog
-	}
-	projectKey := m.selectedProjectKey
+func (m Model) createTaskCmd(input service.CreateTaskInput) tea.Cmd {
 	return func() tea.Msg {
-		created, err := m.taskSvc.CreateTask(m.ctx, service.CreateTaskInput{
-			ProjectKey: projectKey,
-			Title:      title,
-			Status:     status,
-		})
+		created, err := m.taskSvc.CreateTask(m.ctx, input)
 		if err != nil {
 			return dataLoadedMsg{err: err}
 		}
@@ -272,7 +263,7 @@ func (m Model) createTaskCmd(title string) tea.Cmd {
 	}
 }
 
-func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *int64) tea.Cmd {
+func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *int64, status domain.TaskStatus, priority domain.Priority, origStatus domain.TaskStatus, origPriority domain.Priority) tea.Cmd {
 	return func() tea.Msg {
 		updated, err := m.taskSvc.UpdateTask(m.ctx, service.UpdateTaskInput{
 			Ref:             ref,
@@ -284,7 +275,28 @@ func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *i
 		if err != nil {
 			return dataLoadedMsg{err: err}
 		}
+		if status != origStatus {
+			updated, err = m.taskSvc.UpdateTaskStatus(m.ctx, updated.Code, status)
+			if err != nil {
+				return dataLoadedMsg{err: err}
+			}
+		}
+		if priority != origPriority {
+			updated, err = m.taskSvc.UpdateTaskPriority(m.ctx, updated.Code, priority)
+			if err != nil {
+				return dataLoadedMsg{err: err}
+			}
+		}
 		return m.loadDataCmd(updated.ID, fmt.Sprintf("%s actualizada", updated.Code))()
+	}
+}
+
+func (m Model) deleteTaskCmd(code string, deletedID int64) tea.Cmd {
+	return func() tea.Msg {
+		if err := m.taskSvc.DeleteTask(m.ctx, code); err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		return m.loadDataCmd(0, fmt.Sprintf("Tarea %s eliminada", code))()
 	}
 }
 
@@ -535,8 +547,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateEntryFormMode(msg)
 		case modeConfirmDeleteEntry:
 			return m.updateConfirmDeleteMode(msg)
+		case modeConfirmDeleteTask:
+			return m.updateConfirmDeleteTaskMode(msg)
 		default:
-			if m.detailOpen {
+			if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
 				return m.updateDetailBrowseMode(msg)
 			}
 			return m.updateNormalMode(msg)
@@ -636,8 +650,14 @@ func (m Model) updateNewTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyEnter:
-		title := strings.TrimSpace(m.newTaskInput.Value())
-		if title == "" {
+		raw := strings.TrimSpace(m.newTaskInput.Value())
+		if raw == "" {
+			m.setFeedback("El título no puede estar vacío", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		input := m.parseQuickTaskInput(raw)
+		if input.Title == "" {
 			m.setFeedback("El título no puede estar vacío", true)
 			m.syncWidgets()
 			return m, nil
@@ -646,7 +666,7 @@ func (m Model) updateNewTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.newTaskInput.Reset()
 		m.newTaskInput.Blur()
 		m.syncWidgets()
-		return m, m.createTaskCmd(title)
+		return m, m.createTaskCmd(input)
 	}
 
 	var cmd tea.Cmd
@@ -681,6 +701,7 @@ func (m Model) updateSearchMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) openDetail(task domain.Task) tea.Cmd {
 	m.detailOpen = true
+	m.detailFocused = true
 	m.detailTaskID = task.ID
 	m.detailEntryCursor = 0
 	m.mode = modeNormal
@@ -708,6 +729,8 @@ func (m *Model) startEditTaskForm(task domain.Task) tea.Cmd {
 	} else {
 		m.editCycleID = nil
 	}
+	m.editStatus = task.Status
+	m.editPriority = task.Priority
 	m.focusEditField(0)
 	return nil
 }
@@ -736,27 +759,45 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyTab, tea.KeyDown:
-		next := (m.editFieldIdx + 1) % 4
+		next := (m.editFieldIdx + 1) % 6
 		m.focusEditField(next)
 		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyShiftTab, tea.KeyUp:
-		prev := (m.editFieldIdx + 3) % 4
+		prev := (m.editFieldIdx + 5) % 6
 		m.focusEditField(prev)
 		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyLeft:
-		if m.editFieldIdx == 3 {
+		switch m.editFieldIdx {
+		case 3:
 			m.editCycleID = m.cycleCycleSelection(m.editCycleID, -1)
+			m.syncDetailViewport(true)
+			return m, nil
+		case 4:
+			m.editStatus = cycleTaskStatus(m.editStatus, -1)
+			m.syncDetailViewport(true)
+			return m, nil
+		case 5:
+			m.editPriority = cycleTaskPriority(m.editPriority, -1)
 			m.syncDetailViewport(true)
 			return m, nil
 		}
 
 	case tea.KeyRight, tea.KeySpace:
-		if m.editFieldIdx == 3 {
+		switch m.editFieldIdx {
+		case 3:
 			m.editCycleID = m.cycleCycleSelection(m.editCycleID, 1)
+			m.syncDetailViewport(true)
+			return m, nil
+		case 4:
+			m.editStatus = cycleTaskStatus(m.editStatus, 1)
+			m.syncDetailViewport(true)
+			return m, nil
+		case 5:
+			m.editPriority = cycleTaskPriority(m.editPriority, 1)
 			m.syncDetailViewport(true)
 			return m, nil
 		}
@@ -786,10 +827,12 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			id := *m.editCycleID
 			cycleID = &id
 		}
+		nextStatus := m.editStatus
+		nextPriority := m.editPriority
 		m.mode = modeNormal
 		m.focusEditField(-1)
 		m.syncDetailViewport(false)
-		return m, m.updateTaskCmd(task.Code, title, desc, estMinutes, cycleID)
+		return m, m.updateTaskCmd(task.Code, title, desc, estMinutes, cycleID, nextStatus, nextPriority, task.Status, task.Priority)
 	}
 
 	var cmd tea.Cmd
@@ -908,10 +951,42 @@ func (m Model) updateConfirmDeleteMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) updateConfirmDeleteTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case msg.Type == tea.KeyEsc || strings.EqualFold(msg.String(), "n"):
+		m.mode = modeNormal
+		m.deletingTaskID = 0
+		m.deletingTaskCode = ""
+		m.syncWidgets()
+		return m, nil
+
+	case msg.Type == tea.KeyEnter || strings.EqualFold(msg.String(), "y"):
+		taskID := m.deletingTaskID
+		code := m.deletingTaskCode
+		m.mode = modeNormal
+		m.deletingTaskID = 0
+		m.deletingTaskCode = ""
+		if m.detailOpen && m.detailTaskID == taskID {
+			m.detailOpen = false
+			m.detailFocused = false
+			m.detailTaskID = 0
+			m.detailEntries = nil
+			m.detailEntryCursor = 0
+		}
+		m.syncWidgets()
+		if code == "" {
+			return m, nil
+		}
+		return m, m.deleteTaskCmd(code, taskID)
+	}
+	return m, nil
+}
+
 func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	task, ok := m.DetailTask()
 	if !ok {
 		m.detailOpen = false
+		m.detailFocused = false
 		m.detailTaskID = 0
 		m.syncWidgets()
 		return m, nil
@@ -927,8 +1002,16 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 
+	case key.Matches(msg, m.keys.FocusList):
+		if m.isSplitView() {
+			m.detailFocused = false
+			m.syncWidgets()
+			return m, nil
+		}
+
 	case key.Matches(msg, m.keys.Clear):
 		m.detailOpen = false
+		m.detailFocused = false
 		m.detailTaskID = 0
 		m.detailEntries = nil
 		m.detailEntryCursor = 0
@@ -1064,8 +1147,25 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.help.ShowAll = false
 			m.adjustScroll()
 			m.syncWidgets()
+		} else if m.detailOpen {
+			m.detailOpen = false
+			m.detailFocused = false
+			m.detailTaskID = 0
+			m.detailEntries = nil
+			m.detailEntryCursor = 0
+			m.syncWidgets()
 		}
 		return m, nil
+
+	case key.Matches(msg, m.keys.FocusDetail):
+		if m.isSplitView() {
+			m.detailFocused = true
+			if sel, ok := m.SelectedTask(); ok && sel.ID != m.detailTaskID {
+				return m, m.openDetail(sel)
+			}
+			m.syncWidgets()
+			return m, nil
+		}
 
 	case key.Matches(msg, m.keys.TogglePomodoro):
 		m.togglePomodoro()
@@ -1108,55 +1208,55 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Down):
 		if len(m.filteredTasks) > 0 && m.cursor < len(m.filteredTasks)-1 {
-			m.taskTable.MoveDown(1)
-			m.cursor = m.taskTable.Cursor()
+			m.cursor++
 			m.adjustScroll()
-			m.syncTaskTable()
+			return m, m.syncSplitPreviewAfterMove()
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.Up):
 		if len(m.filteredTasks) > 0 && m.cursor > 0 {
-			m.taskTable.MoveUp(1)
-			m.cursor = m.taskTable.Cursor()
+			m.cursor--
 			m.adjustScroll()
-			m.syncTaskTable()
+			return m, m.syncSplitPreviewAfterMove()
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.PageDown):
 		if len(m.filteredTasks) > 0 {
-			m.taskTable.MoveDown(m.visibleTaskRows())
-			m.cursor = m.taskTable.Cursor()
+			m.cursor += m.visibleTaskRows()
+			if m.cursor >= len(m.filteredTasks) {
+				m.cursor = len(m.filteredTasks) - 1
+			}
 			m.adjustScroll()
-			m.syncTaskTable()
+			return m, m.syncSplitPreviewAfterMove()
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.PageUp):
 		if len(m.filteredTasks) > 0 {
-			m.taskTable.MoveUp(m.visibleTaskRows())
-			m.cursor = m.taskTable.Cursor()
+			m.cursor -= m.visibleTaskRows()
+			if m.cursor < 0 {
+				m.cursor = 0
+			}
 			m.adjustScroll()
-			m.syncTaskTable()
+			return m, m.syncSplitPreviewAfterMove()
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.Top):
 		if len(m.filteredTasks) > 0 {
-			m.taskTable.GotoTop()
-			m.cursor = m.taskTable.Cursor()
+			m.cursor = 0
 			m.adjustScroll()
-			m.syncTaskTable()
+			return m, m.syncSplitPreviewAfterMove()
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.Bottom):
 		if len(m.filteredTasks) > 0 {
-			m.taskTable.GotoBottom()
-			m.cursor = m.taskTable.Cursor()
+			m.cursor = len(m.filteredTasks) - 1
 			m.adjustScroll()
-			m.syncTaskTable()
+			return m, m.syncSplitPreviewAfterMove()
 		}
 		return m, nil
 
@@ -1194,6 +1294,17 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd := m.newTaskInput.Focus()
 		m.syncWidgets()
 		return m, cmd
+
+	case key.Matches(msg, m.keys.DeleteTask):
+		task, ok := m.SelectedTask()
+		if !ok {
+			return m, nil
+		}
+		m.mode = modeConfirmDeleteTask
+		m.deletingTaskID = task.ID
+		m.deletingTaskCode = task.Code
+		m.syncWidgets()
+		return m, nil
 
 	case key.Matches(msg, m.keys.ToggleTimer):
 		task, ok := m.SelectedTask()
@@ -1269,4 +1380,19 @@ func (m *Model) togglePomodoro() {
 	} else {
 		m.setFeedback("Modo Pomodoro desactivado", false)
 	}
+}
+
+func (m *Model) syncSplitPreviewAfterMove() tea.Cmd {
+	if !m.isSplitView() || m.detailFocused {
+		return nil
+	}
+	sel, ok := m.SelectedTask()
+	if !ok || sel.ID == m.detailTaskID {
+		return nil
+	}
+	m.detailTaskID = sel.ID
+	m.detailEntryCursor = 0
+	m.detailViewport.GotoTop()
+	m.syncDetailViewport(false)
+	return m.loadDataCmd(sel.ID, "")
 }

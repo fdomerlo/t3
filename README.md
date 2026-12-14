@@ -14,7 +14,7 @@ Local-first CLI, TUI, and MCP task & time tracker written in pure Go without CGO
 
 - **Agile Project & Cycle Management**: Multi-project support with correlative task codes (`CORE-1`, `OPS-4`), sprint/cycle lifecycle (`upcoming`, `active`, `closed`), and transactional cycle closing with automatic migration of open tasks (`--next`).
 - **Persistent Time Tracking**: SQLite-enforced single-active-timer invariant (starting a new timer atomically stops the previous one), manual retroactive time logs (`t3 log add`), and inline session editing in the TUI.
-- **Responsive Bubble Tea TUI**: Keyboard-first task list with pill filter tabs (`Activas`, `Todas`, `Backlog`), live search, scrollable detail viewport, Pomodoro timer (`--pomodoro`, `--break`), and interactive Daily Review (`r`).
+- **Responsive Bubble Tea TUI**: Semantic-colored task table with over-estimate highlighting, pagination, and pill filter tabs (`Activas`, `Todas`, `Backlog`); Split View with active pane focus and live preview; quick-capture tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`), statusline footer, contextual help (`?`), Pomodoro timer (`--pomodoro`, `--break`), and interactive Daily Review (`r`).
 - **Script-Friendly `--json` Outputs**: Single-line `t3 status --json` with `--warn-after` overdue session alerts for Waybar/tmux, plus structured `--json` output on `list`, `report`, `review`, `import`, and `version`.
 - **Safe Backups & Remote Sync**: Hot, consistent single-file SQLite snapshots via `VACUUM INTO` (`t3 snapshot`) with integrity verification and `rclone` sync (`t3 sync push` / `pull`).
 - **Native MCP Stdio Server**: Zero-dependency JSON-RPC 2.0 server (`t3 mcp`) exposing projects, tasks, status transitions, and timer controls to AI coding assistants.
@@ -144,8 +144,10 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `P` | Cycle project filter |
 | `c` | Toggle active cycle filter |
 | `/` | Search by code, title, or status |
-| `n` | Create a new task inline |
+| `n` | Create a new task inline (supports `@PROJ`, `!priority`, `~estimate`, `#status` tokens) |
+| `x` / `Del` | Delete selected task (with confirmation) |
 | `Enter` / `e` | Open task detail panel |
+| `←` / `h`, `→` / `l` | Switch focus between task list and detail pane in Split View |
 | `t` / `Space` | Start or stop timer on selected task |
 | `s` | Cycle task status |
 | `p` | Cycle task priority |
@@ -160,7 +162,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 
 | Context | Key | Action |
 | :--- | :--- | :--- |
-| Detail Panel | `i` / `E` / `Enter` | Edit task title, description, estimate, and cycle |
+| Detail Panel | `i` / `E` / `Enter` | Edit task title, description, estimate, cycle, status, and priority |
 | Detail Panel | `a` | Add manual time entry |
 | Detail Panel | `e` | Edit selected time entry |
 | Detail Panel | `x` | Delete selected time entry |

@@ -34,6 +34,8 @@ type Styles struct {
 	FeedbackErr    lipgloss.Style
 	FooterActive   lipgloss.Style
 	FooterIdle     lipgloss.Style
+	StatusMetaPill lipgloss.Style
+	StatusOverEst  lipgloss.Style
 	HelpKey        lipgloss.Style
 	HelpDesc       lipgloss.Style
 	HelpSep        lipgloss.Style
@@ -147,9 +149,20 @@ func DefaultStyles() Styles {
 			Foreground(red),
 		FooterActive: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.AdaptiveColor{Light: "#065F46", Dark: "#6EE7B7"}),
+			Foreground(lipgloss.AdaptiveColor{Light: "#065F46", Dark: "#052E16"}).
+			Background(lipgloss.AdaptiveColor{Light: "#A7F3D0", Dark: "#34D399"}).
+			Padding(0, 1),
 		FooterIdle: lipgloss.NewStyle().
-			Foreground(textSecondary),
+			Foreground(textSecondary).
+			Background(surface).
+			Padding(0, 1),
+		StatusMetaPill: lipgloss.NewStyle().
+			Foreground(text).
+			Background(surface).
+			Padding(0, 1),
+		StatusOverEst: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(amber),
 		HelpKey: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(cyan),
@@ -190,6 +203,10 @@ func DefaultStyles() Styles {
 }
 
 func renderStatusBadge(status domain.TaskStatus, compact bool, styles Styles) string {
+	return renderStatusBadgeStyled(status, compact, styles, false)
+}
+
+func renderStatusBadgeStyled(status domain.TaskStatus, compact bool, styles Styles, selected bool) string {
 	var icon string
 	var label string
 	var st lipgloss.Style
@@ -221,6 +238,9 @@ func renderStatusBadge(status domain.TaskStatus, compact bool, styles Styles) st
 		st = styles.Muted
 	}
 
+	if selected {
+		st = st.Background(styles.RowSelected.GetBackground())
+	}
 	if compact {
 		return st.Render(icon)
 	}
@@ -228,60 +248,31 @@ func renderStatusBadge(status domain.TaskStatus, compact bool, styles Styles) st
 	return st.Render(text)
 }
 
-func statusPlainText(status domain.TaskStatus, compact bool) string {
-	var icon, label string
-	switch status {
-	case domain.StatusBacklog:
-		icon, label = "○", "backlog"
-	case domain.StatusTodo:
-		icon, label = "○", "todo"
-	case domain.StatusInProgress:
-		icon, label = "◐", "in_progress"
-	case domain.StatusDone:
-		icon, label = "✓", "done"
-	case domain.StatusCanceled:
-		icon, label = "×", "canceled"
-	default:
-		icon, label = "?", string(status)
-	}
-	if compact {
-		return icon
-	}
-	return fmt.Sprintf("%-13s", icon+" "+label)
-}
-
 func renderPriorityBadge(priority domain.Priority, styles Styles) string {
-	switch priority {
-	case domain.PriorityNone:
-		return styles.PriorityNone.Render("· none")
-	case domain.PriorityLow:
-		return styles.PriorityLow.Render("↓ low ")
-	case domain.PriorityMedium:
-		return styles.PriorityMedium.Render("═ med ")
-	case domain.PriorityHigh:
-		return styles.PriorityHigh.Render("↑ high")
-	case domain.PriorityUrgent:
-		return styles.PriorityUrgent.Render("! urg ")
-	default:
-		return styles.Muted.Render(fmt.Sprintf("%-6s", priority.String()))
-	}
+	return renderPriorityBadgeStyled(priority, styles, false)
 }
 
-func priorityPlainText(priority domain.Priority) string {
+func renderPriorityBadgeStyled(priority domain.Priority, styles Styles, selected bool) string {
+	var st lipgloss.Style
+	var label string
 	switch priority {
 	case domain.PriorityNone:
-		return "· none"
+		st, label = styles.PriorityNone, "· none"
 	case domain.PriorityLow:
-		return "↓ low "
+		st, label = styles.PriorityLow, "↓ low "
 	case domain.PriorityMedium:
-		return "═ med "
+		st, label = styles.PriorityMedium, "═ med "
 	case domain.PriorityHigh:
-		return "↑ high"
+		st, label = styles.PriorityHigh, "↑ high"
 	case domain.PriorityUrgent:
-		return "! urg "
+		st, label = styles.PriorityUrgent, "! urg "
 	default:
-		return fmt.Sprintf("%-6s", priority.String())
+		st, label = styles.Muted, fmt.Sprintf("%-6s", priority.String())
 	}
+	if selected {
+		st = st.Background(styles.RowSelected.GetBackground())
+	}
+	return st.Render(label)
 }
 
 func formatHMS(d time.Duration) string {

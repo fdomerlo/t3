@@ -1,6 +1,9 @@
 package tui
 
-import "github.com/charmbracelet/bubbles/key"
+import (
+	"github.com/charmbracelet/bubbles/help"
+	"github.com/charmbracelet/bubbles/key"
+)
 
 type KeyMap struct {
 	Up             key.Binding
@@ -9,6 +12,8 @@ type KeyMap struct {
 	Bottom         key.Binding
 	PageUp         key.Binding
 	PageDown       key.Binding
+	FocusList      key.Binding
+	FocusDetail    key.Binding
 	FilterActive   key.Binding
 	FilterAll      key.Binding
 	FilterBacklog  key.Binding
@@ -22,6 +27,7 @@ type KeyMap struct {
 	TogglePomodoro key.Binding
 	DailyReview    key.Binding
 	NewTask        key.Binding
+	DeleteTask     key.Binding
 	CycleStatus    key.Binding
 	CyclePriority  key.Binding
 	MarkDone       key.Binding
@@ -29,6 +35,9 @@ type KeyMap struct {
 	AddEntry       key.Binding
 	EditEntry      key.Binding
 	DeleteEntry    key.Binding
+	ReviewCycle    key.Binding
+	ReviewBacklog  key.Binding
+	ReviewClose    key.Binding
 	Help           key.Binding
 	Quit           key.Binding
 }
@@ -58,6 +67,14 @@ func DefaultKeyMap() KeyMap {
 		PageDown: key.NewBinding(
 			key.WithKeys("pgdown", "J"),
 			key.WithHelp("pgdn/J", "bajar pág"),
+		),
+		FocusList: key.NewBinding(
+			key.WithKeys("left", "h"),
+			key.WithHelp("←/h", "lista"),
+		),
+		FocusDetail: key.NewBinding(
+			key.WithKeys("right", "l"),
+			key.WithHelp("→/l", "detalle"),
 		),
 		FilterActive: key.NewBinding(
 			key.WithKeys("1"),
@@ -111,6 +128,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("n"),
 			key.WithHelp("n", "nueva tarea"),
 		),
+		DeleteTask: key.NewBinding(
+			key.WithKeys("x", "delete"),
+			key.WithHelp("x", "borrar"),
+		),
 		CycleStatus: key.NewBinding(
 			key.WithKeys("s"),
 			key.WithHelp("s", "estado"),
@@ -138,6 +159,18 @@ func DefaultKeyMap() KeyMap {
 		DeleteEntry: key.NewBinding(
 			key.WithKeys("x"),
 			key.WithHelp("x", "borrar log"),
+		),
+		ReviewCycle: key.NewBinding(
+			key.WithKeys(" ", "enter", "a"),
+			key.WithHelp("space/enter", "acción"),
+		),
+		ReviewBacklog: key.NewBinding(
+			key.WithKeys("b"),
+			key.WithHelp("b", "backlog"),
+		),
+		ReviewClose: key.NewBinding(
+			key.WithKeys("c", "C"),
+			key.WithHelp("c", "cerrar jornada"),
 		),
 		Help: key.NewBinding(
 			key.WithKeys("?"),
@@ -168,8 +201,70 @@ func (k KeyMap) ShortHelp() []key.Binding {
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail},
-		{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.NewTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+		{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.NewTask, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
 		{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.Search, k.Clear},
 		{k.EditTask, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Help, k.Quit},
+	}
+}
+
+type contextualHelpMap struct {
+	short []key.Binding
+	full  [][]key.Binding
+}
+
+func (c contextualHelpMap) ShortHelp() []key.Binding {
+	return c.short
+}
+
+func (c contextualHelpMap) FullHelp() [][]key.Binding {
+	return c.full
+}
+
+func (m Model) activeHelpMap() help.KeyMap {
+	k := m.keys
+	switch {
+	case m.reviewOpen:
+		return contextualHelpMap{
+			short: []key.Binding{k.Up, k.Down, k.ReviewCycle, k.MarkDone, k.ReviewBacklog, k.ReviewClose, k.Clear},
+			full: [][]key.Binding{
+				{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown},
+				{k.ReviewCycle, k.MarkDone, k.ReviewBacklog, k.ReviewClose, k.Clear, k.Quit},
+			},
+		}
+	case m.detailOpen && (!m.isSplitView() || m.detailFocused):
+		navRow := []key.Binding{k.Up, k.Down, k.PageUp, k.PageDown, k.Top, k.Bottom}
+		if m.isSplitView() {
+			navRow = append(navRow, k.FocusList)
+		}
+		short := []key.Binding{k.Up, k.Down, k.EditTask, k.AddEntry, k.EditEntry, k.DeleteEntry, k.ToggleTimer, k.Clear, k.Help}
+		if m.isSplitView() {
+			short = []key.Binding{k.FocusList, k.Up, k.Down, k.EditTask, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Clear, k.Help}
+		}
+		return contextualHelpMap{
+			short: short,
+			full: [][]key.Binding{
+				navRow,
+				{k.EditTask, k.AddEntry, k.EditEntry, k.DeleteEntry},
+				{k.ToggleTimer, k.CycleStatus, k.CyclePriority, k.MarkDone, k.TogglePomodoro, k.Clear, k.Help, k.Quit},
+			},
+		}
+	default:
+		short := []key.Binding{k.Up, k.Down, k.OpenDetail, k.ToggleTimer, k.NewTask, k.DeleteTask, k.Search, k.DailyReview, k.Help, k.Quit}
+		if m.isSplitView() {
+			short = []key.Binding{k.Up, k.Down, k.FocusDetail, k.ToggleTimer, k.NewTask, k.DeleteTask, k.Search, k.DailyReview, k.Help, k.Quit}
+		}
+		row1 := []key.Binding{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail}
+		if m.isSplitView() {
+			row1 = append(row1, k.FocusDetail)
+		}
+		return contextualHelpMap{
+			short: short,
+			full: [][]key.Binding{
+				row1,
+				{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.NewTask, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.Search, k.Clear},
+				{k.Help, k.Quit},
+			},
+		}
 	}
 }

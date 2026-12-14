@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/help"
-	"github.com/charmbracelet/bubbles/table"
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 
@@ -60,6 +59,7 @@ const (
 	modeAddEntry
 	modeEditEntry
 	modeConfirmDeleteEntry
+	modeConfirmDeleteTask
 )
 
 type pomodoroPhase string
@@ -145,6 +145,7 @@ type Model struct {
 	mode               InputMode
 
 	detailOpen        bool
+	detailFocused     bool
 	detailTaskID      int64
 	detailEntries     []domain.TimeEntry
 	detailEntryCursor int
@@ -163,7 +164,6 @@ type Model struct {
 	pomodoroLastTick  time.Time
 	pomodoroAlert     string
 
-	taskTable      table.Model
 	detailViewport viewport.Model
 	reviewViewport viewport.Model
 
@@ -174,6 +174,8 @@ type Model struct {
 	editDescInput  textinput.Model
 	editEstInput   textinput.Model
 	editCycleID    *int64
+	editStatus     domain.TaskStatus
+	editPriority   domain.Priority
 	editFieldIdx   int
 
 	entryDurInput  textinput.Model
@@ -181,7 +183,9 @@ type Model struct {
 	entryFieldIdx  int
 	editingEntryID int64
 
-	deletingEntryID int64
+	deletingEntryID  int64
+	deletingTaskID   int64
+	deletingTaskCode string
 
 	help         help.Model
 	showFullHelp bool
@@ -258,18 +262,6 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		FullSeparator:  styles.HelpSep,
 	}
 
-	tStyles := table.DefaultStyles()
-	tStyles.Header = styles.TableHeader.Padding(0, 0).PaddingRight(1)
-	tStyles.Cell = styles.RowNormal.Padding(0, 0).PaddingRight(1)
-	tStyles.Selected = styles.RowSelected
-
-	taskTbl := table.New(
-		table.WithFocused(true),
-		table.WithWidth(100),
-		table.WithHeight(22),
-		table.WithStyles(tStyles),
-	)
-
 	detailVP := viewport.New(96, 18)
 	detailVP.MouseWheelEnabled = true
 
@@ -310,7 +302,6 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		pomodoroDur:       pomoDur,
 		breakDur:          brkDur,
 		pomodoroRemaining: pomoDur,
-		taskTable:         taskTbl,
 		detailViewport:    detailVP,
 		reviewViewport:    reviewVP,
 		newTaskInput:      newTaskIn,
@@ -523,6 +514,9 @@ func (m Model) visibleTaskRows() int {
 	if m.mode == modeNewTask {
 		reserved += 5
 	}
+	if m.mode == modeConfirmDeleteTask {
+		reserved++
+	}
 	if m.feedback != "" {
 		reserved++
 	}
@@ -566,7 +560,6 @@ func (m *Model) adjustScroll() {
 }
 
 func (m *Model) syncWidgets() {
-	m.syncTaskTable()
 	if m.detailOpen {
 		m.syncDetailViewport(false)
 	}
@@ -575,8 +568,22 @@ func (m *Model) syncWidgets() {
 	}
 }
 
-func (m *Model) syncTaskTable() {
-	w := m.taskTableWidth()
+type tableLayout struct {
+	width         int
+	showPrio      bool
+	showEst       bool
+	showTime      bool
+	compactStatus bool
+	markerWidth   int
+	codeWidth     int
+	statusWidth   int
+	prioWidth     int
+	titleWidth    int
+	estWidth      int
+	timeWidth     int
+}
+
+func (m Model) computeTableLayout(w int) tableLayout {
 	showPrio := w >= 68
 	showEst := w >= 80
 	showTime := w >= 48
@@ -618,82 +625,118 @@ func (m *Model) syncTaskTable() {
 		colCount++
 		fixed += timeWidth
 	}
-	// Account for PaddingRight(1) on every column.
-	titleWidth := w - fixed - colCount
+
+	titleWidth := w - fixed - (colCount - 1)
 	if titleWidth < 4 {
 		titleWidth = 4
 	}
 
-	cols := []table.Column{
-		{Title: "  ", Width: markerWidth},
-		{Title: "CÓDIGO", Width: codeWidth},
+	return tableLayout{
+		width:         w,
+		showPrio:      showPrio,
+		showEst:       showEst,
+		showTime:      showTime,
+		compactStatus: compactStatus,
+		markerWidth:   markerWidth,
+		codeWidth:     codeWidth,
+		statusWidth:   statusWidth,
+		prioWidth:     prioWidth,
+		titleWidth:    titleWidth,
+		estWidth:      estWidth,
+		timeWidth:     timeWidth,
 	}
-	if compactStatus {
-		cols = append(cols, table.Column{Title: "E", Width: statusWidth})
-	} else {
-		cols = append(cols, table.Column{Title: "ESTADO", Width: statusWidth})
+}
+
+func (m Model) parseQuickTaskInput(raw string) service.CreateTaskInput {
+	status := domain.StatusTodo
+	if m.filterMode == FilterBacklog {
+		status = domain.StatusBacklog
 	}
-	if showPrio {
-		cols = append(cols, table.Column{Title: "PRIO", Width: prioWidth})
-	}
-	cols = append(cols, table.Column{Title: "TÍTULO", Width: titleWidth})
-	if showEst {
-		cols = append(cols, table.Column{Title: "EST", Width: estWidth})
-	}
-	if showTime {
-		cols = append(cols, table.Column{Title: "TIEMPO", Width: timeWidth})
+	in := service.CreateTaskInput{
+		ProjectKey: m.selectedProjectKey,
+		Status:     status,
+		Priority:   domain.PriorityNone,
 	}
 
-	var activeTaskID int64
-	if m.activeTimer.Active && m.activeTimer.Task != nil {
-		activeTaskID = m.activeTimer.Task.ID
+	knownProjects := make(map[string]string, len(m.projects))
+	for _, p := range m.projects {
+		knownProjects[strings.ToUpper(p.Key)] = p.Key
 	}
 
-	rows := make([]table.Row, 0, len(m.filteredTasks))
-	for idx, t := range m.filteredTasks {
-		isSelected := idx == m.cursor
-		isActive := t.ID == activeTaskID
-
-		marker := "  "
+	var titleParts []string
+	for _, tok := range strings.Fields(raw) {
+		lower := strings.ToLower(tok)
 		switch {
-		case isSelected && isActive:
-			marker = "▶●"
-		case isSelected:
-			marker = "▶ "
-		case isActive:
-			marker = " ●"
+		case strings.HasPrefix(tok, "@") && len(tok) > 1:
+			if key, ok := knownProjects[strings.ToUpper(tok[1:])]; ok {
+				in.ProjectKey = key
+				continue
+			}
+		case strings.HasPrefix(tok, "!") && len(tok) > 1:
+			switch lower[1:] {
+			case "none":
+				in.Priority = domain.PriorityNone
+				continue
+			case "low":
+				in.Priority = domain.PriorityLow
+				continue
+			case "med", "medium":
+				in.Priority = domain.PriorityMedium
+				continue
+			case "high":
+				in.Priority = domain.PriorityHigh
+				continue
+			case "urg", "urgent":
+				in.Priority = domain.PriorityUrgent
+				continue
+			}
+		case strings.HasPrefix(tok, "~") && len(tok) > 1:
+			if mins, err := parseEstimateInput(tok[1:]); err == nil && mins >= 0 {
+				in.EstimateMinutes = mins
+				continue
+			}
+		case strings.HasPrefix(tok, "#") && len(tok) > 1:
+			switch lower[1:] {
+			case "backlog":
+				in.Status = domain.StatusBacklog
+				continue
+			case "todo":
+				in.Status = domain.StatusTodo
+				continue
+			case "in_progress", "in-progress":
+				in.Status = domain.StatusInProgress
+				continue
+			}
 		}
-
-		row := table.Row{
-			marker,
-			t.Code,
-			statusPlainText(t.Status, compactStatus),
-		}
-		if showPrio {
-			row = append(row, priorityPlainText(t.Priority))
-		}
-		row = append(row, t.Title)
-		if showEst {
-			row = append(row, formatEstimate(t.EstimateMinutes))
-		}
-		if showTime {
-			row = append(row, formatHMS(m.TaskDuration(t.ID)))
-		}
-		rows = append(rows, row)
+		titleParts = append(titleParts, tok)
 	}
+	in.Title = strings.TrimSpace(strings.Join(titleParts, " "))
+	return in
+}
 
-	m.taskTable.SetRows(nil)
-	m.taskTable.SetColumns(cols)
-	m.taskTable.SetRows(rows)
-	m.taskTable.SetWidth(w)
-	m.taskTable.SetHeight(m.visibleTaskRows() + 1)
-	if len(rows) > 0 {
-		m.taskTable.SetCursor(m.cursor)
-		m.cursor = m.taskTable.Cursor()
-	} else {
-		m.taskTable.SetCursor(0)
-		m.cursor = 0
+func cycleTaskStatus(cur domain.TaskStatus, step int) domain.TaskStatus {
+	statuses := []domain.TaskStatus{
+		domain.StatusBacklog,
+		domain.StatusTodo,
+		domain.StatusInProgress,
+		domain.StatusDone,
+		domain.StatusCanceled,
 	}
+	idx := 0
+	for i, s := range statuses {
+		if s == cur {
+			idx = i
+			break
+		}
+	}
+	next := (idx + step + len(statuses)) % len(statuses)
+	return statuses[next]
+}
+
+func cycleTaskPriority(cur domain.Priority, step int) domain.Priority {
+	total := 5
+	next := (int(cur) + step + total) % total
+	return domain.Priority(next)
 }
 
 func (m *Model) syncDetailViewport(ensureVisible bool) {

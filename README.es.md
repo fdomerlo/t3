@@ -14,7 +14,7 @@ Gestor de tareas, ciclos/sprints y seguimiento de tiempo (*time tracking*) **loc
 
 - **Gestión ágil de proyectos y ciclos**: soporte multi-proyecto con códigos correlativos (`CORE-1`, `OPS-4`), ciclo de vida de sprints (`upcoming`, `active`, `closed`) y cierre transaccional con migración automática de tareas pendientes (`--next`).
 - **Time tracking persistente**: invariante en SQLite de un único cronómetro activo (iniciar un timer nuevo cierra atómicamente el anterior), registros manuales retroactivos (`t3 log add`) y edición de sesiones desde la TUI.
-- **TUI responsiva en Bubble Tea**: lista de tareas controlada por teclado con pestañas tipo botón (`Activas`, `Todas`, `Backlog`), búsqueda en vivo, panel de detalle con scroll, modo Pomodoro (`--pomodoro`, `--break`) y Resumen Diario interactivo (`r`).
+- **TUI responsiva en Bubble Tea**: tabla con colores semánticos, alerta visual de sobre-estimación, paginación y pestañas tipo botón (`Activas`, `Todas`, `Backlog`); vista dividida (*Split View*) con foco por panel y vista previa en vivo; captura rápida con tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`), barra inferior tipo *statusline*, ayuda contextual (`?`), modo Pomodoro (`--pomodoro`, `--break`) y Resumen Diario interactivo (`r`).
 - **Salidas `--json` para scripts**: `t3 status --json` en una única línea sin códigos ANSI con detección de sesión excedida (`--warn-after`) para Waybar/tmux, además de `--json` en `list`, `report`, `review`, `import` y `version`.
 - **Respaldos seguros y sincronización remota**: snapshots consistentes en caliente vía `VACUUM INTO` (`t3 snapshot`) con verificación de integridad y sincronización con `rclone` (`t3 sync push` / `pull`).
 - **Servidor MCP nativo por stdio**: servidor JSON-RPC 2.0 sin dependencias externas (`t3 mcp`) que expone proyectos, tareas, cambios de estado y cronómetro a asistentes de IA.
@@ -144,8 +144,10 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `P` | Rotar filtro de proyecto |
 | `c` | Activar/desactivar filtro por ciclo activo |
 | `/` | Buscar por código, título o estado |
-| `n` | Crear una nueva tarea inline |
+| `n` | Crear tarea inline (acepta tokens `@PROJ`, `!prioridad`, `~estimación`, `#estado`) |
+| `x` / `Del` | Eliminar tarea seleccionada (con confirmación) |
 | `Enter` / `e` | Abrir panel de detalle de la tarea |
+| `←` / `h`, `→` / `l` | Cambiar foco entre lista y detalle en vista dividida (*Split View*) |
 | `t` / `Space` | Iniciar o detener el cronómetro en la tarea seleccionada |
 | `s` | Cambiar estado de la tarea |
 | `p` | Cambiar prioridad de la tarea |
@@ -160,7 +162,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 
 | Contexto | Atajo | Acción |
 | :--- | :--- | :--- |
-| Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación y ciclo |
+| Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación, ciclo, estado y prioridad |
 | Panel de detalle | `a` | Agregar registro manual de tiempo |
 | Panel de detalle | `e` | Editar registro de tiempo seleccionado |
 | Panel de detalle | `x` | Eliminar registro de tiempo seleccionado |
@@ -221,6 +223,7 @@ make vet      # Ejecuta go vet ./...
 make test     # Ejecuta go test -v ./...
 make build    # Compila ./bin/t3 con metadatos de versión
 make dist     # Genera paquete distribuible + checksums.txt en ./dist/
+make release  # Valida, incrementa SemVer (BUMP=patch|minor|major), crea tag y genera ./dist/
 ```
 
 ---
