@@ -1,0 +1,391 @@
+package tui
+
+import (
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
+)
+
+// PaletteItem is a single entry of the Ctrl+K command palette.
+type PaletteItem struct {
+	Title    string
+	Hint     string
+	Action   string
+	ViewName string
+	Target   string
+}
+
+const (
+	paletteActionNewTask     = "new-task"
+	paletteActionResume      = "resume-timer"
+	paletteActionSearch      = "search"
+	paletteActionDue         = "filter-due"
+	paletteActionLabel       = "filter-label"
+	paletteActionProject     = "filter-project"
+	paletteActionCycle       = "filter-cycle"
+	paletteActionReview      = "daily-review"
+	paletteActionPomodoro    = "pomodoro"
+	paletteActionNewCycle    = "new-cycle"
+	paletteActionNewProject  = "new-project"
+	paletteActionSaveView    = "save-view"
+	paletteActionClearFilter = "clear-filters"
+	paletteActionView        = "saved-view"
+	paletteActionGotoTask    = "goto-task"
+	paletteActionGotoProject = "goto-project"
+)
+
+const paletteMaxVisible = 8
+
+// openPalette switches the model into palette mode and resets its state.
+func (m *Model) openPalette() tea.Cmd {
+	m.mode = modePalette
+	m.paletteCursor = 0
+	m.paletteInput.SetValue("")
+	m.paletteInput.CursorEnd()
+	m.paletteItems = m.buildPaletteItems()
+	return m.paletteInput.Focus()
+}
+
+// closePalette returns to the previous (normal) mode.
+func (m *Model) closePalette() {
+	m.mode = modeNormal
+	m.paletteInput.Blur()
+	m.paletteItems = nil
+}
+
+// buildPaletteItems computes the filtered palette entries for the current query.
+func (m Model) buildPaletteItems() []PaletteItem {
+	items := []PaletteItem{
+		{Title: "Nueva tarea", Hint: "n", Action: paletteActionNewTask},
+		{Title: "Reanudar último timer", Hint: "R", Action: paletteActionResume},
+		{Title: "Buscar", Hint: "/", Action: paletteActionSearch},
+		{Title: "Filtrar por fecha", Hint: "f", Action: paletteActionDue},
+		{Title: "Filtrar por label", Hint: "L", Action: paletteActionLabel},
+		{Title: "Filtrar por proyecto", Hint: "P", Action: paletteActionProject},
+		{Title: "Alternar ciclo activo", Hint: "c", Action: paletteActionCycle},
+		{Title: "Resumen diario", Hint: "r", Action: paletteActionReview},
+		{Title: "Pomodoro", Hint: "o", Action: paletteActionPomodoro},
+		{Title: "Nuevo ciclo", Hint: "C", Action: paletteActionNewCycle},
+		{Title: "Nuevo proyecto", Hint: "N", Action: paletteActionNewProject},
+		{Title: "Guardar vista actual", Hint: "saved", Action: paletteActionSaveView},
+		{Title: "Limpiar filtros", Hint: "esc", Action: paletteActionClearFilter},
+	}
+	for _, view := range m.savedViews {
+		items = append(items, PaletteItem{
+			Title:    "Vista: " + view.Name,
+			Hint:     "aplicar",
+			Action:   paletteActionView,
+			ViewName: view.Name,
+		})
+	}
+
+	query := strings.ToLower(strings.TrimSpace(m.paletteInput.Value()))
+	if query == "" {
+		return items
+	}
+
+	// Jump entries are only offered while searching, to keep the default list short.
+	for _, task := range m.allTasks {
+		items = append(items, PaletteItem{
+			Title:  "Tarea: " + task.Code + "  " + task.Title,
+			Hint:   "ir",
+			Action: paletteActionGotoTask,
+			Target: task.Code,
+		})
+	}
+	for _, project := range m.projects {
+		items = append(items, PaletteItem{
+			Title:  "Proyecto: " + project.Key + "  " + project.Name,
+			Hint:   "filtrar",
+			Action: paletteActionGotoProject,
+			Target: project.Key,
+		})
+	}
+	filtered := make([]PaletteItem, 0, len(items))
+	for _, item := range items {
+		haystack := strings.ToLower(item.Title + " " + item.Hint)
+		if strings.Contains(haystack, query) {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
+}
+
+func (m *Model) movePaletteCursor(delta int) {
+	if len(m.paletteItems) == 0 {
+		m.paletteCursor = 0
+		return
+	}
+	m.paletteCursor += delta
+	if m.paletteCursor < 0 {
+		m.paletteCursor = len(m.paletteItems) - 1
+	}
+	if m.paletteCursor >= len(m.paletteItems) {
+		m.paletteCursor = 0
+	}
+}
+
+// executePaletteItem applies the entry under the cursor.
+func (m Model) executePaletteItem() (Model, tea.Cmd) {
+	if len(m.paletteItems) == 0 {
+		m.closePalette()
+		m.syncWidgets()
+		return m, nil
+	}
+	item := m.paletteItems[m.paletteCursor]
+	m.closePalette()
+	m.paletteInput.Blur()
+
+	switch item.Action {
+	case paletteActionNewTask:
+		m.mode = modeNewTask
+		m.newTaskInput.Reset()
+		cmd := m.newTaskInput.Focus()
+		m.syncWidgets()
+		return m, cmd
+	case paletteActionResume:
+		m.syncWidgets()
+		return m, m.resumeLastTimerCmd()
+	case paletteActionSearch:
+		m.mode = modeSearch
+		m.searchInput.SetValue(m.searchQuery)
+		m.searchInput.CursorEnd()
+		cmd := m.searchInput.Focus()
+		m.syncWidgets()
+		return m, cmd
+	case paletteActionNewCycle:
+		m.startNewCycleForm()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionNewProject:
+		m.startNewProjectForm()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionReview:
+		m.reviewOpen = true
+		m.reviewViewport.GotoTop()
+		m.syncReviewViewport(false)
+		return m, m.loadDailyReviewCmd()
+	case paletteActionPomodoro:
+		m.togglePomodoro()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionDue:
+		m.dueFilter = m.dueFilter.Next()
+		m.applyFilter(0)
+		if m.dueFilter == domain.DueAny {
+			m.setFeedback("Filtro de fechas: todas", false)
+		} else {
+			m.setFeedback("Filtro de fechas: "+m.dueFilter.String(), false)
+		}
+		m.syncWidgets()
+		return m, nil
+	case paletteActionLabel:
+		m.cycleLabelFilter()
+		m.applyFilter(0)
+		m.syncWidgets()
+		return m, nil
+	case paletteActionProject:
+		m.cycleProjectFilter()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionCycle:
+		m.toggleActiveCycleFilter()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionClearFilter:
+		m.clearFilters()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionSaveView:
+		m.mode = modeSaveView
+		m.saveViewInput.SetValue("")
+		m.saveViewInput.CursorEnd()
+		cmd := m.saveViewInput.Focus()
+		m.syncWidgets()
+		return m, cmd
+	case paletteActionView:
+		m.applySavedView(item.ViewName)
+		m.syncWidgets()
+		return m, nil
+	case paletteActionGotoTask:
+		for _, task := range m.allTasks {
+			if !strings.EqualFold(task.Code, item.Target) {
+				continue
+			}
+			m.filterMode = FilterAll
+			m.dueFilter = domain.DueAny
+			m.labelFilter = ""
+			m.searchQuery = ""
+			m.searchInput.Reset()
+			m.selectedProjectKey = ""
+			m.filterActiveCycle = false
+			m.applyFilter(task.ID)
+			return m, m.openDetail(task)
+		}
+		m.setFeedback("Tarea no encontrada: "+item.Target, true)
+		m.syncWidgets()
+		return m, nil
+	case paletteActionGotoProject:
+		m.selectedProjectKey = item.Target
+		m.applyFilter(0)
+		m.setFeedback("Proyecto: "+item.Target, false)
+		m.syncWidgets()
+		return m, nil
+	}
+	m.syncWidgets()
+	return m, nil
+}
+
+// toggleActiveCycleFilter flips the "only active cycle" filter.
+func (m *Model) toggleActiveCycleFilter() {
+	if m.activeCycle == nil {
+		m.filterActiveCycle = false
+		m.setFeedback("No hay ciclo activo", true)
+		return
+	}
+	m.filterActiveCycle = !m.filterActiveCycle
+	m.applyFilter(0)
+	if m.filterActiveCycle {
+		m.setFeedback("Filtro ciclo activo: "+m.activeCycle.Name, false)
+	} else {
+		m.setFeedback("Mostrando todos los ciclos", false)
+	}
+}
+
+// clearFilters resets every view filter and the search query.
+func (m *Model) clearFilters() {
+	m.filterMode = FilterActive
+	m.dueFilter = domain.DueAny
+	m.selectedProjectKey = ""
+	m.filterActiveCycle = false
+	m.labelFilter = ""
+	m.searchQuery = ""
+	m.searchInput.Reset()
+	m.applyFilter(0)
+	m.setFeedback("Filtros limpiados", false)
+}
+
+// currentSavedView snapshots the active filter combination.
+func (m Model) currentSavedView(name string) SavedView {
+	return SavedView{
+		Name:        name,
+		FilterMode:  int(m.filterMode),
+		DueFilter:   int(m.dueFilter),
+		ProjectKey:  m.selectedProjectKey,
+		ActiveCycle: m.filterActiveCycle,
+		Label:       m.labelFilter,
+		Search:      m.searchQuery,
+	}
+}
+
+// applySavedView restores a saved filter combination by name.
+func (m *Model) applySavedView(name string) {
+	for _, view := range m.savedViews {
+		if !strings.EqualFold(view.Name, name) {
+			continue
+		}
+		filterMode := FilterMode(view.FilterMode)
+		switch filterMode {
+		case FilterActive, FilterAll, FilterBacklog:
+		default:
+			filterMode = FilterActive
+		}
+		dueFilter := domain.DueFilter(view.DueFilter)
+		if !dueFilter.Valid() {
+			dueFilter = domain.DueAny
+		}
+		m.filterMode = filterMode
+		m.dueFilter = dueFilter
+		m.selectedProjectKey = view.ProjectKey
+		m.filterActiveCycle = view.ActiveCycle
+		m.labelFilter = view.Label
+		m.searchQuery = view.Search
+		m.searchInput.SetValue(view.Search)
+		m.applyFilter(0)
+		m.setFeedback("Vista aplicada: "+view.Name, false)
+		return
+	}
+	m.setFeedback("Vista no encontrada: "+name, true)
+}
+
+// saveCurrentView persists the current filters under the given name.
+func (m *Model) saveCurrentView(name string) error {
+	name = strings.TrimSpace(name)
+	view := m.currentSavedView(name)
+	replaced := false
+	for i := range m.savedViews {
+		if strings.EqualFold(m.savedViews[i].Name, name) {
+			m.savedViews[i] = view
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		m.savedViews = append(m.savedViews, view)
+	}
+	if m.viewStore != nil {
+		if err := m.viewStore.Save(m.savedViews); err != nil {
+			return err
+		}
+	}
+	if replaced {
+		m.setFeedback("Vista actualizada: "+name, false)
+	} else {
+		m.setFeedback("Vista guardada: "+name, false)
+	}
+	return nil
+}
+
+func (m Model) updatePaletteMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.closePalette()
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyUp, tea.KeyCtrlP:
+		m.movePaletteCursor(-1)
+		return m, nil
+	case tea.KeyDown, tea.KeyCtrlN:
+		m.movePaletteCursor(1)
+		return m, nil
+	case tea.KeyEnter:
+		return m.executePaletteItem()
+	}
+
+	var cmd tea.Cmd
+	m.paletteInput, cmd = m.paletteInput.Update(msg)
+	m.paletteItems = m.buildPaletteItems()
+	m.paletteCursor = 0
+	return m, cmd
+}
+
+func (m Model) updateSaveViewMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.saveViewInput.Blur()
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyEnter:
+		name := strings.TrimSpace(m.saveViewInput.Value())
+		if name == "" {
+			m.setFeedback("El nombre de la vista es obligatorio", true)
+			return m, nil
+		}
+		if err := m.saveCurrentView(name); err != nil {
+			m.setFeedback(err.Error(), true)
+			return m, nil
+		}
+		m.mode = modeNormal
+		m.saveViewInput.Blur()
+		m.syncWidgets()
+		return m, nil
+	}
+
+	var cmd tea.Cmd
+	m.saveViewInput, cmd = m.saveViewInput.Update(msg)
+	return m, cmd
+}

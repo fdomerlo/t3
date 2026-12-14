@@ -36,9 +36,12 @@ func newTestMCPServices(t *testing.T, now *time.Time) mcp.Dependencies {
 	return mcp.Dependencies{
 		Projects: service.NewProjectService(store, service.WithProjectClock(clock)),
 		Cycles:   service.NewCycleService(store, store, service.WithCycleClock(clock)),
-		Tasks:    service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store)),
+		Tasks:    service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store), service.WithLabelRepository(store)),
 		Timers:   service.NewTimerService(store, store, service.WithTimerClock(clock)),
+		Labels:   service.NewLabelService(store),
 		Version:  "v0.1.0",
+		Clock:    clock,
+		Location: time.UTC,
 	}
 }
 
@@ -133,8 +136,8 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 	if err := json.Unmarshal(resps[1].Result, &listToolsRes); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listToolsRes.Tools) != 5 {
-		t.Fatalf("got %d tools, want 5", len(listToolsRes.Tools))
+	if len(listToolsRes.Tools) != 6 {
+		t.Fatalf("got %d tools, want 6", len(listToolsRes.Tools))
 	}
 
 	// Helper to unwrap tools/call text content.
@@ -254,4 +257,126 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 func jsonNumber(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+func TestMCPDueDatesLabelsAndTimerResume(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Due soon","due":"tomorrow","labels":["Backend","bug"]}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{"due":"upcoming","label":"backend"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_list_labels","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_timer","arguments":{"action":"start","code":"CORE-1"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_timer","arguments":{"action":"resume"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Bad date","due":"nope"}}}`,
+	)
+	if errOut != "" {
+		t.Fatalf("unexpected stderr: %s", errOut)
+	}
+	if len(resps) != 6 {
+		t.Fatalf("got %d responses, want 6", len(resps))
+	}
+
+	text := func(i int) string {
+		t.Helper()
+		if resps[i].Error != nil {
+			t.Fatalf("response %d error: %+v", i, resps[i].Error)
+		}
+		var callRes struct {
+			Content []struct {
+				Text    string `json:"text"`
+				IsError bool   `json:"isError"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		}
+		if err := json.Unmarshal(resps[i].Result, &callRes); err != nil {
+			t.Fatalf("unmarshal response %d: %v", i, err)
+		}
+		if callRes.IsError && i != 5 {
+			t.Fatalf("tool %d returned isError: %s", i, callRes.Content[0].Text)
+		}
+		return callRes.Content[0].Text
+	}
+
+	createText := text(0)
+	if !strings.Contains(createText, `"due_date":"2026-12-15"`) || !strings.Contains(createText, `"labels":["backend","bug"]`) {
+		t.Fatalf("unexpected create output: %s", createText)
+	}
+
+	listText := text(1)
+	if !strings.Contains(listText, `"code":"CORE-1"`) || !strings.Contains(listText, `"labels":["backend","bug"]`) {
+		t.Fatalf("unexpected list output: %s", listText)
+	}
+
+	labelsText := text(2)
+	if !strings.Contains(labelsText, `"backend"`) || !strings.Contains(labelsText, `"bug"`) {
+		t.Fatalf("unexpected labels output: %s", labelsText)
+	}
+
+	startText := text(3)
+	if !strings.Contains(startText, `"task_code":"CORE-1"`) {
+		t.Fatalf("unexpected start output: %s", startText)
+	}
+
+	resumeText := text(4)
+	if !strings.Contains(resumeText, `"action":"resume"`) || !strings.Contains(resumeText, `"task_code":"CORE-1"`) || !strings.Contains(resumeText, `"previous_timer_closed":true`) {
+		t.Fatalf("unexpected resume output: %s", resumeText)
+	}
+
+	_ = text(5)
+	var badRes struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(resps[5].Result, &badRes); err != nil {
+		t.Fatalf("unmarshal bad-date response: %v", err)
+	}
+	if !badRes.IsError {
+		t.Fatalf("expected isError for invalid due date, got %s", badRes.Content[0].Text)
+	}
+}
+
+func TestMCPOverdueFilterSkipsTerminalTasks(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Late open","due":"2026-12-10"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Late done","due":"2026-12-10","status":"done"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{"due":"overdue"}}}`,
+	)
+	if errOut != "" {
+		t.Fatalf("unexpected stderr: %s", errOut)
+	}
+	if len(resps) != 3 {
+		t.Fatalf("got %d responses, want 3", len(resps))
+	}
+	for i := 0; i < 2; i++ {
+		if resps[i].Error != nil {
+			t.Fatalf("create %d error: %+v", i, resps[i].Error)
+		}
+	}
+
+	var callRes struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(resps[2].Result, &callRes); err != nil {
+		t.Fatalf("unmarshal list response: %v", err)
+	}
+	if callRes.IsError {
+		t.Fatalf("list returned isError: %s", callRes.Content[0].Text)
+	}
+	text := callRes.Content[0].Text
+	if !strings.Contains(text, "Late open") {
+		t.Fatalf("expected open overdue task, got %s", text)
+	}
+	if strings.Contains(text, "Late done") {
+		t.Fatalf("expected done task excluded from overdue, got %s", text)
+	}
 }

@@ -21,6 +21,7 @@ type testTUIEnv struct {
 	projectSvc *service.ProjectService
 	cycleSvc   *service.CycleService
 	reportSvc  *service.ReportService
+	labelSvc   *service.LabelService
 	now        *time.Time
 	bellCount  *int
 	notifies   *[]string
@@ -42,11 +43,12 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 	bells := 0
 	var notifies []string
 
-	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store))
+	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store), service.WithLabelRepository(store))
 	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(clock))
 	projectSvc := service.NewProjectService(store, service.WithProjectClock(clock))
 	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock))
 	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(loc))
+	labelSvc := service.NewLabelService(store)
 	reviewSvc := service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(loc))
 
 	m := NewModel(context.Background(), Config{
@@ -56,12 +58,15 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		CycleSvc:         cycleSvc,
 		ReportSvc:        reportSvc,
 		ReviewSvc:        reviewSvc,
+		LabelSvc:         labelSvc,
 		PomodoroDuration: 25 * time.Minute,
 		BreakDuration:    5 * time.Minute,
 		Clock:            clock,
 		Location:         loc,
 		Bell:             func() { bells++ },
 		Notifier:         func(title, body string) { notifies = append(notifies, title+": "+body) },
+		ViewStore:        newMemoryViewStore(nil),
+		IdleThreshold:    8 * time.Hour,
 	})
 	return testTUIEnv{
 		model:      m,
@@ -70,6 +75,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		projectSvc: projectSvc,
 		cycleSvc:   cycleSvc,
 		reportSvc:  reportSvc,
+		labelSvc:   labelSvc,
 		now:        &now,
 		bellCount:  &bells,
 		notifies:   &notifies,
@@ -923,13 +929,13 @@ func TestTUIUXQuickTokensSplitFocusDeleteAndContextualHelp(t *testing.T) {
 		t.Fatalf("expected live split preview updated to CORE-2, got %+v", dt)
 	}
 
-	// Focus detail with 'l', open unified edit ('i') and update Status (field 4) + Priority (field 5).
+	// Focus detail with 'l', open unified edit ('i') and update Status (field 6) + Priority (field 7).
 	m, _ = sendKey(t, m, tea.KeyRunes, 'l')
 	if !m.detailFocused {
 		t.Fatal("expected detailFocused=true after 'l'")
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'i')
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 6; i++ {
 		m, _ = sendKey(t, m, tea.KeyTab)
 	}
 	m, _ = sendKey(t, m, tea.KeyRight) // todo -> in_progress
@@ -1150,5 +1156,291 @@ func TestTUINewProjectFormCreatesProject(t *testing.T) {
 	m, _ = sendKey(t, m, tea.KeyEsc)
 	if m.mode != modeNormal {
 		t.Fatalf("expected Esc to return to modeNormal, got %v", m.mode)
+	}
+}
+
+func TestTUIPaletteOpensAndRunsActions(t *testing.T) {
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := runModelCmd(t, env.model, env.model.RefreshCmd())
+
+	// Ctrl+K opens the command palette.
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	if m.mode != modePalette {
+		t.Fatalf("expected modePalette after ctrl+k, got %v", m.mode)
+	}
+	if view := m.View(); !strings.Contains(view, "Comandos") {
+		t.Fatalf("expected palette in view, got %q", view)
+	}
+
+	// Typing filters the entries, Enter executes "Nueva tarea".
+	m = sendRunesAndExec(t, m, "nueva tarea")
+	if len(m.paletteItems) == 0 || m.paletteItems[0].Action != paletteActionNewTask {
+		t.Fatalf("expected NewTask entry, got %+v", m.paletteItems)
+	}
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeNewTask {
+		t.Fatalf("expected modeNewTask after palette enter, got %v", m.mode)
+	}
+
+	// Esc closes the new-task modal; palette can be cancelled too.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.mode != modeNormal {
+		t.Fatalf("expected modeNormal after cancel, got %v", m.mode)
+	}
+}
+
+func TestTUISavedViewsPersistAndApply(t *testing.T) {
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := runModelCmd(t, env.model, env.model.RefreshCmd())
+
+	// Switch to the "Todas" view and a due filter, then save the view.
+	m, _ = sendKey(t, m, tea.KeyRunes, '2')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'f')
+	if m.dueFilter != domain.DueToday {
+		t.Fatalf("expected DueToday after 'f', got %v", m.dueFilter)
+	}
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	m = sendRunesAndExec(t, m, "guardar vista")
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeSaveView {
+		t.Fatalf("expected modeSaveView, got %v", m.mode)
+	}
+	m = sendRunesAndExec(t, m, "Hoy")
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeNormal {
+		t.Fatalf("expected modeNormal after saving view, got %v", m.mode)
+	}
+	if len(m.savedViews) != 1 || m.savedViews[0].Name != "Hoy" {
+		t.Fatalf("expected saved view 'Hoy', got %+v", m.savedViews)
+	}
+
+	// Change filters, then re-apply the saved view from the palette.
+	m, _ = sendKey(t, m, tea.KeyRunes, '1')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'f')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'f')
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	m = sendRunesAndExec(t, m, "vista: hoy")
+	if len(m.paletteItems) == 0 || m.paletteItems[0].Action != paletteActionView {
+		t.Fatalf("expected saved view entry, got %+v", m.paletteItems)
+	}
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeNormal {
+		t.Fatalf("expected modeNormal after applying view, got %v", m.mode)
+	}
+	if m.filterMode != FilterAll || m.dueFilter != domain.DueToday {
+		t.Fatalf("expected restored filters, got mode=%v due=%v", m.filterMode, m.dueFilter)
+	}
+	if len(m.savedViews) != 1 {
+		t.Fatalf("expected 1 saved view, got %d", len(m.savedViews))
+	}
+}
+
+func TestTUIIdlePromptTrimsAndResumeLast(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open memory sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	now := start
+	clock := func() time.Time { return now }
+	loc := time.FixedZone("ART", -3*3600)
+	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store), service.WithLabelRepository(store))
+	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(clock))
+	projectSvc := service.NewProjectService(store, service.WithProjectClock(clock))
+	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock))
+	labelSvc := service.NewLabelService(store)
+
+	m := NewModel(ctx, Config{
+		TaskSvc:       taskSvc,
+		TimerSvc:      timerSvc,
+		ProjectSvc:    projectSvc,
+		CycleSvc:      cycleSvc,
+		LabelSvc:      labelSvc,
+		Clock:         clock,
+		Location:      loc,
+		ViewStore:     newMemoryViewStore(nil),
+		IdleThreshold: 10 * time.Minute,
+	})
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	task, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Idle task", Status: domain.StatusTodo})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	m = runModelCmd(t, m, m.RefreshCmd())
+	m, cmd := sendKey(t, m, tea.KeyRunes, 't')
+	m = runModelCmd(t, m, cmd)
+	if !m.activeTimer.Active {
+		t.Fatal("expected active timer after 't'")
+	}
+
+	// 15 minutes without interaction triggers the idle prompt.
+	now = now.Add(15 * time.Minute)
+	next, _ := m.Update(tickMsg(now))
+	m = next.(Model)
+	if m.mode != modeIdlePrompt {
+		t.Fatalf("expected idle prompt, got %v", m.mode)
+	}
+	if view := m.View(); !strings.Contains(view, "¿Seguís trabajando?") {
+		t.Fatalf("expected idle prompt in view, got %q", view)
+	}
+
+	// 't' trims the entry to the last activity (10:00), leaving 0s tracked.
+	m, cmd = sendKey(t, m, tea.KeyRunes, 't')
+	m = runModelCmd(t, m, cmd)
+	if m.mode != modeNormal {
+		t.Fatalf("expected normal mode after trim, got %v", m.mode)
+	}
+	if m.activeTimer.Active {
+		t.Fatal("expected timer stopped after trim")
+	}
+	entries, err := timerSvc.ListTimeEntries(ctx, task.Code)
+	if err != nil {
+		t.Fatalf("list entries: %v", err)
+	}
+	if len(entries) != 1 || entries[0].EndedAt == nil || !entries[0].EndedAt.Equal(start) {
+		t.Fatalf("expected entry trimmed to %v, got %+v", start, entries)
+	}
+
+	// Resume the last timer with 'R'.
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'R')
+	m = runModelCmd(t, m, cmd)
+	if !m.activeTimer.Active || m.activeTimer.Task == nil || m.activeTimer.Task.ID != task.ID {
+		t.Fatalf("expected resumed timer on %s, got %+v", task.Code, m.activeTimer)
+	}
+}
+
+func TestTUIQuickCaptureDueAndLabelFilters(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := runModelCmd(t, env.model, env.model.RefreshCmd())
+
+	// Quick capture with due and label tokens.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'n')
+	m = sendRunesAndExec(t, m, "Write report due:today label:work +urgent")
+	m, cmd := sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	tasks, err := env.taskSvc.ListTasks(ctx, domain.TaskFilter{})
+	if err != nil {
+		t.Fatalf("list tasks: %v", err)
+	}
+	if len(tasks) != 1 {
+		t.Fatalf("expected 1 task, got %d", len(tasks))
+	}
+	created := tasks[0]
+	if created.Title != "Write report" {
+		t.Fatalf("expected tokens stripped from title, got %q", created.Title)
+	}
+	today := domain.TodayIn(start, env.model.location)
+	if created.DueDate == nil || !created.DueDate.Equal(today) {
+		t.Fatalf("expected due today (%v), got %v", today, created.DueDate)
+	}
+	if len(created.Labels) != 2 || created.Labels[0] != "urgent" || created.Labels[1] != "work" {
+		t.Fatalf("unexpected labels: %#v", created.Labels)
+	}
+
+	// A second task due tomorrow should only appear under "Próximas".
+	tomorrow := today.AddDate(0, 0, 1)
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:   "Tomorrow task",
+		DueDate: &tomorrow,
+		Labels:  []string{"work"},
+	}); err != nil {
+		t.Fatalf("create tomorrow task: %v", err)
+	}
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// f -> Hoy.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'f')
+	if m.dueFilter != domain.DueToday || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Title != "Write report" {
+		t.Fatalf("expected only today's task, got due=%v tasks=%+v", m.dueFilter, m.FilteredTasks())
+	}
+	// f -> Próximas.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'f')
+	if m.dueFilter != domain.DueUpcoming || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Title != "Tomorrow task" {
+		t.Fatalf("expected only upcoming task, got due=%v tasks=%+v", m.dueFilter, m.FilteredTasks())
+	}
+	// f -> Vencidas (none).
+	m, _ = sendKey(t, m, tea.KeyRunes, 'f')
+	if m.dueFilter != domain.DueOverdue || len(m.FilteredTasks()) != 0 {
+		t.Fatalf("expected no overdue tasks, got due=%v tasks=%+v", m.dueFilter, m.FilteredTasks())
+	}
+
+	// Reset the due filter, then cycle labels: urgent -> work -> all.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'f')
+	if m.dueFilter != domain.DueAny {
+		t.Fatalf("expected DueAny, got %v", m.dueFilter)
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'L')
+	if m.labelFilter != "urgent" || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Title != "Write report" {
+		t.Fatalf("expected urgent label filter, got %q tasks=%+v", m.labelFilter, m.FilteredTasks())
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'L')
+	if m.labelFilter != "work" || len(m.FilteredTasks()) != 2 {
+		t.Fatalf("expected work label filter with 2 tasks, got %q tasks=%+v", m.labelFilter, m.FilteredTasks())
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'L')
+	if m.labelFilter != "" || len(m.FilteredTasks()) != 2 {
+		t.Fatalf("expected label filter cleared, got %q tasks=%+v", m.labelFilter, m.FilteredTasks())
+	}
+}
+
+func TestTUIPaletteJumpsToTaskAndProject(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := runModelCmd(t, env.model, env.model.RefreshCmd())
+
+	if _, err := env.projectSvc.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	task, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "OPS", Title: "Palette jump", Status: domain.StatusTodo})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Jump to a task by code: opens its detail panel.
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	m = sendRunesAndExec(t, m, task.Code)
+	if len(m.paletteItems) == 0 || m.paletteItems[0].Action != paletteActionGotoTask {
+		t.Fatalf("expected goto-task entry, got %+v", m.paletteItems)
+	}
+	m, cmd := sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if !m.detailOpen || m.detailTaskID != task.ID {
+		t.Fatalf("expected detail open on %s, got open=%v id=%d", task.Code, m.detailOpen, m.detailTaskID)
+	}
+
+	// Jump to a project by key: applies the project filter.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	m = sendRunesAndExec(t, m, "OPS")
+	var projectEntry *PaletteItem
+	for i := range m.paletteItems {
+		if m.paletteItems[i].Action == paletteActionGotoProject && m.paletteItems[i].Target == "OPS" {
+			projectEntry = &m.paletteItems[i]
+			m.paletteCursor = i
+			break
+		}
+	}
+	if projectEntry == nil {
+		t.Fatalf("expected goto-project entry, got %+v", m.paletteItems)
+	}
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.selectedProjectKey != "OPS" {
+		t.Fatalf("expected OPS project filter, got %q", m.selectedProjectKey)
+	}
+	if len(m.filteredTasks) != 1 || m.filteredTasks[0].ID != task.ID {
+		t.Fatalf("expected only the OPS task, got %+v", m.filteredTasks)
 	}
 }

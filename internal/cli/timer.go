@@ -47,6 +47,28 @@ func newStartCmd(rt *appRuntime) *cobra.Command {
 	return cmd
 }
 
+func newResumeCmd(rt *appRuntime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "resume",
+		Short: "Resume the timer on the most recently used task",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			svcs, closeFn, err := rt.openServices(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = closeFn() }()
+
+			outcome, err := svcs.timer.ResumeLast(cmd.Context())
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Resumed %s: %s\n", outcome.Task.Code, outcome.Task.Title)
+			return err
+		},
+	}
+}
+
 func newStopCmd(rt *appRuntime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "stop",

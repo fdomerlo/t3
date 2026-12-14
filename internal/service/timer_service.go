@@ -200,3 +200,24 @@ func (s *TimerService) UpdateTimeEntry(
 func (s *TimerService) DeleteTimeEntry(ctx context.Context, entryID int64) error {
 	return s.timers.DeleteTimeEntry(ctx, entryID)
 }
+
+// ResumeLast starts a new timer on the task of the most recent time entry.
+func (s *TimerService) ResumeLast(ctx context.Context) (domain.StartTimerOutcome, error) {
+	entry, err := s.timers.GetLatestTimeEntry(ctx)
+	if err != nil {
+		return domain.StartTimerOutcome{}, err
+	}
+	task, err := s.tasks.GetTaskByID(ctx, entry.TaskID)
+	if err != nil {
+		return domain.StartTimerOutcome{}, err
+	}
+	return s.timers.StartTimer(ctx, task.ID, "", s.now().UTC())
+}
+
+// TrimActiveTimer closes the active entry at endAt (used by idle detection).
+func (s *TimerService) TrimActiveTimer(ctx context.Context, endAt time.Time) (domain.ActiveTimer, error) {
+	if endAt.IsZero() {
+		return domain.ActiveTimer{}, fmt.Errorf("%w: trim timestamp is required", domain.ErrInvalidInput)
+	}
+	return s.timers.TrimActiveTimer(ctx, endAt.UTC())
+}

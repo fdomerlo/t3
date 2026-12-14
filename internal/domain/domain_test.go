@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -208,5 +209,82 @@ func TestNextWorkflowStatusAndPriority(t *testing.T) {
 	}
 	if got := domain.PriorityUrgent.NextPriority(); got != domain.PriorityNone {
 		t.Fatalf("urgent next = %v, want none", got)
+	}
+}
+
+func TestParseDueDateAndClassify(t *testing.T) {
+	now := time.Date(2026, 12, 14, 15, 30, 0, 0, time.UTC)
+	loc := time.FixedZone("ART", -3*3600) // 12:30 local on the 14th.
+
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"2026-12-20", "2026-12-20"},
+		{"today", "2026-12-14"},
+		{"hoy", "2026-12-14"},
+		{"tomorrow", "2026-12-15"},
+		{"+7d", "2026-12-21"},
+		{"-1d", "2026-12-13"},
+	}
+	for _, tc := range cases {
+		due, err := domain.ParseDueDate(tc.input, now, loc)
+		if err != nil {
+			t.Fatalf("ParseDueDate(%q): %v", tc.input, err)
+		}
+		if got := domain.FormatDueDate(due); got != tc.want {
+			t.Fatalf("ParseDueDate(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+
+	for _, empty := range []string{"", "none", "-"} {
+		due, err := domain.ParseDueDate(empty, now, loc)
+		if err != nil || due != nil {
+			t.Fatalf("ParseDueDate(%q) expected nil, got %v err=%v", empty, due, err)
+		}
+	}
+	if _, err := domain.ParseDueDate("not-a-date", now, loc); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput, got %v", err)
+	}
+
+	today := now
+	overdue := now.AddDate(0, 0, -2)
+	tomorrow := now.AddDate(0, 0, 1)
+	far := now.AddDate(0, 0, 30)
+	if got := domain.ClassifyDue(&today, now, loc); got != domain.DueStateToday {
+		t.Fatalf("expected today, got %v", got)
+	}
+	if got := domain.ClassifyDue(&overdue, now, loc); got != domain.DueStateOverdue {
+		t.Fatalf("expected overdue, got %v", got)
+	}
+	if got := domain.ClassifyDue(&tomorrow, now, loc); got != domain.DueStateSoon {
+		t.Fatalf("expected soon, got %v", got)
+	}
+	if got := domain.ClassifyDue(&far, now, loc); got != domain.DueStateFuture {
+		t.Fatalf("expected future, got %v", got)
+	}
+
+	if !domain.DueToday.MatchesDue(&today, domain.StatusTodo, now, loc) {
+		t.Fatal("expected today task to match DueToday")
+	}
+	if domain.DueOverdue.MatchesDue(&overdue, domain.StatusDone, now, loc) {
+		t.Fatal("expected done task not to match DueOverdue")
+	}
+	if !domain.DueOverdue.MatchesDue(&overdue, domain.StatusTodo, now, loc) {
+		t.Fatal("expected open overdue task to match DueOverdue")
+	}
+}
+
+func TestLabelsNormalizationAndValidation(t *testing.T) {
+	if got := domain.ParseLabels("Bug, backend,bug,  UI "); len(got) != 3 || got[0] != "backend" || got[1] != "bug" || got[2] != "ui" {
+		t.Fatalf("unexpected parsed labels: %#v", got)
+	}
+	if err := (domain.Label{Name: "Bug"}).Validate(); err != nil {
+		t.Fatalf("expected valid label, got %v", err)
+	}
+	for _, invalid := range []string{"", "with space", "ümlaut", strings.Repeat("a", 40)} {
+		if err := (domain.Label{Name: invalid}).Validate(); err == nil {
+			t.Fatalf("expected invalid label %q", invalid)
+		}
 	}
 }

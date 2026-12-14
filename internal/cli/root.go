@@ -42,6 +42,7 @@ type runtimeServices struct {
 	report   *service.ReportService
 	review   *service.ReviewService
 	transfer *service.TransferService
+	label    *service.LabelService
 }
 
 func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() error, error) {
@@ -66,13 +67,14 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 	)
 
 	svcs := runtimeServices{
-		task:     service.NewTaskService(store, store, store, service.WithTaskClock(r.clock), service.WithCycleRepository(store)),
+		task:     service.NewTaskService(store, store, store, service.WithTaskClock(r.clock), service.WithCycleRepository(store), service.WithLabelRepository(store)),
 		timer:    service.NewTimerService(store, store, service.WithTimerClock(r.clock)),
 		project:  service.NewProjectService(store, service.WithProjectClock(r.clock)),
 		cycle:    service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
 		report:   reportSvc,
 		review:   reviewSvc,
 		transfer: service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock)),
+		label:    service.NewLabelService(store),
 	}
 	return svcs, store.Close, nil
 }
@@ -125,6 +127,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 				CycleSvc:         svcs.cycle,
 				ReportSvc:        svcs.report,
 				ReviewSvc:        svcs.review,
+				LabelSvc:         svcs.label,
 				PomodoroDuration: rt.pomodoroDur,
 				BreakDuration:    rt.breakDur,
 				Clock:            rt.clock,
@@ -162,11 +165,13 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newEditCmd(rt),
 		newDeleteCmd(rt),
 		newStartCmd(rt),
+		newResumeCmd(rt),
 		newStopCmd(rt),
 		newStatusCmd(rt),
 		newDoneCmd(rt),
 		newProjectCmd(rt),
 		newCycleCmd(rt),
+		newLabelCmd(rt),
 		newLogCmd(rt),
 		newReportCmd(rt),
 		newReviewCmd(rt),

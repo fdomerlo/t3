@@ -43,6 +43,8 @@ type TimeEntryRepository interface {
 	StopActiveTimerForTask(ctx context.Context, taskID int64, now time.Time) (*TimeEntry, error)
 	GetActiveTimer(ctx context.Context) (ActiveTimer, error)
 	GetTimeEntryByID(ctx context.Context, id int64) (TimeEntry, error)
+	GetLatestTimeEntry(ctx context.Context) (TimeEntry, error)
+	TrimActiveTimer(ctx context.Context, endAt time.Time) (ActiveTimer, error)
 	CreateManualTimeEntry(ctx context.Context, entry TimeEntry) (TimeEntry, error)
 	UpdateTimeEntry(ctx context.Context, entry TimeEntry) (TimeEntry, error)
 	DeleteTimeEntry(ctx context.Context, id int64) error
@@ -54,4 +56,13 @@ type TimeEntryRepository interface {
 type ReportRepository interface {
 	ListTimeEntriesInRange(ctx context.Context, filter ReportFilter) ([]ReportTimeRow, error)
 	ListCompletedTasksInRange(ctx context.Context, filter ReportFilter) ([]Task, error)
+}
+
+type LabelRepository interface {
+	GetOrCreateLabel(ctx context.Context, name string) (Label, error)
+	ListLabels(ctx context.Context) ([]Label, error)
+	DeleteLabel(ctx context.Context, name string) error
+	SetTaskLabels(ctx context.Context, taskID int64, names []string) error
+	ListTaskLabels(ctx context.Context, taskID int64) ([]Label, error)
+	ListLabelsForTasks(ctx context.Context, taskIDs []int64) (map[int64][]string, error)
 }

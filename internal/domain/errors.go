@@ -12,6 +12,7 @@ var (
 	ErrCycleNotFound     = fmt.Errorf("cycle %w", ErrNotFound)
 	ErrTimeEntryNotFound = fmt.Errorf("time entry %w", ErrNotFound)
 	ErrNoActiveTimer     = errors.New("no active timer")
+	ErrNoPreviousTimer   = errors.New("no previous timer")
 	ErrActiveCycleExists = errors.New("an active cycle already exists")
 	ErrInvalidInput      = errors.New("invalid input")
 	ErrDuplicateKey      = errors.New("duplicate key")

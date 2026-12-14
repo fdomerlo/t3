@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fdomerlo/tui-task-traker/internal/service"
 	"github.com/fdomerlo/tui-task-traker/internal/version"
@@ -32,7 +33,11 @@ type Dependencies struct {
 	Cycles   *service.CycleService
 	Tasks    *service.TaskService
 	Timers   *service.TimerService
+	Labels   *service.LabelService
 	Version  string
+	// Clock and Location are optional; they make due-date filters deterministic.
+	Clock    func() time.Time
+	Location *time.Location
 	In       io.Reader
 	Out      io.Writer
 	Err      io.Writer
@@ -44,7 +49,10 @@ type Server struct {
 	cycles   *service.CycleService
 	tasks    *service.TaskService
 	timers   *service.TimerService
+	labels   *service.LabelService
 	version  string
+	clock    func() time.Time
+	location *time.Location
 
 	in          io.Reader
 	out         io.Writer
@@ -79,12 +87,24 @@ func NewServer(deps Dependencies) (*Server, error) {
 		ver = version.Current().Version
 	}
 
+	clock := deps.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	location := deps.Location
+	if location == nil {
+		location = time.Local
+	}
+
 	s := &Server{
 		projects: deps.Projects,
 		cycles:   deps.Cycles,
 		tasks:    deps.Tasks,
 		timers:   deps.Timers,
+		labels:   deps.Labels,
 		version:  ver,
+		clock:    clock,
+		location: location,
 		in:       in,
 		out:      out,
 		err:      errOut,

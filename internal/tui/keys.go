@@ -20,6 +20,12 @@ type KeyMap struct {
 	CycleFilter    key.Binding
 	CycleProject   key.Binding
 	FilterCycle    key.Binding
+	DueFilter      key.Binding
+	LabelFilter    key.Binding
+	Palette        key.Binding
+	ResumeLast     key.Binding
+	IdleContinue   key.Binding
+	IdleTrim       key.Binding
 	Search         key.Binding
 	Clear          key.Binding
 	OpenDetail     key.Binding
@@ -101,6 +107,30 @@ func DefaultKeyMap() KeyMap {
 		FilterCycle: key.NewBinding(
 			key.WithKeys("c"),
 			key.WithHelp("c", "ciclo activo"),
+		),
+		DueFilter: key.NewBinding(
+			key.WithKeys("f"),
+			key.WithHelp("f", "fechas"),
+		),
+		LabelFilter: key.NewBinding(
+			key.WithKeys("L"),
+			key.WithHelp("L", "label"),
+		),
+		Palette: key.NewBinding(
+			key.WithKeys("ctrl+k"),
+			key.WithHelp("ctrl+k", "comandos"),
+		),
+		ResumeLast: key.NewBinding(
+			key.WithKeys("R"),
+			key.WithHelp("R", "reanudar timer"),
+		),
+		IdleContinue: key.NewBinding(
+			key.WithKeys("s", "enter", "esc"),
+			key.WithHelp("s", "seguir"),
+		),
+		IdleTrim: key.NewBinding(
+			key.WithKeys("t"),
+			key.WithHelp("t", "recortar"),
 		),
 		Search: key.NewBinding(
 			key.WithKeys("/"),
@@ -202,6 +232,7 @@ func (k KeyMap) ShortHelp() []key.Binding {
 		k.TogglePomodoro,
 		k.DailyReview,
 		k.NewTask,
+		k.Palette,
 		k.Search,
 		k.Help,
 		k.Quit,
@@ -233,6 +264,16 @@ func (c contextualHelpMap) FullHelp() [][]key.Binding {
 func (m Model) activeHelpMap() help.KeyMap {
 	k := m.keys
 	switch {
+	case m.mode == modeIdlePrompt:
+		return contextualHelpMap{
+			short: []key.Binding{k.IdleContinue, k.IdleTrim},
+			full:  [][]key.Binding{{k.IdleContinue, k.IdleTrim}},
+		}
+	case m.mode == modePalette:
+		return contextualHelpMap{
+			short: []key.Binding{k.Up, k.Down, k.OpenDetail, k.Clear},
+			full:  [][]key.Binding{{k.Up, k.Down, k.OpenDetail, k.Clear}},
+		}
 	case m.reviewOpen:
 		return contextualHelpMap{
 			short: []key.Binding{k.Up, k.Down, k.ReviewCycle, k.MarkDone, k.ReviewBacklog, k.ReviewClose, k.Clear},
@@ -259,9 +300,9 @@ func (m Model) activeHelpMap() help.KeyMap {
 			},
 		}
 	default:
-		short := []key.Binding{k.Up, k.Down, k.OpenDetail, k.ToggleTimer, k.NewTask, k.DeleteTask, k.Search, k.DailyReview, k.Help, k.Quit}
+		short := []key.Binding{k.Up, k.Down, k.OpenDetail, k.ToggleTimer, k.NewTask, k.DeleteTask, k.ResumeLast, k.Palette, k.Search, k.DailyReview, k.Help, k.Quit}
 		if m.isSplitView() {
-			short = []key.Binding{k.Up, k.Down, k.FocusDetail, k.ToggleTimer, k.NewTask, k.DeleteTask, k.Search, k.DailyReview, k.Help, k.Quit}
+			short = []key.Binding{k.Up, k.Down, k.FocusDetail, k.ToggleTimer, k.NewTask, k.DeleteTask, k.ResumeLast, k.Palette, k.Search, k.DailyReview, k.Help, k.Quit}
 		}
 		row1 := []key.Binding{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail}
 		if m.isSplitView() {
@@ -271,8 +312,8 @@ func (m Model) activeHelpMap() help.KeyMap {
 			short: short,
 			full: [][]key.Binding{
 				row1,
-				{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.NewTask, k.NewCycle, k.NewProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
-				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.Search, k.Clear},
+				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.DailyReview, k.NewTask, k.NewCycle, k.NewProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.DueFilter, k.LabelFilter, k.Palette, k.Search, k.Clear},
 				{k.Help, k.Quit},
 			},
 		}

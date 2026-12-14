@@ -62,6 +62,9 @@ const (
 	modeConfirmDeleteTask
 	modeNewCycle
 	modeNewProject
+	modePalette
+	modeSaveView
+	modeIdlePrompt
 )
 
 type pomodoroPhase string
@@ -108,6 +111,22 @@ func WithNotifier(notifier Notifier) Option {
 	}
 }
 
+func WithIdleThreshold(threshold time.Duration) Option {
+	return func(m *Model) {
+		if threshold > 0 {
+			m.idleThreshold = threshold
+		}
+	}
+}
+
+func WithViewStore(store ViewStore) Option {
+	return func(m *Model) {
+		if store != nil {
+			m.viewStore = store
+		}
+	}
+}
+
 func WithBell(bell BellFunc) Option {
 	return func(m *Model) {
 		if bell != nil {
@@ -124,6 +143,7 @@ type Model struct {
 	cycleSvc   *service.CycleService
 	reportSvc  *service.ReportService
 	reviewSvc  *service.ReviewService
+	labelSvc   *service.LabelService
 	clock      service.Clock
 	location   *time.Location
 	notifier   Notifier
@@ -131,6 +151,7 @@ type Model struct {
 
 	projects      []domain.Project
 	cycles        []domain.Cycle
+	labels        []domain.Label
 	activeCycle   *domain.Cycle
 	allTasks      []domain.Task
 	filteredTasks []domain.Task
@@ -143,6 +164,8 @@ type Model struct {
 	filterMode         FilterMode
 	selectedProjectKey string
 	filterActiveCycle  bool
+	dueFilter          domain.DueFilter
+	labelFilter        string
 	searchQuery        string
 	mode               InputMode
 
@@ -172,13 +195,15 @@ type Model struct {
 	newTaskInput textinput.Model
 	searchInput  textinput.Model
 
-	editTitleInput textinput.Model
-	editDescInput  textinput.Model
-	editEstInput   textinput.Model
-	editCycleID    *int64
-	editStatus     domain.TaskStatus
-	editPriority   domain.Priority
-	editFieldIdx   int
+	editTitleInput  textinput.Model
+	editDescInput   textinput.Model
+	editEstInput    textinput.Model
+	editDueInput    textinput.Model
+	editLabelsInput textinput.Model
+	editCycleID     *int64
+	editStatus      domain.TaskStatus
+	editPriority    domain.Priority
+	editFieldIdx    int
 
 	entryDurInput  textinput.Model
 	entryNoteInput textinput.Model
@@ -199,6 +224,19 @@ type Model struct {
 	projectKeyInput  textinput.Model
 	projectNameInput textinput.Model
 	projectFieldIdx  int
+
+	lastActivity  time.Time
+	idleThreshold time.Duration
+	idleSince     time.Time
+
+	paletteInput  textinput.Model
+	paletteItems  []PaletteItem
+	paletteCursor int
+
+	saveViewInput textinput.Model
+
+	viewStore  ViewStore
+	savedViews []SavedView
 
 	help         help.Model
 	showFullHelp bool
@@ -249,6 +287,18 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	editEstIn.CharLimit = 20
 	editEstIn.Width = 20
 
+	editDueIn := textinput.New()
+	editDueIn.Placeholder = "YYYY-MM-DD, hoy, +7d o vacío"
+	editDueIn.Prompt = ""
+	editDueIn.CharLimit = 20
+	editDueIn.Width = 20
+
+	editLabelsIn := textinput.New()
+	editLabelsIn.Placeholder = "bug, backend, urgente..."
+	editLabelsIn.Prompt = ""
+	editLabelsIn.CharLimit = 120
+	editLabelsIn.Width = 44
+
 	entryDurIn := textinput.New()
 	entryDurIn.Placeholder = "45m, 1h15m..."
 	entryDurIn.Prompt = ""
@@ -291,6 +341,18 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	projectNameIn.CharLimit = 80
 	projectNameIn.Width = 44
 
+	paletteIn := textinput.New()
+	paletteIn.Placeholder = "Buscar acción o vista..."
+	paletteIn.Prompt = "❯ "
+	paletteIn.CharLimit = 80
+	paletteIn.Width = 44
+
+	saveViewIn := textinput.New()
+	saveViewIn.Placeholder = "Nombre de la vista..."
+	saveViewIn.Prompt = ""
+	saveViewIn.CharLimit = 40
+	saveViewIn.Width = 40
+
 	styles := DefaultStyles()
 
 	h := help.New()
@@ -332,6 +394,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		cycleSvc:          cfg.CycleSvc,
 		reportSvc:         cfg.ReportSvc,
 		reviewSvc:         cfg.ReviewSvc,
+		labelSvc:          cfg.LabelSvc,
 		clock:             cfg.Clock,
 		location:          loc,
 		notifier:          cfg.Notifier,
@@ -345,6 +408,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		pomodoroDur:       pomoDur,
 		breakDur:          brkDur,
 		pomodoroRemaining: pomoDur,
+		idleThreshold:     DefaultIdleThreshold,
 		detailViewport:    detailVP,
 		reviewViewport:    reviewVP,
 		newTaskInput:      newTaskIn,
@@ -352,6 +416,8 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		editTitleInput:    editTitleIn,
 		editDescInput:     editDescIn,
 		editEstInput:      editEstIn,
+		editDueInput:      editDueIn,
+		editLabelsInput:   editLabelsIn,
 		entryDurInput:     entryDurIn,
 		entryNoteInput:    entryNoteIn,
 		cycleNameInput:    cycleNameIn,
@@ -359,11 +425,20 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		cycleEndInput:     cycleEndIn,
 		projectKeyInput:   projectKeyIn,
 		projectNameInput:  projectNameIn,
+		paletteInput:      paletteIn,
+		saveViewInput:     saveViewIn,
 		help:              h,
 		keys:              DefaultKeyMap(),
 		styles:            styles,
 		width:             100,
 		height:            30,
+	}
+
+	if cfg.ViewStore != nil {
+		m.viewStore = cfg.ViewStore
+	}
+	if cfg.IdleThreshold > 0 {
+		m.idleThreshold = cfg.IdleThreshold
 	}
 
 	for _, opt := range opts {
@@ -374,6 +449,16 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	if m.clock != nil {
 		m.now = m.clock().UTC()
 	}
+	if m.viewStore == nil {
+		m.viewStore = DefaultViewStore()
+	}
+	if views, err := m.viewStore.Load(); err == nil {
+		m.savedViews = views
+	}
+	if m.idleThreshold <= 0 {
+		m.idleThreshold = DefaultIdleThreshold
+	}
+	m.lastActivity = m.now
 	m.syncWidgets()
 
 	return m
@@ -440,6 +525,12 @@ func (m *Model) applyFilter(preferredTaskID int64) {
 		if !matchesFilterMode(t, m.filterMode) {
 			continue
 		}
+		if !m.dueFilter.MatchesDue(t.DueDate, t.Status, m.now, m.location) {
+			continue
+		}
+		if m.labelFilter != "" && !hasLabel(t, m.labelFilter) {
+			continue
+		}
 		if query != "" && !matchesSearch(t, query) {
 			continue
 		}
@@ -501,9 +592,16 @@ func (m Model) countByFilter(mode FilterMode) int {
 		if !m.matchesContext(t) {
 			continue
 		}
-		if matchesFilterMode(t, mode) {
-			count++
+		if !matchesFilterMode(t, mode) {
+			continue
 		}
+		if !m.dueFilter.MatchesDue(t.DueDate, t.Status, m.now, m.location) {
+			continue
+		}
+		if m.labelFilter != "" && !hasLabel(t, m.labelFilter) {
+			continue
+		}
+		count++
 	}
 	return count
 }
@@ -573,6 +671,18 @@ func (m Model) visibleTaskRows() int {
 	if m.mode == modeConfirmDeleteTask {
 		reserved++
 	}
+	if m.mode == modePalette {
+		// Modal box: title + input + N items + hint + 2 border lines.
+		reserved += paletteMaxVisible + 5
+	}
+	if m.mode == modeSaveView {
+		// Modal box: title + input + hint + 2 border lines.
+		reserved += 5
+	}
+	if m.mode == modeIdlePrompt {
+		// Modal box: title + question + hint + 2 border lines.
+		reserved += 5
+	}
 	if m.feedback != "" {
 		reserved++
 	}
@@ -628,6 +738,7 @@ type tableLayout struct {
 	width         int
 	showPrio      bool
 	showEst       bool
+	showDue       bool
 	showTime      bool
 	compactStatus bool
 	markerWidth   int
@@ -636,12 +747,14 @@ type tableLayout struct {
 	prioWidth     int
 	titleWidth    int
 	estWidth      int
+	dueWidth      int
 	timeWidth     int
 }
 
 func (m Model) computeTableLayout(w int) tableLayout {
 	showPrio := w >= 68
 	showEst := w >= 80
+	showDue := w >= 96
 	showTime := w >= 48
 	compactStatus := w < 56
 
@@ -664,6 +777,7 @@ func (m Model) computeTableLayout(w int) tableLayout {
 		markerWidth = 2
 		prioWidth   = 6
 		estWidth    = 5
+		dueWidth    = 10
 		timeWidth   = 8
 	)
 
@@ -676,6 +790,10 @@ func (m Model) computeTableLayout(w int) tableLayout {
 	if showEst {
 		colCount++
 		fixed += estWidth
+	}
+	if showDue {
+		colCount++
+		fixed += dueWidth
 	}
 	if showTime {
 		colCount++
@@ -691,6 +809,7 @@ func (m Model) computeTableLayout(w int) tableLayout {
 		width:         w,
 		showPrio:      showPrio,
 		showEst:       showEst,
+		showDue:       showDue,
 		showTime:      showTime,
 		compactStatus: compactStatus,
 		markerWidth:   markerWidth,
@@ -699,6 +818,7 @@ func (m Model) computeTableLayout(w int) tableLayout {
 		prioWidth:     prioWidth,
 		titleWidth:    titleWidth,
 		estWidth:      estWidth,
+		dueWidth:      dueWidth,
 		timeWidth:     timeWidth,
 	}
 }
@@ -723,6 +843,22 @@ func (m Model) parseQuickTaskInput(raw string) service.CreateTaskInput {
 	for _, tok := range strings.Fields(raw) {
 		lower := strings.ToLower(tok)
 		switch {
+		case strings.HasPrefix(lower, "due:") && len(tok) > 4:
+			if due, err := domain.ParseDueDate(tok[4:], m.now, m.location); err == nil {
+				in.DueDate = due
+				continue
+			}
+		case strings.HasPrefix(lower, "label:") && len(tok) > 6:
+			in.Labels = append(in.Labels, domain.ParseLabels(tok[6:])...)
+			continue
+		case isDueOffsetToken(tok):
+			if due, err := domain.ParseDueDate(tok, m.now, m.location); err == nil {
+				in.DueDate = due
+				continue
+			}
+		case strings.HasPrefix(tok, "+") && len(tok) > 1:
+			in.Labels = append(in.Labels, domain.ParseLabels(tok[1:])...)
+			continue
 		case strings.HasPrefix(tok, "@") && len(tok) > 1:
 			if key, ok := knownProjects[strings.ToUpper(tok[1:])]; ok {
 				in.ProjectKey = key
@@ -767,7 +903,21 @@ func (m Model) parseQuickTaskInput(raw string) service.CreateTaskInput {
 		titleParts = append(titleParts, tok)
 	}
 	in.Title = strings.TrimSpace(strings.Join(titleParts, " "))
+	in.Labels = domain.NormalizeLabels(in.Labels)
 	return in
+}
+
+// isDueOffsetToken reports whether tok looks like +3d / -1d (due date offset).
+func isDueOffsetToken(tok string) bool {
+	if len(tok) < 2 || (tok[0] != '+' && tok[0] != '-') {
+		return false
+	}
+	rest := strings.TrimSuffix(tok[1:], "d")
+	if rest == "" {
+		return false
+	}
+	_, err := strconv.Atoi(rest)
+	return err == nil
 }
 
 func cycleTaskStatus(cur domain.TaskStatus, step int) domain.TaskStatus {
@@ -1025,4 +1175,15 @@ func formatEditableDuration(d time.Duration) string {
 		return fmt.Sprintf("%dm", totalMins)
 	}
 	return d.String()
+}
+
+// hasLabel reports whether a task carries the given label (case-insensitive).
+func hasLabel(t domain.Task, label string) bool {
+	norm := domain.NormalizeLabel(label)
+	for _, l := range t.Labels {
+		if domain.NormalizeLabel(l) == norm {
+			return true
+		}
+	}
+	return false
 }

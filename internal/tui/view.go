@@ -42,6 +42,27 @@ func (m Model) View() string {
 	if m.mode == modeNewProject {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderNewProjectForm(maxInt(w-6, 16))))
 	}
+	if m.mode == modePalette {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderPalette(maxInt(w-6, 16))))
+	}
+	if m.mode == modeSaveView {
+		modalInner := maxInt(w-6, 16)
+		modalContent := m.styles.ModalTitle.Render("Guardar vista") + "\n" +
+			m.saveViewInput.View() + "\n" +
+			m.styles.ModalHint.Render(truncateText("Guardará filtros, proyecto, ciclo, label y búsqueda · Enter guardar · Esc cancelar", modalInner))
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(modalContent))
+	}
+	if m.mode == modeIdlePrompt {
+		taskLabel := "la tarea actual"
+		if m.activeTimer.Active && m.activeTimer.Task != nil {
+			taskLabel = m.activeTimer.Task.Code
+		}
+		modalInner := maxInt(w-6, 16)
+		modalContent := m.styles.ModalTitle.Render("¿Seguís trabajando?") + "\n" +
+			truncateText(fmt.Sprintf("El timer de %s lleva un rato sin actividad.", taskLabel), modalInner) + "\n" +
+			m.styles.ModalHint.Render(truncateText("s/Enter seguir · t recortar hasta la última actividad · Esc seguir", modalInner))
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(modalContent))
+	}
 	if m.mode == modeConfirmDeleteTask {
 		msg := fmt.Sprintf("¿Eliminar tarea %s? (y/Enter confirmar, n/Esc cancelar)", m.deletingTaskCode)
 		sections = append(sections, m.styles.FeedbackErr.Render(truncateText(msg, w)))
@@ -155,6 +176,14 @@ func (m Model) renderContextBar(w int) string {
 	}
 
 	left := projPill + "   " + cyclePill
+	if m.dueFilter != domain.DueAny {
+		duePill := m.styles.ContextActive.Render("Vence: " + m.dueFilter.String())
+		left += "   " + duePill
+	}
+	if m.labelFilter != "" {
+		labelPill := m.styles.ContextActive.Render("Label: " + m.labelFilter)
+		left += "   " + labelPill
+	}
 	if w < 72 {
 		return lipgloss.NewStyle().MaxWidth(w).Render(left)
 	}
@@ -198,6 +227,9 @@ func (m Model) renderTable(w int) string {
 	headerParts = append(headerParts, padRight("TÍTULO", layout.titleWidth))
 	if layout.showEst {
 		headerParts = append(headerParts, padRight("EST", layout.estWidth))
+	}
+	if layout.showDue {
+		headerParts = append(headerParts, padRight("VENCE", layout.dueWidth))
 	}
 	if layout.showTime {
 		headerParts = append(headerParts, padRight("TIEMPO", layout.timeWidth))
@@ -297,7 +329,16 @@ func (m Model) renderTable(w int) string {
 		}
 
 		titleText := padRight(truncateText(t.Title, layout.titleWidth), layout.titleWidth)
-		cells = append(cells, baseStyle.Render(titleText))
+		titleStyle := baseStyle
+		if !isSelected && !isActive {
+			switch domain.ClassifyDue(t.DueDate, m.now, m.location) {
+			case domain.DueStateOverdue:
+				titleStyle = m.styles.StatusCanceled
+			case domain.DueStateToday:
+				titleStyle = m.styles.StatusInProgress
+			}
+		}
+		cells = append(cells, titleStyle.Render(titleText))
 
 		if layout.showEst {
 			estStyle := baseStyle
@@ -305,6 +346,23 @@ func (m Model) renderTable(w int) string {
 				estStyle = m.styles.Muted
 			}
 			cells = append(cells, estStyle.Render(padRight(formatEstimate(t.EstimateMinutes), layout.estWidth)))
+		}
+		if layout.showDue {
+			dueLabel := "-"
+			if t.DueDate != nil {
+				dueLabel = domain.FormatDueDate(t.DueDate)
+			}
+			dueStyle := baseStyle
+			if !isSelected && !isActive {
+				dueStyle = m.styles.Muted
+				switch domain.ClassifyDue(t.DueDate, m.now, m.location) {
+				case domain.DueStateOverdue:
+					dueStyle = m.styles.StatusCanceled
+				case domain.DueStateToday:
+					dueStyle = m.styles.StatusInProgress
+				}
+			}
+			cells = append(cells, dueStyle.Render(padRight(dueLabel, layout.dueWidth)))
 		}
 		if layout.showTime {
 			dur := m.TaskDuration(t.ID)
@@ -387,14 +445,28 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 	lines = append(lines, lipgloss.NewStyle().MaxWidth(innerW).Render(header))
 	lines = append(lines, m.styles.Muted.Render(truncateText(fmt.Sprintf("Proyecto: %s  ·  Ciclo: %s", m.projectName(task.ProjectID), m.cycleName(task.CycleID)), innerW)))
 
+	dueLabel := "sin fecha"
+	if task.DueDate != nil {
+		dueLabel = domain.FormatDueDate(task.DueDate)
+		switch domain.ClassifyDue(task.DueDate, m.now, m.location) {
+		case domain.DueStateOverdue:
+			dueLabel += " (vencida)"
+		case domain.DueStateToday:
+			dueLabel += " (hoy)"
+		}
+	}
 	meta := fmt.Sprintf(
-		"%s  %s  Est: %s  Real: %s",
+		"%s  %s  Est: %s  Real: %s  Vence: %s",
 		renderStatusBadge(task.Status, false, m.styles),
 		renderPriorityBadge(task.Priority, m.styles),
 		formatEstimate(task.EstimateMinutes),
 		formatHMS(m.TaskDuration(task.ID)),
+		dueLabel,
 	)
 	lines = append(lines, lipgloss.NewStyle().MaxWidth(innerW).Render(meta))
+	if len(task.Labels) > 0 {
+		lines = append(lines, m.styles.Muted.Render(truncateText("Labels: "+strings.Join(task.Labels, ", "), innerW)))
+	}
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 
 	switch m.mode {
@@ -527,9 +599,11 @@ func (m Model) renderEditTaskForm(innerW int) []string {
 		fieldLabel(0, "Título", m.editTitleInput.View()),
 		fieldLabel(1, "Desc  ", m.editDescInput.View()),
 		fieldLabel(2, "Est   ", m.editEstInput.View()),
-		fieldLabel(3, "Ciclo ", cycleLabel),
-		fieldLabel(4, "Estado", statusLabel),
-		fieldLabel(5, "Prio  ", prioLabel),
+		fieldLabel(3, "Vence ", m.editDueInput.View()),
+		fieldLabel(4, "Labels", m.editLabelsInput.View()),
+		fieldLabel(5, "Ciclo ", cycleLabel),
+		fieldLabel(6, "Estado", statusLabel),
+		fieldLabel(7, "Prio  ", prioLabel),
 	}
 }
 
@@ -754,4 +828,28 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func (m Model) renderPalette(innerW int) string {
+	lines := []string{m.styles.ModalTitle.Render("Comandos")}
+	lines = append(lines, m.paletteInput.View())
+	if len(m.paletteItems) == 0 {
+		lines = append(lines, m.styles.Muted.Render("Sin coincidencias"))
+	} else {
+		start := 0
+		if m.paletteCursor >= paletteMaxVisible {
+			start = m.paletteCursor - paletteMaxVisible + 1
+		}
+		end := minInt(start+paletteMaxVisible, len(m.paletteItems))
+		for i := start; i < end; i++ {
+			item := m.paletteItems[i]
+			line := truncateText(fmt.Sprintf("  %s   %s", item.Title, item.Hint), innerW)
+			if i == m.paletteCursor {
+				line = m.styles.RowSelected.Render(padRight(line, innerW))
+			}
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines, m.styles.ModalHint.Render("↑/↓ mover · Enter ejecutar · Esc cancelar"))
+	return strings.Join(lines, "\n")
 }

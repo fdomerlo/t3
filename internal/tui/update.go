@@ -18,6 +18,7 @@ type tickMsg time.Time
 type dataLoadedMsg struct {
 	projects      []domain.Project
 	cycles        []domain.Cycle
+	labels        []domain.Label
 	activeCycle   *domain.Cycle
 	tasks         []domain.Task
 	active        service.TimerStatus
@@ -201,6 +202,15 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 			}
 		}
 
+		var labels []domain.Label
+		if m.labelSvc != nil {
+			var err error
+			labels, err = m.labelSvc.List(m.ctx)
+			if err != nil {
+				return dataLoadedMsg{err: err}
+			}
+		}
+
 		var cycles []domain.Cycle
 		var activeCycle *domain.Cycle
 		if m.cycleSvc != nil {
@@ -241,6 +251,7 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 		return dataLoadedMsg{
 			projects:      projects,
 			cycles:        cycles,
+			labels:        labels,
 			activeCycle:   activeCycle,
 			tasks:         tasks,
 			active:        active,
@@ -263,7 +274,7 @@ func (m Model) createTaskCmd(input service.CreateTaskInput) tea.Cmd {
 	}
 }
 
-func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *int64, status domain.TaskStatus, priority domain.Priority, origStatus domain.TaskStatus, origPriority domain.Priority) tea.Cmd {
+func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *int64, dueDate *time.Time, labels []string, status domain.TaskStatus, priority domain.Priority, origStatus domain.TaskStatus, origPriority domain.Priority) tea.Cmd {
 	return func() tea.Msg {
 		updated, err := m.taskSvc.UpdateTask(m.ctx, service.UpdateTaskInput{
 			Ref:             ref,
@@ -271,6 +282,9 @@ func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *i
 			Description:     desc,
 			EstimateMinutes: estMinutes,
 			CycleID:         cycleID,
+			DueDate:         dueDate,
+			Labels:          labels,
+			SetLabels:       true,
 		})
 		if err != nil {
 			return dataLoadedMsg{err: err}
@@ -393,6 +407,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.editTitleInput.Width = detailInputW
 		m.editDescInput.Width = detailInputW
+		m.editDueInput.Width = maxInt(minInt(detailInputW, 20), 12)
+		m.editLabelsInput.Width = detailInputW
 		m.entryNoteInput.Width = detailInputW
 		m.cycleNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.projectNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
@@ -450,6 +466,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
+		if m.activeTimer.Active && m.mode == modeNormal && !m.lastActivity.IsZero() {
+			if nextNow.Sub(m.lastActivity) >= m.idleThreshold {
+				m.mode = modeIdlePrompt
+				m.idleSince = m.lastActivity
+			}
+		}
+
 		m.syncWidgets()
 		if alert != nil {
 			return m, tea.Batch(tickCmd(), alert)
@@ -488,10 +511,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.projects = msg.projects
 		m.cycles = msg.cycles
+		m.labels = msg.labels
 		m.activeCycle = msg.activeCycle
 		m.allTasks = msg.tasks
 		m.activeTimer = msg.active
 		m.now = msg.loadedAt
+		m.lastActivity = msg.loadedAt
 		if m.pomodoroLastTick.IsZero() {
 			m.pomodoroLastTick = msg.loadedAt
 		}
@@ -507,6 +532,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.filterActiveCycle && m.activeCycle == nil {
 			m.filterActiveCycle = false
+		}
+		if m.labelFilter != "" {
+			found := false
+			for _, label := range m.labels {
+				if label.Name == m.labelFilter {
+					found = true
+					break
+				}
+			}
+			if !found {
+				m.labelFilter = ""
+			}
 		}
 
 		base := make(map[int64]time.Duration, len(msg.totals))
@@ -530,9 +567,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		if m.mode == modeIdlePrompt {
+			return m.updateIdlePromptMode(msg)
+		}
 		if msg.Type == tea.KeyCtrlC {
 			return m, tea.Quit
 		}
+		m.lastActivity = m.currentTime()
 
 		if m.reviewOpen {
 			return m.updateDailyReviewMode(msg)
@@ -555,6 +596,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateNewCycleMode(msg)
 		case modeNewProject:
 			return m.updateNewProjectMode(msg)
+		case modePalette:
+			return m.updatePaletteMode(msg)
+		case modeSaveView:
+			return m.updateSaveViewMode(msg)
+		case modeIdlePrompt:
+			return m.updateIdlePromptMode(msg)
 		default:
 			if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
 				return m.updateDetailBrowseMode(msg)
@@ -999,6 +1046,14 @@ func (m *Model) startEditTaskForm(task domain.Task) tea.Cmd {
 		m.editEstInput.SetValue("")
 	}
 	m.editEstInput.CursorEnd()
+	if task.DueDate != nil {
+		m.editDueInput.SetValue(domain.FormatDueDate(task.DueDate))
+	} else {
+		m.editDueInput.SetValue("")
+	}
+	m.editDueInput.CursorEnd()
+	m.editLabelsInput.SetValue(strings.Join(task.Labels, ", "))
+	m.editLabelsInput.CursorEnd()
 	if task.CycleID != nil {
 		id := *task.CycleID
 		m.editCycleID = &id
@@ -1016,6 +1071,8 @@ func (m *Model) focusEditField(idx int) {
 	m.editTitleInput.Blur()
 	m.editDescInput.Blur()
 	m.editEstInput.Blur()
+	m.editDueInput.Blur()
+	m.editLabelsInput.Blur()
 	switch idx {
 	case 0:
 		m.editTitleInput.Focus()
@@ -1023,6 +1080,10 @@ func (m *Model) focusEditField(idx int) {
 		m.editDescInput.Focus()
 	case 2:
 		m.editEstInput.Focus()
+	case 3:
+		m.editDueInput.Focus()
+	case 4:
+		m.editLabelsInput.Focus()
 	}
 }
 
@@ -1035,28 +1096,28 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyTab, tea.KeyDown:
-		next := (m.editFieldIdx + 1) % 6
+		next := (m.editFieldIdx + 1) % 8
 		m.focusEditField(next)
 		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyShiftTab, tea.KeyUp:
-		prev := (m.editFieldIdx + 5) % 6
+		prev := (m.editFieldIdx + 7) % 8
 		m.focusEditField(prev)
 		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyLeft:
 		switch m.editFieldIdx {
-		case 3:
+		case 5:
 			m.editCycleID = m.cycleCycleSelection(m.editCycleID, -1)
 			m.syncDetailViewport(true)
 			return m, nil
-		case 4:
+		case 6:
 			m.editStatus = cycleTaskStatus(m.editStatus, -1)
 			m.syncDetailViewport(true)
 			return m, nil
-		case 5:
+		case 7:
 			m.editPriority = cycleTaskPriority(m.editPriority, -1)
 			m.syncDetailViewport(true)
 			return m, nil
@@ -1064,15 +1125,15 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyRight, tea.KeySpace:
 		switch m.editFieldIdx {
-		case 3:
+		case 5:
 			m.editCycleID = m.cycleCycleSelection(m.editCycleID, 1)
 			m.syncDetailViewport(true)
 			return m, nil
-		case 4:
+		case 6:
 			m.editStatus = cycleTaskStatus(m.editStatus, 1)
 			m.syncDetailViewport(true)
 			return m, nil
-		case 5:
+		case 7:
 			m.editPriority = cycleTaskPriority(m.editPriority, 1)
 			m.syncDetailViewport(true)
 			return m, nil
@@ -1097,6 +1158,13 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.syncDetailViewport(true)
 			return m, nil
 		}
+		dueDate, err := domain.ParseDueDate(m.editDueInput.Value(), m.now, m.location)
+		if err != nil {
+			m.setFeedback(err.Error(), true)
+			m.syncDetailViewport(true)
+			return m, nil
+		}
+		labels := domain.ParseLabels(m.editLabelsInput.Value())
 		desc := strings.TrimSpace(m.editDescInput.Value())
 		var cycleID *int64
 		if m.editCycleID != nil {
@@ -1108,7 +1176,7 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeNormal
 		m.focusEditField(-1)
 		m.syncDetailViewport(false)
-		return m, m.updateTaskCmd(task.Code, title, desc, estMinutes, cycleID, nextStatus, nextPriority, task.Status, task.Priority)
+		return m, m.updateTaskCmd(task.Code, title, desc, estMinutes, cycleID, dueDate, labels, nextStatus, nextPriority, task.Status, task.Priority)
 	}
 
 	var cmd tea.Cmd
@@ -1119,6 +1187,10 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.editDescInput, cmd = m.editDescInput.Update(msg)
 	case 2:
 		m.editEstInput, cmd = m.editEstInput.Update(msg)
+	case 3:
+		m.editDueInput, cmd = m.editDueInput.Update(msg)
+	case 4:
+		m.editLabelsInput, cmd = m.editLabelsInput.Update(msg)
 	}
 	m.syncDetailViewport(true)
 	return m, cmd
@@ -1272,6 +1344,14 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
 
+	case key.Matches(msg, m.keys.ResumeLast):
+		return m, m.resumeLastTimerCmd()
+
+	case key.Matches(msg, m.keys.Palette):
+		cmd := m.openPalette()
+		m.syncWidgets()
+		return m, cmd
+
 	case key.Matches(msg, m.keys.Help):
 		m.showFullHelp = !m.showFullHelp
 		m.help.ShowAll = m.showFullHelp
@@ -1402,6 +1482,14 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
+
+	case key.Matches(msg, m.keys.ResumeLast):
+		return m, m.resumeLastTimerCmd()
+
+	case key.Matches(msg, m.keys.Palette):
+		cmd := m.openPalette()
+		m.syncWidgets()
+		return m, cmd
 
 	case key.Matches(msg, m.keys.Help):
 		m.showFullHelp = !m.showFullHelp
@@ -1556,6 +1644,23 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.applyFilter(0)
 		return m, nil
 
+	case key.Matches(msg, m.keys.DueFilter):
+		m.dueFilter = m.dueFilter.Next()
+		m.applyFilter(0)
+		if m.dueFilter == domain.DueAny {
+			m.setFeedback("Filtro de fechas: todas", false)
+		} else {
+			m.setFeedback("Filtro de fechas: "+m.dueFilter.String(), false)
+		}
+		m.syncWidgets()
+		return m, nil
+
+	case key.Matches(msg, m.keys.LabelFilter):
+		m.cycleLabelFilter()
+		m.applyFilter(0)
+		m.syncWidgets()
+		return m, nil
+
 	case key.Matches(msg, m.keys.Search):
 		m.mode = modeSearch
 		m.searchInput.SetValue(m.searchQuery)
@@ -1624,6 +1729,37 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) cycleLabelFilter() {
+	if len(m.labels) == 0 {
+		m.labelFilter = ""
+		m.setFeedback("No hay labels; crea una con 'label:nombre' o desde la CLI", true)
+		return
+	}
+	if m.labelFilter == "" {
+		m.labelFilter = m.labels[0].Name
+	} else {
+		nextIdx := -1
+		for i, label := range m.labels {
+			if label.Name == m.labelFilter {
+				if i+1 < len(m.labels) {
+					nextIdx = i + 1
+				}
+				break
+			}
+		}
+		if nextIdx >= 0 {
+			m.labelFilter = m.labels[nextIdx].Name
+		} else {
+			m.labelFilter = ""
+		}
+	}
+	if m.labelFilter == "" {
+		m.setFeedback("Label: todos", false)
+	} else {
+		m.setFeedback("Label: "+m.labelFilter, false)
+	}
+}
+
 func (m *Model) cycleProjectFilter() {
 	if len(m.projects) == 0 {
 		m.selectedProjectKey = ""
@@ -1681,4 +1817,45 @@ func (m *Model) syncSplitPreviewAfterMove() tea.Cmd {
 	m.detailViewport.GotoTop()
 	m.syncDetailViewport(false)
 	return m.loadDataCmd(sel.ID, "")
+}
+
+func (m Model) resumeLastTimerCmd() tea.Cmd {
+	return func() tea.Msg {
+		outcome, err := m.timerSvc.ResumeLast(m.ctx)
+		if err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		return m.loadDataCmd(0, fmt.Sprintf("Timer reanudado en %s: %s", outcome.Task.Code, outcome.Task.Title))()
+	}
+}
+
+func (m Model) trimTimerCmd(endAt time.Time) tea.Cmd {
+	return func() tea.Msg {
+		stopped, err := m.timerSvc.TrimActiveTimer(m.ctx, endAt)
+		if err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		elapsed := stopped.Entry.Duration(time.Time{})
+		return m.loadDataCmd(0, fmt.Sprintf("Timer recortado en %s [%s]", stopped.Task.Code, formatHMS(elapsed)))()
+	}
+}
+
+func (m Model) updateIdlePromptMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case key.Matches(msg, m.keys.IdleTrim):
+		endAt := m.idleSince
+		if endAt.IsZero() {
+			endAt = m.lastActivity
+		}
+		m.mode = modeNormal
+		m.syncWidgets()
+		return m, m.trimTimerCmd(endAt)
+	case key.Matches(msg, m.keys.IdleContinue), msg.Type == tea.KeyEsc, msg.Type == tea.KeyEnter, msg.Type == tea.KeyCtrlC:
+		m.mode = modeNormal
+		m.lastActivity = m.currentTime()
+		m.setFeedback("Timer continúa", false)
+		m.syncWidgets()
+		return m, nil
+	}
+	return m, nil
 }

@@ -55,3 +55,74 @@ func FormatEstimate(minutes int) string {
 		return fmt.Sprintf("%dm", m)
 	}
 }
+
+// parseDueFlag parses a --due flag value using the runtime clock and location.
+func parseDueFlag(raw string, rt *appRuntime) (*time.Time, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	now := time.Now().UTC()
+	if rt != nil && rt.clock != nil {
+		now = rt.clock().UTC()
+	}
+	loc := time.Local
+	if rt != nil && rt.location != nil {
+		loc = rt.location
+	}
+	return domain.ParseDueDate(raw, now, loc)
+}
+
+func formatDueLabel(due *time.Time) string {
+	if due == nil {
+		return "-"
+	}
+	return domain.FormatDueDate(due)
+}
+
+// dueFilter translates the --due flag into inclusive date-only bounds plus a
+// flag that limits "overdue" to open tasks.
+type dueFilter struct {
+	From     *time.Time
+	To       *time.Time
+	OnlyOpen bool
+}
+
+func dueRangeFlag(raw string, rt *appRuntime) (dueFilter, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" || trimmed == "all" {
+		return dueFilter{}, nil
+	}
+	now := time.Now().UTC()
+	if rt != nil && rt.clock != nil {
+		now = rt.clock().UTC()
+	}
+	loc := time.Local
+	if rt != nil && rt.location != nil {
+		loc = rt.location
+	}
+	today := domain.TodayIn(now, loc)
+	switch trimmed {
+	case "today", "hoy":
+		d := today
+		return dueFilter{From: &d, To: &d}, nil
+	case "upcoming", "proximas", "próximas", "next":
+		from := today.AddDate(0, 0, 1)
+		to := today.AddDate(0, 0, 7)
+		return dueFilter{From: &from, To: &to}, nil
+	case "overdue", "vencidas":
+		to := today.AddDate(0, 0, -1)
+		return dueFilter{To: &to, OnlyOpen: true}, nil
+	}
+	due, err := domain.ParseDueDate(trimmed, now, loc)
+	if err != nil {
+		return dueFilter{}, err
+	}
+	return dueFilter{From: due, To: due}, nil
+}
+
+func formatLabels(labels []string) string {
+	if len(labels) == 0 {
+		return "-"
+	}
+	return strings.Join(labels, ",")
+}

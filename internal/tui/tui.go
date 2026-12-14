@@ -16,6 +16,9 @@ import (
 const (
 	DefaultPomodoroDuration = 25 * time.Minute
 	DefaultBreakDuration    = 5 * time.Minute
+	// DefaultIdleThreshold is how long an active timer can run without user
+	// interaction before the TUI asks whether the user is still working.
+	DefaultIdleThreshold = 30 * time.Minute
 )
 
 type Notifier func(title, body string)
@@ -28,12 +31,15 @@ type Config struct {
 	CycleSvc         *service.CycleService
 	ReportSvc        *service.ReportService
 	ReviewSvc        *service.ReviewService
+	LabelSvc         *service.LabelService
 	PomodoroDuration time.Duration
 	BreakDuration    time.Duration
 	Clock            service.Clock
 	Location         *time.Location
 	Notifier         Notifier
 	Bell             BellFunc
+	ViewStore        ViewStore
+	IdleThreshold    time.Duration
 }
 
 // Run launches the interactive Bubble Tea TUI.

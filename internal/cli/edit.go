@@ -18,6 +18,8 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 		priorityRaw string
 		statusRaw   string
 		cycleRaw    string
+		dueRaw      string
+		labelsRaw   string
 	)
 
 	cmd := &cobra.Command{
@@ -31,7 +33,9 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 				!flags.Changed("estimate") &&
 				!flags.Changed("priority") &&
 				!flags.Changed("status") &&
-				!flags.Changed("cycle") {
+				!flags.Changed("cycle") &&
+				!flags.Changed("due") &&
+				!flags.Changed("label") {
 				return fmt.Errorf("%w: specify at least one field to update", domain.ErrInvalidInput)
 			}
 
@@ -46,7 +50,13 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 				return err
 			}
 
-			if flags.Changed("title") || flags.Changed("description") || flags.Changed("estimate") || flags.Changed("cycle") {
+			setLabels := flags.Changed("label")
+			var newLabels []string
+			if setLabels {
+				newLabels = domain.ParseLabels(labelsRaw)
+			}
+
+			if flags.Changed("title") || flags.Changed("description") || flags.Changed("estimate") || flags.Changed("cycle") || flags.Changed("due") || setLabels {
 				newTitle := task.Title
 				if flags.Changed("title") {
 					newTitle = title
@@ -58,6 +68,13 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 				newEst := task.EstimateMinutes
 				if flags.Changed("estimate") {
 					newEst, err = ParseEstimateMinutes(estimateRaw)
+					if err != nil {
+						return err
+					}
+				}
+				newDue := task.DueDate
+				if flags.Changed("due") {
+					newDue, err = parseDueFlag(dueRaw, rt)
 					if err != nil {
 						return err
 					}
@@ -81,6 +98,9 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 					Description:     newDesc,
 					EstimateMinutes: newEst,
 					CycleID:         newCycleID,
+					DueDate:         newDue,
+					Labels:          newLabels,
+					SetLabels:       setLabels,
 				})
 				if err != nil {
 					return err
@@ -120,6 +140,8 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().StringVar(&priorityRaw, "priority", "", "New priority (none|low|medium|high|urgent or 0..4)")
 	cmd.Flags().StringVarP(&statusRaw, "status", "s", "", "New status (backlog|todo|in_progress|done|canceled)")
 	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Assign cycle (active|<id>|none)")
+	cmd.Flags().StringVar(&dueRaw, "due", "", "New due date (YYYY-MM-DD, today, tomorrow, +7d, -1d, or none)")
+	cmd.Flags().StringVarP(&labelsRaw, "label", "l", "", "Replace labels (comma-separated; empty clears)")
 
 	return cmd
 }

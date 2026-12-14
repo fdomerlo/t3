@@ -17,6 +17,8 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 		description string
 		priorityRaw string
 		statusRaw   string
+		dueRaw      string
+		labelsRaw   string
 	)
 
 	cmd := &cobra.Command{
@@ -45,6 +47,11 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 				}
 			}
 
+			dueDate, err := parseDueFlag(dueRaw, rt)
+			if err != nil {
+				return err
+			}
+
 			svcs, closeFn, err := rt.openServices(cmd.Context())
 			if err != nil {
 				return err
@@ -59,19 +66,22 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 				Status:          status,
 				Priority:        priority,
 				EstimateMinutes: estMinutes,
+				DueDate:         dueDate,
+				Labels:          domain.ParseLabels(labelsRaw),
 			})
 			if err != nil {
 				return err
 			}
 
+			details := make([]string, 0, 2)
+			if task.DueDate != nil {
+				details = append(details, "due: "+domain.FormatDueDate(task.DueDate))
+			}
 			if task.EstimateMinutes > 0 {
-				_, err = fmt.Fprintf(
-					cmd.OutOrStdout(),
-					"Created %s: %s (est: %s)\n",
-					task.Code,
-					task.Title,
-					FormatEstimate(task.EstimateMinutes),
-				)
+				details = append(details, "est: "+FormatEstimate(task.EstimateMinutes))
+			}
+			if len(details) > 0 {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Created %s: %s (%s)\n", task.Code, task.Title, strings.Join(details, ", "))
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Created %s: %s\n", task.Code, task.Title)
@@ -84,6 +94,8 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().StringVarP(&description, "description", "d", "", "Task description")
 	cmd.Flags().StringVar(&priorityRaw, "priority", "", "Task priority (none|low|medium|high|urgent or 0..4)")
 	cmd.Flags().StringVarP(&statusRaw, "status", "s", "", "Initial status (backlog|todo|in_progress|done|canceled)")
+	cmd.Flags().StringVar(&dueRaw, "due", "", "Due date (YYYY-MM-DD, today, tomorrow, +7d, -1d, or none)")
+	cmd.Flags().StringVarP(&labelsRaw, "label", "l", "", "Comma-separated labels (created on demand)")
 
 	return cmd
 }

@@ -216,6 +216,8 @@ type Task struct {
 	Status          TaskStatus
 	Priority        Priority
 	EstimateMinutes int
+	DueDate         *time.Time
+	Labels          []string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	CompletedAt     *time.Time
@@ -282,6 +284,15 @@ type TaskFilter struct {
 	Status      *TaskStatus
 	CycleID     *int64
 	OnlyNoCycle bool
+	// DueFrom and DueTo are inclusive date-only bounds. They are compared
+	// against the task due_date column as YYYY-MM-DD strings.
+	DueFrom *time.Time
+	DueTo   *time.Time
+	// Label filters tasks that carry the given label (case-insensitive).
+	Label string
+	// OnlyOpen excludes tasks in a terminal status (done, canceled). It is used
+	// by the "overdue" due filter, which only makes sense for open tasks.
+	OnlyOpen bool
 }
 
 type ActiveTimer struct {

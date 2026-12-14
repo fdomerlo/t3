@@ -16,6 +16,7 @@ type TaskService struct {
 	tasks    domain.TaskRepository
 	timers   domain.TimeEntryRepository
 	cycles   domain.CycleRepository
+	labels   domain.LabelRepository
 	now      Clock
 }
 
@@ -33,6 +34,14 @@ func WithCycleRepository(cycles domain.CycleRepository) TaskOption {
 	return func(s *TaskService) {
 		if cycles != nil {
 			s.cycles = cycles
+		}
+	}
+}
+
+func WithLabelRepository(labels domain.LabelRepository) TaskOption {
+	return func(s *TaskService) {
+		if labels != nil {
+			s.labels = labels
 		}
 	}
 }
@@ -82,6 +91,8 @@ type CreateTaskInput struct {
 	EstimateMinutes int
 	CycleID         *int64
 	NoCycle         bool
+	DueDate         *time.Time
+	Labels          []string
 }
 
 func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (domain.Task, error) {
@@ -139,7 +150,23 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (do
 		UpdatedAt:       now,
 		CompletedAt:     completedAt,
 	}
-	return s.tasks.CreateTask(ctx, task)
+	if input.DueDate != nil {
+		due := domain.DateOnly(*input.DueDate)
+		task.DueDate = &due
+	}
+	created, err := s.tasks.CreateTask(ctx, task)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	if len(input.Labels) > 0 && s.labels != nil {
+		if err := s.labels.SetTaskLabels(ctx, created.ID, input.Labels); err != nil {
+			return domain.Task{}, err
+		}
+		if updated, err := s.tasks.GetTaskByID(ctx, created.ID); err == nil {
+			created = updated
+		}
+	}
+	return created, nil
 }
 
 func (s *TaskService) resolveProject(ctx context.Context, projectKey string) (domain.Project, error) {
@@ -229,6 +256,9 @@ type UpdateTaskInput struct {
 	Description     string
 	EstimateMinutes int
 	CycleID         *int64
+	DueDate         *time.Time
+	Labels          []string
+	SetLabels       bool
 }
 
 func (s *TaskService) UpdateTask(ctx context.Context, input UpdateTaskInput) (domain.Task, error) {
@@ -248,8 +278,26 @@ func (s *TaskService) UpdateTask(ctx context.Context, input UpdateTaskInput) (do
 	task.Description = strings.TrimSpace(input.Description)
 	task.EstimateMinutes = input.EstimateMinutes
 	task.CycleID = input.CycleID
+	if input.DueDate != nil {
+		due := domain.DateOnly(*input.DueDate)
+		task.DueDate = &due
+	} else {
+		task.DueDate = nil
+	}
 	task.UpdatedAt = s.now().UTC()
-	return s.tasks.UpdateTask(ctx, task)
+	updated, err := s.tasks.UpdateTask(ctx, task)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	if input.SetLabels && s.labels != nil {
+		if err := s.labels.SetTaskLabels(ctx, updated.ID, input.Labels); err != nil {
+			return domain.Task{}, err
+		}
+		if refreshed, err := s.tasks.GetTaskByID(ctx, updated.ID); err == nil {
+			updated = refreshed
+		}
+	}
+	return updated, nil
 }
 
 type MoveTaskInput struct {

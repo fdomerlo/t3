@@ -882,3 +882,128 @@ func TestCLIMCPCommandStdio(t *testing.T) {
 		t.Fatalf("expected CORE project in response: %s", lines[1])
 	}
 }
+
+func TestCLIDueDatesLabelsAndResume(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "features.db")
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	opts := cli.Options{
+		Clock:    func() time.Time { return now },
+		Location: time.UTC,
+	}
+
+	out, err := execCLI(t, opts, "--db", dbPath, "add", "Ship", "due", "dates", "--due", "2026-12-20", "-l", "Bug,backend")
+	if err != nil {
+		t.Fatalf("add with due/labels: %v", err)
+	}
+	if !strings.Contains(out, "Created CORE-1: Ship due dates (due: 2026-12-20)") {
+		t.Fatalf("unexpected add output: %q", out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "add", "No", "due", "task")
+	if err != nil {
+		t.Fatalf("add plain task: %v", err)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "list", "--due", "2026-12-20")
+	if err != nil {
+		t.Fatalf("list by due: %v", err)
+	}
+	if !strings.Contains(out, "CORE-1") || !strings.Contains(out, "2026-12-20") || !strings.Contains(out, "backend,bug") {
+		t.Fatalf("expected due task in list, got %q", out)
+	}
+	if strings.Contains(out, "CORE-2") {
+		t.Fatalf("expected CORE-2 excluded from due filter, got %q", out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "list", "--due", "overdue")
+	if err != nil {
+		t.Fatalf("list overdue: %v", err)
+	}
+	if strings.Contains(out, "CORE-1") {
+		t.Fatalf("expected no overdue tasks, got %q", out)
+	}
+
+	// Overdue ignores tasks in a terminal status.
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Late", "but", "done", "--due", "2026-12-01", "--status", "done"); err != nil {
+		t.Fatalf("add done task: %v", err)
+	}
+	out, err = execCLI(t, opts, "--db", dbPath, "list", "--due", "overdue")
+	if err != nil {
+		t.Fatalf("list overdue with done task: %v", err)
+	}
+	if strings.Contains(out, "Late but done") {
+		t.Fatalf("expected done task excluded from overdue, got %q", out)
+	}
+	doneAll, err := execCLI(t, opts, "--db", dbPath, "list", "--status", "done")
+	if err != nil {
+		t.Fatalf("list done: %v", err)
+	}
+	if !strings.Contains(doneAll, "Late but done") {
+		t.Fatalf("expected done task in --status done, got %q", doneAll)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "list", "--label", "BUG")
+	if err != nil {
+		t.Fatalf("list by label: %v", err)
+	}
+	if !strings.Contains(out, "CORE-1") || strings.Contains(out, "CORE-2") {
+		t.Fatalf("expected only labeled task, got %q", out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "label", "list")
+	if err != nil {
+		t.Fatalf("label list: %v", err)
+	}
+	if !strings.Contains(out, "backend") || !strings.Contains(out, "bug") {
+		t.Fatalf("expected labels listed, got %q", out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "label", "add", "Urgent")
+	if err != nil {
+		t.Fatalf("label add: %v", err)
+	}
+	if !strings.Contains(out, "urgent") {
+		t.Fatalf("expected normalized label, got %q", out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "edit", "CORE-1", "--due", "none", "--label", "")
+	if err != nil {
+		t.Fatalf("edit clear due/labels: %v", err)
+	}
+	if !strings.Contains(out, "Updated CORE-1") {
+		t.Fatalf("unexpected edit output: %q", out)
+	}
+	out, err = execCLI(t, opts, "--db", dbPath, "list", "--due", "2026-12-20")
+	if err != nil {
+		t.Fatalf("list after clear: %v", err)
+	}
+	if strings.Contains(out, "CORE-1") {
+		t.Fatalf("expected due date cleared, got %q", out)
+	}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "label", "delete", "bug"); err != nil {
+		t.Fatalf("label delete: %v", err)
+	}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "start", "CORE-2"); err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
+	now = now.Add(5 * time.Minute)
+	if _, err := execCLI(t, opts, "--db", dbPath, "stop"); err != nil {
+		t.Fatalf("stop timer: %v", err)
+	}
+	out, err = execCLI(t, opts, "--db", dbPath, "resume")
+	if err != nil {
+		t.Fatalf("resume timer: %v", err)
+	}
+	if !strings.Contains(out, "Resumed CORE-2") {
+		t.Fatalf("unexpected resume output: %q", out)
+	}
+	out, err = execCLI(t, opts, "--db", dbPath, "status")
+	if err != nil {
+		t.Fatalf("status after resume: %v", err)
+	}
+	if !strings.Contains(out, "CORE-2") {
+		t.Fatalf("expected active resumed timer, got %q", out)
+	}
+}

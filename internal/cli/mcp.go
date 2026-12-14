@@ -23,6 +23,7 @@ func newMCPCmd(rt *appRuntime) *cobra.Command {
 				Cycles:   svcs.cycle,
 				Tasks:    svcs.task,
 				Timers:   svcs.timer,
+				Labels:   svcs.label,
 				Version:  rt.version,
 				In:       cmd.InOrStdin(),
 				Out:      cmd.OutOrStdout(),

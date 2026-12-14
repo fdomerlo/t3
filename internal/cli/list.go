@@ -14,15 +14,17 @@ import (
 )
 
 type jsonTaskListItem struct {
-	ID              int64  `json:"id"`
-	Code            string `json:"code"`
-	ProjectKey      string `json:"project_key"`
-	CycleID         *int64 `json:"cycle_id"`
-	Title           string `json:"title"`
-	Status          string `json:"status"`
-	Priority        string `json:"priority"`
-	EstimateMinutes int    `json:"estimate_minutes"`
-	TrackedSeconds  int64  `json:"tracked_seconds"`
+	ID              int64    `json:"id"`
+	Code            string   `json:"code"`
+	ProjectKey      string   `json:"project_key"`
+	CycleID         *int64   `json:"cycle_id"`
+	Title           string   `json:"title"`
+	Status          string   `json:"status"`
+	Priority        string   `json:"priority"`
+	EstimateMinutes int      `json:"estimate_minutes"`
+	DueDate         *string  `json:"due_date,omitempty"`
+	Labels          []string `json:"labels,omitempty"`
+	TrackedSeconds  int64    `json:"tracked_seconds"`
 }
 
 func newListCmd(rt *appRuntime) *cobra.Command {
@@ -30,6 +32,8 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 		statusRaw  string
 		projectKey string
 		cycleRaw   string
+		dueRaw     string
+		labelRaw   string
 		asJSON     bool
 	)
 
@@ -56,6 +60,7 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 			filter := domain.TaskFilter{
 				ProjectKey: projectKey,
 				Status:     statusPtr,
+				Label:      labelRaw,
 			}
 
 			cycleID, onlyNoCycle, err := svcs.cycle.ResolveFilter(cmd.Context(), cycleRaw)
@@ -64,6 +69,13 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 			}
 			filter.CycleID = cycleID
 			filter.OnlyNoCycle = onlyNoCycle
+			due, err := dueRangeFlag(dueRaw, rt)
+			if err != nil {
+				return err
+			}
+			filter.DueFrom = due.From
+			filter.DueTo = due.To
+			filter.OnlyOpen = due.OnlyOpen
 
 			tasks, err := svcs.task.ListTasks(cmd.Context(), filter)
 			if err != nil {
@@ -103,7 +115,7 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 			}
 
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "CODE\tSTATUS\tPRIORITY\tEST\tCYCLE\tTITLE")
+			_, _ = fmt.Fprintln(tw, "CODE\tSTATUS\tPRIORITY\tEST\tDUE\tLABELS\tCYCLE\tTITLE")
 			for _, t := range tasks {
 				cycleLabel := "-"
 				if t.CycleID != nil {
@@ -115,11 +127,13 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 				}
 				_, _ = fmt.Fprintf(
 					tw,
-					"%s\t%s\t%s\t%s\t%s\t%s\n",
+					"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					t.Code,
 					t.Status,
 					t.Priority.String(),
 					FormatEstimate(t.EstimateMinutes),
+					formatDueLabel(t.DueDate),
+					formatLabels(t.Labels),
 					cycleLabel,
 					t.Title,
 				)
@@ -131,6 +145,8 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().StringVarP(&statusRaw, "status", "s", "", "Filter by status (backlog|todo|in_progress|done|canceled)")
 	cmd.Flags().StringVarP(&projectKey, "project", "p", "", "Filter by project key")
 	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Filter by cycle (active|<id>|none)")
+	cmd.Flags().StringVar(&dueRaw, "due", "", "Filter by due date (today|upcoming|overdue|YYYY-MM-DD)")
+	cmd.Flags().StringVarP(&labelRaw, "label", "l", "", "Filter by label")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output tasks as JSON")
 
 	return cmd
@@ -143,6 +159,11 @@ func writeListJSON(w io.Writer, tasks []domain.Task, projectKeys map[int64]strin
 		if d < 0 {
 			d = 0
 		}
+		var due *string
+		if t.DueDate != nil {
+			formatted := domain.FormatDueDate(t.DueDate)
+			due = &formatted
+		}
 		items = append(items, jsonTaskListItem{
 			ID:              t.ID,
 			Code:            t.Code,
@@ -152,6 +173,8 @@ func writeListJSON(w io.Writer, tasks []domain.Task, projectKeys map[int64]strin
 			Status:          string(t.Status),
 			Priority:        t.Priority.String(),
 			EstimateMinutes: t.EstimateMinutes,
+			DueDate:         due,
+			Labels:          t.Labels,
 			TrackedSeconds:  int64(d / time.Second),
 		})
 	}
