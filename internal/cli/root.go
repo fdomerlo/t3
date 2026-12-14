@@ -139,6 +139,8 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newCycleCmd(rt),
 		newLogCmd(rt),
 		newReportCmd(rt),
+		newSnapshotCmd(rt),
+		newSyncCmd(rt),
 	)
 
 	return rootCmd

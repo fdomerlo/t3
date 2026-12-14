@@ -396,3 +396,90 @@ func TestCLIReportTableJSONAndTimezones(t *testing.T) {
 		t.Fatalf("expected 7200s and 1 completed for CORE span, got %+v", payload)
 	}
 }
+
+func TestCLISnapshotAndSyncWorkflow(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "t3.db")
+	snapPath := filepath.Join(dir, "snaps", "backup.db")
+	now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	opts := cli.Options{Clock: func() time.Time { return now }}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Task in snapshot"); err != nil {
+		t.Fatalf("add CORE-1: %v", err)
+	}
+
+	// t3 snapshot create
+	out, err := execCLI(t, opts, "--db", dbPath, "snapshot", "create", snapPath)
+	if err != nil {
+		t.Fatalf("snapshot create: %v", err)
+	}
+	if !strings.Contains(out, "Created snapshot "+snapPath) {
+		t.Fatalf("unexpected snapshot create output: %q", out)
+	}
+
+	// Add a second local task after snapshot.
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Local only task"); err != nil {
+		t.Fatalf("add CORE-2: %v", err)
+	}
+
+	// t3 snapshot restore
+	out, err = execCLI(t, opts, "--db", dbPath, "snapshot", "restore", snapPath)
+	if err != nil {
+		t.Fatalf("snapshot restore: %v", err)
+	}
+	if !strings.Contains(out, "Restored snapshot "+snapPath+" -> "+dbPath) || !strings.Contains(out, "backup: "+dbPath+".bak.") {
+		t.Fatalf("unexpected snapshot restore output: %q", out)
+	}
+
+	// Verify CORE-2 is gone after restore.
+	listOut, err := execCLI(t, opts, "--db", dbPath, "list")
+	if err != nil {
+		t.Fatalf("list after restore: %v", err)
+	}
+	if !strings.Contains(listOut, "CORE-1") || strings.Contains(listOut, "CORE-2") {
+		t.Fatalf("expected only CORE-1 after restore, got:\n%s", listOut)
+	}
+
+	// Fake rclone script for t3 sync push & pull.
+	binDir := t.TempDir()
+	remoteDir := t.TempDir()
+	rcloneScript := filepath.Join(binDir, "rclone")
+	script := `#!/usr/bin/env bash
+set -euo pipefail
+cmd="${1:-}"
+src="${2:-}"
+dst="${3:-}"
+STORE_DIR="` + remoteDir + `"
+if [[ "$src" == *:* ]]; then
+  cp "$STORE_DIR/${src//:/__}" "$dst"
+else
+  mkdir -p "$(dirname "$STORE_DIR/${dst//:/__}")"
+  cp "$src" "$STORE_DIR/${dst//:/__}"
+fi
+`
+	if err := os.WriteFile(rcloneScript, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake rclone: %v", err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	// t3 sync push --remote
+	out, err = execCLI(t, opts, "--db", dbPath, "sync", "push", "--remote", "gdrive:apps/t3/cli.db")
+	if err != nil {
+		t.Fatalf("sync push: %v", err)
+	}
+	if !strings.Contains(out, "Pushed snapshot") || !strings.Contains(out, "gdrive:apps/t3/cli.db") {
+		t.Fatalf("unexpected sync push output: %q", out)
+	}
+
+	// Add CORE-2 locally again, then t3 sync pull --remote.
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Before pull"); err != nil {
+		t.Fatalf("add before pull: %v", err)
+	}
+	out, err = execCLI(t, opts, "--db", dbPath, "sync", "pull", "--remote", "gdrive:apps/t3/cli.db")
+	if err != nil {
+		t.Fatalf("sync pull: %v", err)
+	}
+	if !strings.Contains(out, "Pulled gdrive:apps/t3/cli.db -> "+dbPath) || !strings.Contains(out, "backup: "+dbPath+".bak.") {
+		t.Fatalf("unexpected sync pull output: %q", out)
+	}
+}
