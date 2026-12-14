@@ -5,21 +5,26 @@
 
 ## 2. Principios de Arquitectura
 - **Binario único y portable (`t3`):** compilado en Go sin dependencias externas en tiempo de ejecución (driver SQLite en Go puro para evitar CGO y facilitar compilación cruzada).
-- **Local-First:** toda operación de lectura/escritura ocurre contra una base de datos SQLite local (`$XDG_DATA_HOME/tui-task-traker/data.db` o ruta configurable vía `--db` / `T3_DB_PATH`).
-- **Dualidad TUI + CLI:**
+- **Local-First:** toda operación de lectura/escritura ocurre contra una base de datos SQLite local (`$XDG_DATA_HOME/tui-task-traker/data.db` o ruta configurable vía `--db` / `T3_DB_PATH`), con snapshots consistentes y sincronización opcional vía `rclone`.
+- **Dualidad TUI + CLI + MCP:**
   - Ejecutar `t3` sin argumentos abre la interfaz interactiva (**TUI**).
-  - Ejecutar subcomandos (`t3 add`, `t3 start`, `t3 stop`, `t3 status`, `t3 done`, `t3 report`) permite automatización desde scripts, hooks o barras de estado (Waybar, tmux, etc.).
+  - Los subcomandos (`t3 add`, `t3 start`, `t3 stop`, `t3 status`, `t3 done`, `t3 report`, `t3 cycle`, `t3 project`) permiten automatización desde scripts, hooks o barras de estado (Waybar, tmux, etc.).
+  - `t3 mcp` expone proyectos, tareas, estados y timers a asistentes de IA mediante JSON-RPC 2.0 sobre stdio.
 - **Separación estricta de capas:** la lógica de dominio y persistencia no importa paquetes de Bubble Tea ni Lip Gloss.
+- **Distribución reproducible:** releases publicadas automáticamente al pushear un tag `v*`, con binarios compilados mediante `make dist` y checksums.
 
 ## 3. Stack Tecnológico
-- **Lenguaje:** Go (1.22+)
+- **Lenguaje:** Go 1.26+
 - **TUI Framework:** `github.com/charmbracelet/bubbletea`
-- **Componentes TUI:** `github.com/charmbracelet/bubbles` (`list`, `table`, `textinput`, `viewport`, `help`)
+- **Componentes TUI:** `github.com/charmbracelet/bubbles` (`textinput`, `viewport`, `help`, `key`)
 - **Estilos:** `github.com/charmbracelet/lipgloss`
 - **CLI Parsing:** `github.com/spf13/cobra`
 - **Persistencia:** SQLite local mediante `modernc.org/sqlite` (sin CGO) + migraciones SQL embebidas (`embed`).
+- **MCP:** servidor JSON-RPC 2.0 sobre stdin/stdout usando solo la biblioteca estándar.
+- **Sincronización opcional:** `rclone` en `$PATH` para `t3 sync push` / `pull`.
+- **Notificaciones opcionales:** `notify-send` en `$PATH` para alertas Pomodoro.
 
-## 4. Modelo de Dominio (Núcleo v1)
+## 4. Modelo de Dominio
 
 ### Entidades
 1. **`Project`**
@@ -30,7 +35,7 @@
 
 2. **`Cycle` (Sprint / Iteración)**
    - `id` (INTEGER PK)
-   - `name` (TEXT, ej: `"Cycle 1"`)
+   - `name` (TEXT, ej: `"Sprint 1"`)
    - `start_date` (DATE)
    - `end_date` (DATE)
    - `status` (TEXT: `upcoming`, `active`, `closed`)
@@ -56,22 +61,40 @@
 
 ### Reglas de Negocio Invariantes
 - **Un solo timer activo:** solo puede existir un registro en `time_entries` con `ended_at IS NULL` a la vez. Iniciar un timer nuevo cierra automáticamente el anterior en la misma transacción.
-- **Transición automática opcional:** iniciar el timer en una tarea en estado `backlog` o `todo` la pasa automáticamente a `in_progress`.
+- **Un solo ciclo activo:** solo puede existir un ciclo con estado `active` a la vez (índice único parcial en SQLite).
+- **Transición automática:** iniciar el timer en una tarea `backlog` o `todo` la pasa automáticamente a `in_progress`.
+- **Cierre de ciclo:** las tareas `backlog`, `todo` e `in_progress` pueden migrarse al siguiente ciclo; `done` y `canceled` quedan archivadas en el ciclo cerrado.
 - **Tiempos en UTC:** todas las marcas temporales se almacenan en UTC (RFC3339) y se formatean a zona horaria local solo en la capa de presentación.
 
-## 5. Estructura de Directorios Propuesta
+## 5. Estructura de Directorios
+
 ```text
 tui-task-traker/
 ├── cmd/
 │   └── t3/                 # Entrypoint del binario
 │       └── main.go
 ├── internal/
-│   ├── domain/             # Entidades, errores de dominio e interfaces de repositorio
-│   ├── service/            # Casos de uso (TaskService, TimerService, CycleService)
+│   ├── domain/             # Entidades, errores e interfaces de repositorio
+│   ├── service/            # Casos de uso y orquestación transaccional
 │   ├── storage/
-│   │   └── sqlite/         # Implementación SQLite, conexión y migraciones embebidas
-│   ├── cli/                # Subcomandos CLI (start, stop, status, add, report)
-│   └── tui/                # Arquitectura Bubble Tea (models, views, keys, styles)
-├── docs/                   # Documentación de arquitectura y planificación
+│   │   └── sqlite/         # Repositorios SQLite, migraciones y snapshots
+│   ├── cli/                # Subcomandos Cobra y salidas --json
+│   ├── tui/                # Model-Update-View, keymap y estilos
+│   ├── mcp/                # Servidor JSON-RPC 2.0 sobre stdio
+│   ├── sync/
+│   │   └── rclone/         # Push/pull de snapshots vía rclone
+│   └── version/            # Metadatos de versión
+├── docs/                   # Visión, arquitectura y roadmap
+├── assets/                 # Demo y recursos del README
+├── .github/workflows/      # CI y Release por tag
+├── Makefile                # build, test, dist, release
 ├── go.mod
 └── README.md
+```
+
+## 6. Distribución
+- `make build` compila `./bin/t3` con metadatos inyectados por `ldflags`.
+- `make dist` genera el paquete distribuible y `checksums.txt` en `./dist/`.
+- `make release BUMP=patch|minor|major` valida, crea el tag SemVer y compila los assets.
+- Pushear un tag `v*` dispara el workflow **Release**, que corre tests, compila y publica la GitHub Release.
+- `make gh-release` queda como fallback manual.
