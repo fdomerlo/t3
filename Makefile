@@ -92,7 +92,9 @@ release: vet test tag
 	$(MAKE) build dist VERSION=$(RELEASE_TAG)
 	@echo ""
 	@echo "Release $(RELEASE_TAG) ready."
-	@echo "To publish to GitHub: git push origin main --tags && make gh-release"
+	@echo "To publish to GitHub: git push origin main --tags"
+	@echo "The Release workflow will run tests, build the assets, and create the GitHub release."
+	@echo "Manual fallback: make gh-release"
 
 gh-release:
 	@command -v gh >/dev/null 2>&1 || { echo "Error: gh CLI is required." >&2; exit 1; }

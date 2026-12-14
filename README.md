@@ -236,7 +236,10 @@ make vet      # Run go vet ./...
 make test     # Run go test -v ./...
 make build    # Build ./bin/t3 with version ldflags
 make dist     # Build release tarball + checksums.txt in ./dist/
+make release  # Validate, bump SemVer (BUMP=patch|minor|major), create tag, and build ./dist/
 ```
+
+Pushing a `v*` tag triggers the **Release** workflow, which runs tests, builds the assets, and publishes the GitHub Release. `make gh-release` remains available as a manual fallback.
 
 ---
 

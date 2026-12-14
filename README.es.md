@@ -239,6 +239,8 @@ make dist     # Genera paquete distribuible + checksums.txt en ./dist/
 make release  # Valida, incrementa SemVer (BUMP=patch|minor|major), crea tag y genera ./dist/
 ```
 
+Al pushear un tag `v*` se dispara el workflow **Release**, que corre los tests, compila los assets y publica la GitHub Release. `make gh-release` queda disponible como fallback manual.
+
 ---
 
 ## Licencia
