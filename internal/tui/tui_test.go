@@ -823,3 +823,24 @@ func TestTUIDailyReviewInteractiveCarryOverAndClose(t *testing.T) {
 		t.Fatalf("expected CORE-3 marked done, got %q", got3.Status)
 	}
 }
+
+func TestTUIHeaderButtonTabsAndHelpContrast(t *testing.T) {
+	env := setupTestTUI(t, time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC))
+	m := runModelCmd(t, env.model, env.model.Init())
+
+	if m.styles.TabActive.GetUnderline() || m.styles.TabInactive.GetUnderline() {
+		t.Fatal("expected filter tabs not to use underline link styling")
+	}
+	if m.styles.TabActive.GetPaddingLeft() == 0 || m.styles.TabInactive.GetPaddingLeft() == 0 {
+		t.Fatal("expected filter tabs to have horizontal padding like button pills")
+	}
+	if m.help.Styles.ShortKey.GetForeground() != m.styles.HelpKey.GetForeground() ||
+		m.help.Styles.ShortDesc.GetForeground() != m.styles.HelpDesc.GetForeground() {
+		t.Fatal("expected help bar styles to use high-contrast custom palette")
+	}
+
+	header := m.renderHeader(100)
+	if !strings.Contains(header, "[1] Activas") || !strings.Contains(header, "[2] Todas") || !strings.Contains(header, "[3] Backlog") {
+		t.Fatalf("unexpected header tabs output: %q", header)
+	}
+}

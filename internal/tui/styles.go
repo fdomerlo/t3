@@ -34,6 +34,9 @@ type Styles struct {
 	FeedbackErr    lipgloss.Style
 	FooterActive   lipgloss.Style
 	FooterIdle     lipgloss.Style
+	HelpKey        lipgloss.Style
+	HelpDesc       lipgloss.Style
+	HelpSep        lipgloss.Style
 	PomodoroFocus  lipgloss.Style
 	PomodoroBreak  lipgloss.Style
 	PomodoroAlert  lipgloss.Style
@@ -53,38 +56,48 @@ type Styles struct {
 }
 
 func DefaultStyles() Styles {
-	accent := lipgloss.AdaptiveColor{Light: "#4F46E5", Dark: "#818CF8"}
-	subtle := lipgloss.AdaptiveColor{Light: "#6B7280", Dark: "#9CA3AF"}
-	border := lipgloss.AdaptiveColor{Light: "#D1D5DB", Dark: "#374151"}
-	selBg := lipgloss.AdaptiveColor{Light: "#EEF2FF", Dark: "#1F2937"}
-	text := lipgloss.AdaptiveColor{Light: "#111827", Dark: "#F9FAFB"}
+	accent := lipgloss.AdaptiveColor{Light: "#4338CA", Dark: "#818CF8"}
+	onAccent := lipgloss.AdaptiveColor{Light: "#FFFFFF", Dark: "#0B1020"}
+	text := lipgloss.AdaptiveColor{Light: "#111827", Dark: "#F8FAFC"}
+	textSecondary := lipgloss.AdaptiveColor{Light: "#374151", Dark: "#CBD5E1"}
+	subtle := lipgloss.AdaptiveColor{Light: "#4B5563", Dark: "#94A3B8"}
+	surface := lipgloss.AdaptiveColor{Light: "#E5E7EB", Dark: "#1E293B"}
+	border := lipgloss.AdaptiveColor{Light: "#9CA3AF", Dark: "#475569"}
+	selBg := lipgloss.AdaptiveColor{Light: "#DBEAFE", Dark: "#1E3A8A"}
+	cyan := lipgloss.AdaptiveColor{Light: "#0369A1", Dark: "#38BDF8"}
 	green := lipgloss.AdaptiveColor{Light: "#047857", Dark: "#34D399"}
 	amber := lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#FBBF24"}
 	blue := lipgloss.AdaptiveColor{Light: "#1D4ED8", Dark: "#60A5FA"}
 	red := lipgloss.AdaptiveColor{Light: "#B91C1C", Dark: "#F87171"}
+	badgeBlue := lipgloss.AdaptiveColor{Light: "#1D4ED8", Dark: "#2563EB"}
+	badgeGreen := lipgloss.AdaptiveColor{Light: "#047857", Dark: "#059669"}
+	badgeRed := lipgloss.AdaptiveColor{Light: "#B91C1C", Dark: "#DC2626"}
 
 	return Styles{
 		AppTitle: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#FFFFFF")).
+			Foreground(onAccent).
 			Background(accent).
 			Padding(0, 1),
 		TabActive: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(accent).
-			Underline(true),
+			Foreground(onAccent).
+			Background(accent).
+			Padding(0, 1),
 		TabInactive: lipgloss.NewStyle().
-			Foreground(subtle),
+			Foreground(textSecondary).
+			Background(surface).
+			Padding(0, 1),
 		HeaderMeta: lipgloss.NewStyle().
-			Foreground(subtle),
+			Foreground(textSecondary),
 		ContextPill: lipgloss.NewStyle().
 			Foreground(text).
-			Background(border).
+			Background(surface).
 			Padding(0, 1),
 		ContextActive: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("#FFFFFF")).
-			Background(blue).
+			Background(badgeBlue).
 			Padding(0, 1),
 		SearchBox: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
@@ -102,13 +115,13 @@ func DefaultStyles() Styles {
 			Bold(true).
 			Foreground(accent),
 		ModalHint: lipgloss.NewStyle().
-			Foreground(subtle),
+			Foreground(textSecondary),
 		SectionTitle: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(accent),
 		TableHeader: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(subtle),
+			Foreground(textSecondary),
 		RowNormal: lipgloss.NewStyle().
 			Foreground(text),
 		RowSelected: lipgloss.NewStyle().
@@ -120,31 +133,39 @@ func DefaultStyles() Styles {
 			Foreground(green),
 		Code: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(accent),
+			Foreground(cyan),
 		Muted: lipgloss.NewStyle().
 			Foreground(subtle),
 		EmptyState: lipgloss.NewStyle().
 			Foreground(subtle).
 			Italic(true),
 		FeedbackOK: lipgloss.NewStyle().
+			Bold(true).
 			Foreground(green),
 		FeedbackErr: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(red),
 		FooterActive: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(green),
+			Foreground(lipgloss.AdaptiveColor{Light: "#065F46", Dark: "#6EE7B7"}),
 		FooterIdle: lipgloss.NewStyle().
-			Foreground(subtle),
+			Foreground(textSecondary),
+		HelpKey: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(cyan),
+		HelpDesc: lipgloss.NewStyle().
+			Foreground(textSecondary),
+		HelpSep: lipgloss.NewStyle().
+			Foreground(border),
 		PomodoroFocus: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("#FFFFFF")).
-			Background(red).
+			Background(badgeRed).
 			Padding(0, 1),
 		PomodoroBreak: lipgloss.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("#FFFFFF")).
-			Background(green).
+			Background(badgeGreen).
 			Padding(0, 1),
 		PomodoroAlert: lipgloss.NewStyle().
 			Bold(true).

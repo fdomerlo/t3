@@ -85,7 +85,7 @@ func (m Model) renderHeader(w int) string {
 		{FilterBacklog, fmt.Sprintf("[3]Bkl(%d)", backlogCnt), fmt.Sprintf("[3] Backlog (%d)", backlogCnt)},
 	}
 
-	compact := w < 58
+	compact := w < 64
 	var renderedTabs []string
 	for _, tab := range tabs {
 		label := tab.full
@@ -99,11 +99,11 @@ func (m Model) renderHeader(w int) string {
 		}
 	}
 
-	sep := "  "
+	leadSep := "  "
 	if compact {
-		sep = " "
+		leadSep = " "
 	}
-	line := m.styles.AppTitle.Render("t3") + sep + strings.Join(renderedTabs, sep)
+	line := m.styles.AppTitle.Render("t3") + leadSep + strings.Join(renderedTabs, " ")
 	return lipgloss.NewStyle().MaxWidth(w).Render(line)
 }
 

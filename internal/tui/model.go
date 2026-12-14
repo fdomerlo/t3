@@ -244,10 +244,19 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	entryNoteIn.CharLimit = 200
 	entryNoteIn.Width = 44
 
+	styles := DefaultStyles()
+
 	h := help.New()
 	h.Width = 100
-
-	styles := DefaultStyles()
+	h.Styles = help.Styles{
+		Ellipsis:       styles.HelpSep,
+		ShortKey:       styles.HelpKey,
+		ShortDesc:      styles.HelpDesc,
+		ShortSeparator: styles.HelpSep,
+		FullKey:        styles.HelpKey,
+		FullDesc:       styles.HelpDesc,
+		FullSeparator:  styles.HelpSep,
+	}
 
 	tStyles := table.DefaultStyles()
 	tStyles.Header = styles.TableHeader.Padding(0, 0).PaddingRight(1)
