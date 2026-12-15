@@ -42,6 +42,7 @@ type KeyMap struct {
 	SelectAll      key.Binding
 	BatchCycle     key.Binding
 	BatchLabel     key.Binding
+	MoveProject    key.Binding
 	CycleStatus    key.Binding
 	CyclePriority  key.Binding
 	MarkDone       key.Binding
@@ -205,6 +206,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("A"),
 			key.WithHelp("A", "label lote"),
 		),
+		MoveProject: key.NewBinding(
+			key.WithKeys("m"),
+			key.WithHelp("m", "mover proy"),
+		),
 		CycleStatus: key.NewBinding(
 			key.WithKeys("s"),
 			key.WithHelp("s", "estado"),
@@ -287,7 +292,7 @@ func (k KeyMap) ShortHelp() []key.Binding {
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail},
-		{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.Agenda, k.Reports, k.NewTask, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+		{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.Agenda, k.Reports, k.NewTask, k.DeleteTask, k.MoveProject, k.CycleStatus, k.CyclePriority, k.MarkDone},
 		{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.Search, k.Clear},
 		{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Help, k.Quit},
 	}
@@ -357,16 +362,16 @@ func (m Model) activeHelpMap() help.KeyMap {
 			full: [][]key.Binding{
 				navRow,
 				{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry},
-				{k.ToggleTimer, k.CycleStatus, k.CyclePriority, k.MarkDone, k.TogglePomodoro, k.Clear, k.Help, k.Quit},
+				{k.ToggleTimer, k.CycleStatus, k.CyclePriority, k.MoveProject, k.MarkDone, k.TogglePomodoro, k.Clear, k.Help, k.Quit},
 			},
 		}
 	default:
 		if len(m.selectedTaskIDs) > 0 {
 			return contextualHelpMap{
-				short: []key.Binding{k.SelectToggle, k.SelectAll, k.CycleStatus, k.CyclePriority, k.MarkDone, k.BatchCycle, k.BatchLabel, k.DeleteTask, k.Palette, k.Clear},
+				short: []key.Binding{k.SelectToggle, k.SelectAll, k.MoveProject, k.CycleStatus, k.CyclePriority, k.MarkDone, k.BatchCycle, k.BatchLabel, k.DeleteTask, k.Palette, k.Clear},
 				full: [][]key.Binding{
 					{k.SelectToggle, k.SelectAll, k.Up, k.Down, k.Clear},
-					{k.CycleStatus, k.CyclePriority, k.MarkDone, k.BatchCycle, k.BatchLabel, k.DeleteTask, k.Palette},
+					{k.MoveProject, k.CycleStatus, k.CyclePriority, k.MarkDone, k.BatchCycle, k.BatchLabel, k.DeleteTask, k.Palette},
 				},
 			}
 		}
@@ -382,7 +387,7 @@ func (m Model) activeHelpMap() help.KeyMap {
 			short: short,
 			full: [][]key.Binding{
 				row1,
-				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.DailyReview, k.Agenda, k.Reports, k.SelectToggle, k.SelectAll, k.NewTask, k.NewCycle, k.NewProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.DailyReview, k.Agenda, k.Reports, k.SelectToggle, k.SelectAll, k.NewTask, k.NewCycle, k.NewProject, k.MoveProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
 				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.DueFilter, k.LabelFilter, k.Palette, k.Search, k.Clear},
 				{k.Help, k.Quit},
 			},

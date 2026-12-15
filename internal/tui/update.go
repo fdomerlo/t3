@@ -284,7 +284,7 @@ func (m Model) createTaskCmd(input service.CreateTaskInput) tea.Cmd {
 	}
 }
 
-func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *int64, dueDate *time.Time, recurrence string, labels []string, status domain.TaskStatus, priority domain.Priority, origStatus domain.TaskStatus, origPriority domain.Priority) tea.Cmd {
+func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *int64, dueDate *time.Time, recurrence string, labels []string, status domain.TaskStatus, priority domain.Priority, origStatus domain.TaskStatus, origPriority domain.Priority, projectKey string) tea.Cmd {
 	return func() tea.Msg {
 		updated, err := m.taskSvc.UpdateTask(m.ctx, service.UpdateTaskInput{
 			Ref:             ref,
@@ -309,6 +309,15 @@ func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *i
 		}
 		if priority != origPriority {
 			updated, err = m.taskSvc.UpdateTaskPriority(m.ctx, updated.Code, priority)
+			if err != nil {
+				return dataLoadedMsg{err: err}
+			}
+		}
+		if strings.TrimSpace(projectKey) != "" {
+			updated, err = m.taskSvc.MoveTask(m.ctx, service.MoveTaskInput{
+				Ref:        updated.Code,
+				ProjectKey: projectKey,
+			})
 			if err != nil {
 				return dataLoadedMsg{err: err}
 			}
@@ -739,6 +748,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateBatchCycleMode(msg)
 		case modeBatchLabel:
 			return m.updateBatchLabelMode(msg)
+		case modeBatchProject:
+			return m.updateBatchProjectMode(msg)
 		default:
 			if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
 				return m.updateDetailBrowseMode(msg)
@@ -1201,6 +1212,7 @@ func (m *Model) startEditTaskForm(task domain.Task) tea.Cmd {
 	}
 	m.editStatus = task.Status
 	m.editPriority = task.Priority
+	m.editProjectID = task.ProjectID
 	m.focusEditField(0)
 	return nil
 }
@@ -1238,13 +1250,13 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyTab, tea.KeyDown:
-		next := (m.editFieldIdx + 1) % 9
+		next := (m.editFieldIdx + 1) % 10
 		m.focusEditField(next)
 		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyShiftTab, tea.KeyUp:
-		prev := (m.editFieldIdx + 8) % 9
+		prev := (m.editFieldIdx + 9) % 10
 		m.focusEditField(prev)
 		m.syncDetailViewport(true)
 		return m, nil
@@ -1263,6 +1275,10 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.editPriority = cycleTaskPriority(m.editPriority, -1)
 			m.syncDetailViewport(true)
 			return m, nil
+		case 9:
+			m.editProjectID = m.cycleProjectSelection(m.editProjectID, -1)
+			m.syncDetailViewport(true)
+			return m, nil
 		}
 
 	case tea.KeyRight, tea.KeySpace:
@@ -1277,6 +1293,10 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case 8:
 			m.editPriority = cycleTaskPriority(m.editPriority, 1)
+			m.syncDetailViewport(true)
+			return m, nil
+		case 9:
+			m.editProjectID = m.cycleProjectSelection(m.editProjectID, 1)
 			m.syncDetailViewport(true)
 			return m, nil
 		}
@@ -1321,10 +1341,14 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		nextStatus := m.editStatus
 		nextPriority := m.editPriority
+		targetProjKey := ""
+		if m.editProjectID != 0 && m.editProjectID != task.ProjectID {
+			targetProjKey = m.projectKeyByID(m.editProjectID)
+		}
 		m.mode = modeNormal
 		m.focusEditField(-1)
 		m.syncDetailViewport(false)
-		return m, m.updateTaskCmd(task.Code, title, desc, estMinutes, cycleID, dueDate, recurrence, labels, nextStatus, nextPriority, task.Status, task.Priority)
+		return m, m.updateTaskCmd(task.Code, title, desc, estMinutes, cycleID, dueDate, recurrence, labels, nextStatus, nextPriority, task.Status, task.Priority, targetProjKey)
 	}
 
 	var cmd tea.Cmd
@@ -1782,6 +1806,13 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.MarkDone):
 		return m, m.markDoneCmd(task)
+
+	case key.Matches(msg, m.keys.MoveProject):
+		m.clearTaskSelection()
+		m.toggleTaskSelection(task.ID)
+		m.startMoveProjectMode()
+		m.syncWidgets()
+		return m, nil
 	}
 
 	return m, nil
@@ -2056,6 +2087,11 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.syncWidgets()
 			return m, cmd
 		}
+		return m, nil
+
+	case key.Matches(msg, m.keys.MoveProject):
+		m.startMoveProjectMode()
+		m.syncWidgets()
 		return m, nil
 
 	case key.Matches(msg, m.keys.ToggleTimer):

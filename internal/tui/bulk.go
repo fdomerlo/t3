@@ -301,6 +301,122 @@ func (m Model) updateBatchLabelMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m *Model) startMoveProjectMode() {
+	if len(m.projects) == 0 {
+		m.setFeedback("No hay proyectos disponibles", true)
+		return
+	}
+	refs := m.selectedTaskRefs()
+	var currentProjectID int64
+	if len(refs) == 0 {
+		sel, ok := m.SelectedTask()
+		if !ok {
+			m.setFeedback("No hay tarea seleccionada para mover", true)
+			return
+		}
+		refs = []string{sel.Code}
+		currentProjectID = sel.ProjectID
+	} else {
+		for _, t := range m.allTasks {
+			if m.selectedTaskIDs[t.ID] {
+				currentProjectID = t.ProjectID
+				break
+			}
+		}
+	}
+
+	m.moveProjectRefs = refs
+	m.mode = modeBatchProject
+	m.batchProjectIdx = 0
+	if len(m.projects) > 1 {
+		for i, p := range m.projects {
+			if p.ID != currentProjectID {
+				m.batchProjectIdx = i
+				break
+			}
+		}
+	}
+}
+
+func (m Model) updateBatchProjectMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if len(m.projects) == 0 {
+		m.mode = modeNormal
+		m.moveProjectRefs = nil
+		m.syncWidgets()
+		return m, nil
+	}
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.moveProjectRefs = nil
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyLeft, tea.KeyUp, tea.KeyShiftTab:
+		m.batchProjectIdx = (m.batchProjectIdx + len(m.projects) - 1) % len(m.projects)
+		return m, nil
+	case tea.KeyRight, tea.KeyDown, tea.KeyTab, tea.KeySpace:
+		m.batchProjectIdx = (m.batchProjectIdx + 1) % len(m.projects)
+		return m, nil
+	case tea.KeyEnter:
+		return m.applyMoveProject(m.projects[m.batchProjectIdx])
+	}
+	switch s := msg.String(); {
+	case s == "h":
+		m.batchProjectIdx = (m.batchProjectIdx + len(m.projects) - 1) % len(m.projects)
+	case s == "l":
+		m.batchProjectIdx = (m.batchProjectIdx + 1) % len(m.projects)
+	case len(s) == 1 && s[0] >= '1' && s[0] <= '9':
+		idx := int(s[0] - '1')
+		if idx >= 0 && idx < len(m.projects) {
+			return m.applyMoveProject(m.projects[idx])
+		}
+	}
+	return m, nil
+}
+
+func (m Model) applyMoveProject(proj domain.Project) (tea.Model, tea.Cmd) {
+	refs := m.moveProjectRefs
+	m.mode = modeNormal
+	m.moveProjectRefs = nil
+	m.clearTaskSelection()
+	m.syncWidgets()
+	if len(refs) == 0 {
+		return m, nil
+	}
+	feedback := fmt.Sprintf("%d tarea(s) movida(s) a %s", len(refs), proj.Key)
+	if len(refs) == 1 {
+		feedback = fmt.Sprintf("%s movida a %s", refs[0], proj.Key)
+	}
+	return m, m.batchUpdateCmd(service.BatchUpdateInput{
+		Refs:       refs,
+		ProjectKey: proj.Key,
+	}, feedback)
+}
+
+func (m Model) projectKeyByID(projectID int64) string {
+	for _, p := range m.projects {
+		if p.ID == projectID {
+			return p.Key
+		}
+	}
+	return ""
+}
+
+func (m Model) cycleProjectSelection(currentID int64, delta int) int64 {
+	if len(m.projects) == 0 {
+		return currentID
+	}
+	idx := 0
+	for i, p := range m.projects {
+		if p.ID == currentID {
+			idx = i
+			break
+		}
+	}
+	next := (idx + delta + len(m.projects)) % len(m.projects)
+	return m.projects[next].ID
+}
+
 func (m Model) batchUpdateCmd(input service.BatchUpdateInput, successMsg string) tea.Cmd {
 	return func() tea.Msg {
 		if _, err := m.taskSvc.BatchUpdate(m.ctx, input); err != nil {
@@ -371,5 +487,26 @@ func (m Model) renderBatchLabelModal(innerW int) string {
 		m.styles.ModalTitle.Render(fmt.Sprintf("Agregar labels (%d seleccionadas)", len(m.selectedTaskIDs))),
 		m.batchLabelInput.View(),
 		m.styles.ModalHint.Render(truncateText("Separados por coma (ej: backend,urgente) · Enter aplicar · Esc cancelar", innerW)),
+	}, "\n")
+}
+
+func (m Model) renderBatchProjectModal(innerW int) string {
+	title := fmt.Sprintf("Mover a proyecto (%d seleccionadas)", len(m.moveProjectRefs))
+	if len(m.moveProjectRefs) == 1 {
+		title = fmt.Sprintf("Mover %s a proyecto", m.moveProjectRefs[0])
+	}
+	var pills []string
+	for i, p := range m.projects {
+		label := fmt.Sprintf("[%d] %s", i+1, p.Key)
+		if i == m.batchProjectIdx {
+			pills = append(pills, m.styles.TabActive.Render(label))
+		} else {
+			pills = append(pills, m.styles.TabInactive.Render(label))
+		}
+	}
+	return strings.Join([]string{
+		m.styles.ModalTitle.Render(title),
+		truncateText(strings.Join(pills, " "), innerW),
+		m.styles.ModalHint.Render(truncateText("1-9 elegir directo · ←/→ mover · Enter aplicar · Esc cancelar", innerW)),
 	}, "\n")
 }

@@ -1823,3 +1823,79 @@ func TestTUIRecurrenceAndDailyAgenda(t *testing.T) {
 		t.Fatalf("expected agenda closed on Esc")
 	}
 }
+
+func TestTUIProjectReassignmentSingleEditAndBatchModal(t *testing.T) {
+	now := time.Date(2026, 12, 15, 15, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	ops, err := env.projectSvc.Create(ctx, "OPS", "Operations")
+	if err != nil {
+		t.Fatalf("create OPS: %v", err)
+	}
+
+	m := env.model
+	var cmd tea.Cmd
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 28})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Create 2 tasks on the fly in CORE using 'n'.
+	for _, title := range []string{"Quick task A", "Quick task B"} {
+		m, _ = sendKey(t, m, tea.KeyRunes, 'n')
+		m = sendRunesAndExec(t, m, title)
+		m, cmd = sendKey(t, m, tea.KeyEnter)
+		m = runModelCmd(t, m, cmd)
+	}
+
+	// Single-task project move on cursor ('m' -> '2' for OPS).
+	m, _ = sendKey(t, m, tea.KeyRunes, 'g')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'm')
+	if m.mode != modeBatchProject || len(m.moveProjectRefs) != 1 {
+		t.Fatalf("expected modeBatchProject with 1 ref, got mode=%v refs=%v", m.mode, m.moveProjectRefs)
+	}
+	m, cmd = sendKey(t, m, tea.KeyRunes, '2')
+	m = runModelCmd(t, m, cmd)
+
+	if _, err := env.taskSvc.GetTask(ctx, "OPS-1"); err != nil {
+		t.Fatalf("expected Quick task A moved to OPS-1: %v", err)
+	}
+
+	// Batch select all ('V') -> 'm' -> '2' moves all filtered tasks to OPS.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'V')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'm')
+	if m.mode != modeBatchProject || len(m.moveProjectRefs) != 2 {
+		t.Fatalf("expected modeBatchProject with 2 refs, got mode=%v refs=%v", m.mode, m.moveProjectRefs)
+	}
+	m, cmd = sendKey(t, m, tea.KeyRunes, '2')
+	m = runModelCmd(t, m, cmd)
+
+	allOps, err := env.taskSvc.ListTasks(ctx, domain.TaskFilter{ProjectKey: "OPS"})
+	if err != nil || len(allOps) != 2 {
+		t.Fatalf("expected 2 tasks in OPS after batch move, got %d err=%v", len(allOps), err)
+	}
+
+	// Edit task ('Enter' -> 'i') and cycle Proy field (index 9) back to CORE.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'g')
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	m, _ = sendKey(t, m, tea.KeyRunes, 'i')
+	for i := 0; i < 9; i++ {
+		m, _ = sendKey(t, m, tea.KeyTab)
+	}
+	m, _ = sendKey(t, m, tea.KeyRight) // OPS -> CORE
+	if m.editProjectID == ops.ID {
+		t.Fatalf("expected editProjectID switched away from OPS")
+	}
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	coreTasks, _ := env.taskSvc.ListTasks(ctx, domain.TaskFilter{ProjectKey: "CORE"})
+	if len(coreTasks) != 1 || coreTasks[0].Code != "CORE-1" || coreTasks[0].Title != "Quick task A" {
+		t.Fatalf("expected moved back task in CORE (CORE-1 / Quick task A), got %+v", coreTasks)
+	}
+	opsTasks, _ := env.taskSvc.ListTasks(ctx, domain.TaskFilter{ProjectKey: "OPS"})
+	if len(opsTasks) != 1 || opsTasks[0].Title != "Quick task B" {
+		t.Fatalf("expected Quick task B remaining in OPS, got %+v", opsTasks)
+	}
+}

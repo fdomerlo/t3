@@ -389,47 +389,30 @@ func (s *TaskService) UpdateTask(ctx context.Context, input UpdateTaskInput) (do
 
 type MoveTaskInput struct {
 	Ref        string
+	ProjectKey string
 	Status     *domain.TaskStatus
 	CycleID    *int64
 	ClearCycle bool
 }
 
 func (s *TaskService) MoveTask(ctx context.Context, input MoveTaskInput) (domain.Task, error) {
-	if input.Status == nil && input.CycleID == nil && !input.ClearCycle {
-		return domain.Task{}, fmt.Errorf("%w: must specify status or cycle to move task", domain.ErrInvalidInput)
+	if strings.TrimSpace(input.Ref) == "" {
+		return domain.Task{}, fmt.Errorf("%w: task reference is required", domain.ErrInvalidInput)
 	}
-	if input.Status != nil && !input.Status.Valid() {
-		return domain.Task{}, fmt.Errorf("%w: invalid task status %q", domain.ErrInvalidInput, *input.Status)
+	if strings.TrimSpace(input.ProjectKey) == "" && input.Status == nil && input.CycleID == nil && !input.ClearCycle {
+		return domain.Task{}, fmt.Errorf("%w: must specify project, status, or cycle to move task", domain.ErrInvalidInput)
 	}
-	if input.CycleID != nil && input.ClearCycle {
-		return domain.Task{}, fmt.Errorf("%w: cannot both assign and clear cycle", domain.ErrInvalidInput)
-	}
-
-	task, err := resolveTaskRef(ctx, s.tasks, input.Ref)
+	moved, err := s.BatchUpdate(ctx, BatchUpdateInput{
+		Refs:       []string{input.Ref},
+		ProjectKey: input.ProjectKey,
+		Status:     input.Status,
+		CycleID:    input.CycleID,
+		ClearCycle: input.ClearCycle,
+	})
 	if err != nil {
 		return domain.Task{}, err
 	}
-
-	if input.ClearCycle {
-		task, err = s.tasks.AssignTaskToCycle(ctx, task.ID, nil, s.now().UTC())
-		if err != nil {
-			return domain.Task{}, err
-		}
-	} else if input.CycleID != nil {
-		task, err = s.tasks.AssignTaskToCycle(ctx, task.ID, input.CycleID, s.now().UTC())
-		if err != nil {
-			return domain.Task{}, err
-		}
-	}
-
-	if input.Status != nil {
-		task, err = s.UpdateTaskStatus(ctx, task.Code, *input.Status)
-		if err != nil {
-			return domain.Task{}, err
-		}
-	}
-
-	return task, nil
+	return moved[0], nil
 }
 
 func (s *TaskService) DeleteTask(ctx context.Context, ref string) error {
@@ -442,6 +425,7 @@ func (s *TaskService) DeleteTask(ctx context.Context, ref string) error {
 
 type BatchUpdateInput struct {
 	Refs       []string
+	ProjectKey string
 	Status     *domain.TaskStatus
 	Priority   *domain.Priority
 	CycleID    *int64
@@ -449,8 +433,8 @@ type BatchUpdateInput struct {
 	AddLabels  []string
 }
 
-// BatchUpdate validates and applies status, priority, cycle, and/or label additions
-// across multiple task references, resolving all tasks before mutating any of them.
+// BatchUpdate validates and applies project, status, priority, cycle, and/or label additions
+// across multiple task references, resolving all targets before mutating any task.
 func (s *TaskService) BatchUpdate(ctx context.Context, input BatchUpdateInput) ([]domain.Task, error) {
 	if len(input.Refs) == 0 {
 		return nil, fmt.Errorf("%w: at least one task reference is required", domain.ErrInvalidInput)
@@ -464,9 +448,19 @@ func (s *TaskService) BatchUpdate(ctx context.Context, input BatchUpdateInput) (
 	if input.CycleID != nil && input.ClearCycle {
 		return nil, fmt.Errorf("%w: cannot both assign and clear cycle", domain.ErrInvalidInput)
 	}
+	projectKey := domain.NormalizeProjectKey(input.ProjectKey)
 	addLabels := domain.NormalizeLabels(input.AddLabels)
-	if input.Status == nil && input.Priority == nil && input.CycleID == nil && !input.ClearCycle && len(addLabels) == 0 {
-		return nil, fmt.Errorf("%w: specify at least one update (status, priority, cycle, or labels)", domain.ErrInvalidInput)
+	if projectKey == "" && input.Status == nil && input.Priority == nil && input.CycleID == nil && !input.ClearCycle && len(addLabels) == 0 {
+		return nil, fmt.Errorf("%w: specify at least one update (project, status, priority, cycle, or labels)", domain.ErrInvalidInput)
+	}
+
+	var targetProject *domain.Project
+	if projectKey != "" {
+		proj, err := s.projects.GetProjectByKey(ctx, projectKey)
+		if err != nil {
+			return nil, err
+		}
+		targetProject = &proj
 	}
 
 	resolved, err := s.resolveUniqueTaskRefs(ctx, input.Refs)
@@ -477,6 +471,12 @@ func (s *TaskService) BatchUpdate(ctx context.Context, input BatchUpdateInput) (
 	updated := make([]domain.Task, 0, len(resolved))
 	for _, t := range resolved {
 		cur := t
+		if targetProject != nil {
+			cur, err = s.tasks.AssignTaskToProject(ctx, cur.ID, targetProject.ID, s.now().UTC())
+			if err != nil {
+				return nil, err
+			}
+		}
 		if input.ClearCycle {
 			cur, err = s.tasks.AssignTaskToCycle(ctx, cur.ID, nil, s.now().UTC())
 			if err != nil {

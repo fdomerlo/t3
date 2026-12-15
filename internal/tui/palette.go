@@ -46,6 +46,7 @@ const (
 	paletteActionBatchPrio    = "batch-priority"
 	paletteActionBatchCycle   = "batch-cycle"
 	paletteActionBatchLabel   = "batch-label"
+	paletteActionMoveProject  = "move-project"
 	paletteActionBatchDone    = "batch-done"
 	paletteActionBatchDelete  = "batch-delete"
 	paletteActionBatchClear   = "batch-clear"
@@ -79,6 +80,7 @@ func (m Model) buildPaletteItems() []PaletteItem {
 			PaletteItem{Title: fmt.Sprintf("Lote: Cambiar prioridad (%d)", n), Hint: "p", Action: paletteActionBatchPrio},
 			PaletteItem{Title: fmt.Sprintf("Lote: Asignar ciclo (%d)", n), Hint: "M", Action: paletteActionBatchCycle},
 			PaletteItem{Title: fmt.Sprintf("Lote: Agregar label (%d)", n), Hint: "A", Action: paletteActionBatchLabel},
+			PaletteItem{Title: fmt.Sprintf("Lote: Mover a proyecto (%d)", n), Hint: "m", Action: paletteActionMoveProject},
 			PaletteItem{Title: fmt.Sprintf("Lote: Completar (%d)", n), Hint: "d", Action: paletteActionBatchDone},
 			PaletteItem{Title: fmt.Sprintf("Lote: Eliminar (%d)", n), Hint: "x", Action: paletteActionBatchDelete},
 			PaletteItem{Title: fmt.Sprintf("Limpiar selección (%d)", n), Hint: "esc", Action: paletteActionBatchClear},
@@ -86,6 +88,7 @@ func (m Model) buildPaletteItems() []PaletteItem {
 	}
 	items = append(items, []PaletteItem{
 		{Title: "Nueva tarea", Hint: "n", Action: paletteActionNewTask},
+		{Title: "Mover a proyecto", Hint: "m", Action: paletteActionMoveProject},
 		{Title: "Reanudar último timer", Hint: "R", Action: paletteActionResume},
 		{Title: "Buscar", Hint: "/", Action: paletteActionSearch},
 		{Title: "Filtrar por fecha", Hint: "f", Action: paletteActionDue},
@@ -248,6 +251,10 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		cmd := m.startBatchLabelMode()
 		m.syncWidgets()
 		return m, cmd
+	case paletteActionMoveProject:
+		m.startMoveProjectMode()
+		m.syncWidgets()
+		return m, nil
 	case paletteActionBatchDone:
 		refs := m.selectedTaskRefs()
 		m.clearTaskSelection()

@@ -267,4 +267,20 @@ func TestStoreTaskRecurrencePersistence(t *testing.T) {
 	if err != nil || updated.Recurrence != "weekly" {
 		t.Fatalf("update recurring task: %+v err=%v", updated, err)
 	}
+
+	ops, err := store.CreateProject(ctx, domain.Project{
+		Key:       "OPS",
+		Name:      "Operations",
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create OPS project: %v", err)
+	}
+	moved, err := store.AssignTaskToProject(ctx, updated.ID, ops.ID, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("AssignTaskToProject: %v", err)
+	}
+	if moved.ProjectID != ops.ID || moved.Code != "OPS-1" {
+		t.Fatalf("expected moved to OPS-1, got %+v", moved)
+	}
 }

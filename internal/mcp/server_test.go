@@ -138,8 +138,8 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 	if err := json.Unmarshal(resps[1].Result, &listToolsRes); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listToolsRes.Tools) != 8 {
-		t.Fatalf("got %d tools, want 8", len(listToolsRes.Tools))
+	if len(listToolsRes.Tools) != 9 {
+		t.Fatalf("got %d tools, want 9", len(listToolsRes.Tools))
 	}
 
 	// Helper to unwrap tools/call text content.
@@ -493,5 +493,36 @@ func TestMCPRecurrenceAndAgendaTool(t *testing.T) {
 	todoTasks := unwrap(5)
 	if !strings.Contains(todoTasks, `"code":"CORE-3"`) || !strings.Contains(todoTasks, `"due_date":"2026-12-22"`) || !strings.Contains(todoTasks, `"recurrence":"weekly"`) {
 		t.Fatalf("expected spawned CORE-3 due 2026-12-22 in todo tasks, got: %s", todoTasks)
+	}
+}
+
+func TestMCPMoveTaskBetweenProjects(t *testing.T) {
+	now := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+	ctx := context.Background()
+	if _, err := deps.Projects.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create OPS: %v", err)
+	}
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"First quick task"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Second quick task"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_move_task","arguments":{"codes":["CORE-1","CORE-2"],"project":"OPS","priority":"high"}}}`,
+	)
+	if errOut != "" || len(resps) != 3 || resps[2].Error != nil {
+		t.Fatalf("unexpected batch move MCP outcome: errOut=%q resps=%+v", errOut, resps)
+	}
+	var callRes struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(resps[2].Result, &callRes); err != nil || callRes.IsError {
+		t.Fatalf("unexpected move response: %s err=%v", callRes.Content[0].Text, err)
+	}
+	txt := callRes.Content[0].Text
+	if !strings.Contains(txt, `"code":"OPS-1"`) || !strings.Contains(txt, `"code":"OPS-2"`) || !strings.Contains(txt, `"project_key":"OPS"`) {
+		t.Fatalf("expected tasks moved to OPS-1 and OPS-2, got: %s", txt)
 	}
 }

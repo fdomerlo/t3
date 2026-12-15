@@ -82,7 +82,7 @@ t3 label delete rfc
 # Update, move, complete, or delete one or multiple tasks (accepts code like CORE-1 or numeric id)
 t3 edit CORE-1 --title "Implement MCP server" --estimate 90m --priority urgent
 t3 edit CORE-1 --due none --label backend
-t3 move CORE-1 CORE-2 --status in_progress --priority high --cycle active
+t3 move CORE-1 CORE-2 --project OPS --status in_progress --priority high --cycle active
 t3 done CORE-1 CORE-2
 t3 delete OPS-1
 
@@ -188,6 +188,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `x` / `Del` | Delete selected task(s) (with confirmation) |
 | `v` / `V` | Toggle multi-select on current task / select all filtered tasks |
 | `M` / `A` | Bulk-assign cycle / bulk-add labels (when tasks are multi-selected) |
+| `m` | Move current task or multi-selected tasks to another project |
 | `Enter` / `e` | Open task detail panel |
 | `←` / `h`, `→` / `l` | Switch focus between task list and detail pane in Split View |
 | `t` / `Space` | Start or stop timer on selected task |
@@ -207,7 +208,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 
 | Context | Key | Action |
 | :--- | :--- | :--- |
-| Detail Panel | `i` / `E` / `Enter` | Edit task title, description, estimate, due date, recurrence, labels, cycle, status, and priority |
+| Detail Panel | `i` / `E` / `Enter` | Edit task title, description, estimate, due date, recurrence, labels, cycle, status, priority, and project |
 | Detail Panel | `c` / `v` / `Tab` | Add checklist item / toggle item done / switch between Checklist and Time Entries |
 | Idle prompt | `s` / `Enter` / `Esc` | Keep the timer running |
 | Idle prompt | `t` | Trim the session to the last activity timestamp |
@@ -252,6 +253,7 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | `t3_create_task` | Create a new task (defaults to `CORE` / `todo`) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
 | `t3_list_labels` | List reusable labels | *(none)* |
 | `t3_update_task_status` | Update a task's status by code | `code` *(required)*, `status` *(required: `backlog\|todo\|in_progress\|done\|canceled`)* |
+| `t3_move_task` | Move task(s) between projects, status, priority, or cycle | `code` or `codes`, `project`, `status`, `priority`, `cycle` |
 | `t3_checklist` | Manage task checklist items | `action` *(required: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
 | `t3_agenda` | Inspect daily agenda timeline or plan tasks | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_timer` | Control the active timer | `action` *(required: `start\|resume\|stop\|status`)*, `code` *(required when `action == "start"`)* |

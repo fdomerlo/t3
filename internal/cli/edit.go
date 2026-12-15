@@ -12,6 +12,7 @@ import (
 
 func newEditCmd(rt *appRuntime) *cobra.Command {
 	var (
+		projectKey  string
 		title       string
 		description string
 		estimateRaw string
@@ -29,7 +30,8 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flags := cmd.Flags()
-			if !flags.Changed("title") &&
+			if !flags.Changed("project") &&
+				!flags.Changed("title") &&
 				!flags.Changed("description") &&
 				!flags.Changed("estimate") &&
 				!flags.Changed("priority") &&
@@ -134,11 +136,22 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 				}
 			}
 
+			if flags.Changed("project") {
+				task, err = svcs.task.MoveTask(cmd.Context(), service.MoveTaskInput{
+					Ref:        task.Code,
+					ProjectKey: projectKey,
+				})
+				if err != nil {
+					return err
+				}
+			}
+
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Updated %s: %s\n", task.Code, task.Title)
 			return err
 		},
 	}
 
+	cmd.Flags().StringVarP(&projectKey, "project", "p", "", "Move task to another project key (reassigns code)")
 	cmd.Flags().StringVar(&title, "title", "", "New task title")
 	cmd.Flags().StringVarP(&description, "description", "d", "", "New task description")
 	cmd.Flags().StringVarP(&estimateRaw, "estimate", "e", "", "New time estimate (e.g. 30m, 1h30m, or 0)")

@@ -82,7 +82,7 @@ t3 label delete rfc
 # Editar, mover, completar o eliminar una o varias tareas (acepta código CORE-1 o ID numérico)
 t3 edit CORE-1 --title "Implementar servidor MCP" --estimate 90m --priority urgent
 t3 edit CORE-1 --due none --label backend
-t3 move CORE-1 CORE-2 --status in_progress --priority high --cycle active
+t3 move CORE-1 CORE-2 --project OPS --status in_progress --priority high --cycle active
 t3 done CORE-1 CORE-2
 t3 delete OPS-1
 
@@ -188,6 +188,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `x` / `Del` | Eliminar tarea(s) seleccionada(s) (con confirmación) |
 | `v` / `V` | Marcar/desmarcar tarea en selección múltiple / seleccionar todas las visibles |
 | `M` / `A` | Asignar ciclo / agregar labels en lote (con selección múltiple activa) |
+| `m` | Mover tarea actual o tareas seleccionadas a otro proyecto |
 | `Enter` / `e` | Abrir panel de detalle de la tarea |
 | `←` / `h`, `→` / `l` | Cambiar foco entre lista y detalle en vista dividida (*Split View*) |
 | `t` / `Space` | Iniciar o detener el cronómetro en la tarea seleccionada |
@@ -207,7 +208,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 
 | Contexto | Atajo | Acción |
 | :--- | :--- | :--- |
-| Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación, fecha límite, recurrencia, labels, ciclo, estado y prioridad |
+| Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación, fecha límite, recurrencia, labels, ciclo, estado, prioridad y proyecto |
 | Panel de detalle | `c` / `v` / `Tab` | Agregar paso a checklist / marcar paso / alternar entre Checklist y Time Entries |
 | Aviso de inactividad | `s` / `Enter` / `Esc` | Mantener el timer corriendo |
 | Aviso de inactividad | `t` | Recortar la sesión hasta la última actividad |
@@ -252,6 +253,7 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | `t3_create_task` | Crea una nueva tarea (por defecto `CORE` / `todo`) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
 | `t3_list_labels` | Lista los labels reutilizables | *(ninguno)* |
 | `t3_update_task_status` | Cambia el estado de una tarea por su código | `code` *(requerido)*, `status` *(requerido: `backlog\|todo\|in_progress\|done\|canceled`)* |
+| `t3_move_task` | Mueve una o varias tareas de proyecto, estado, prioridad o ciclo | `code` o `codes`, `project`, `status`, `priority`, `cycle` |
 | `t3_checklist` | Gestiona pasos de checklist de una tarea | `action` *(requerido: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
 | `t3_agenda` | Consulta timeline/agenda diaria o planifica tareas | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_timer` | Controla el cronómetro activo | `action` *(requerido: `start\|resume\|stop\|status`)*, `code` *(requerido cuando `action == "start"`)* |

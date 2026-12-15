@@ -73,6 +73,7 @@ const (
 	modeBatchPriority
 	modeBatchCycle
 	modeBatchLabel
+	modeBatchProject
 )
 
 type pomodoroPhase string
@@ -227,6 +228,7 @@ type Model struct {
 	editDueInput    textinput.Model
 	editRecurInput  textinput.Model
 	editLabelsInput textinput.Model
+	editProjectID   int64
 	editCycleID     *int64
 	editStatus      domain.TaskStatus
 	editPriority    domain.Priority
@@ -246,8 +248,10 @@ type Model struct {
 
 	batchStatusIdx   int
 	batchPriorityIdx int
+	batchProjectIdx  int
 	batchCycleID     *int64
 	batchLabelInput  textinput.Model
+	moveProjectRefs  []string
 
 	cycleNameInput   textinput.Model
 	cycleStartInput  textinput.Model

@@ -1194,3 +1194,38 @@ func TestCLIRecurrenceAndAgendaWorkflow(t *testing.T) {
 		t.Fatalf("expected planned + spawned recurring task on tomorrow's agenda:\n%s", tomorrowOut)
 	}
 }
+
+func TestCLIMoveAndEditProjectReassignment(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "move_proj.db")
+	now := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
+	opts := cli.Options{Clock: func() time.Time { return now }}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "project", "add", "OPS", "Operations"); err != nil {
+		t.Fatalf("project add: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Quick task 1"); err != nil {
+		t.Fatalf("add CORE-1: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Quick task 2"); err != nil {
+		t.Fatalf("add CORE-2: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Quick task 3"); err != nil {
+		t.Fatalf("add CORE-3: %v", err)
+	}
+
+	out, err := execCLI(t, opts, "--db", dbPath, "move", "CORE-1", "CORE-2", "--project", "OPS")
+	if err != nil {
+		t.Fatalf("batch move --project: %v", err)
+	}
+	if !strings.Contains(out, "Moved OPS-1:") || !strings.Contains(out, "Moved OPS-2:") || !strings.Contains(out, "project=OPS") {
+		t.Fatalf("unexpected move --project output:\n%s", out)
+	}
+
+	editOut, err := execCLI(t, opts, "--db", dbPath, "edit", "CORE-3", "-p", "OPS", "--title", "Ops task 3")
+	if err != nil {
+		t.Fatalf("edit -p OPS: %v", err)
+	}
+	if !strings.Contains(editOut, "Updated OPS-3: Ops task 3") {
+		t.Fatalf("unexpected edit -p output: %q", editOut)
+	}
+}

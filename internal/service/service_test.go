@@ -640,3 +640,41 @@ func TestTaskServiceRecurrenceSpawnsNextOnComplete(t *testing.T) {
 		t.Fatalf("expected still 2 tasks, got %d", len(allAfter))
 	}
 }
+
+func TestTaskServiceMoveAndBatchReassignProject(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
+	taskSvc, _, projSvc, _, _ := newTestServices(t, start)
+
+	if _, err := projSvc.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create OPS: %v", err)
+	}
+
+	t1, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Task 1", Labels: []string{"api"}})
+	if err != nil {
+		t.Fatalf("create CORE-1: %v", err)
+	}
+	t2, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Task 2"})
+	if err != nil {
+		t.Fatalf("create CORE-2: %v", err)
+	}
+
+	// Unknown project fails upfront before mutating any task.
+	if _, err := taskSvc.BatchUpdate(ctx, service.BatchUpdateInput{
+		Refs:       []string{t1.Code, t2.Code},
+		ProjectKey: "MISSING",
+	}); !errors.Is(err, domain.ErrProjectNotFound) {
+		t.Fatalf("expected ErrProjectNotFound, got %v", err)
+	}
+
+	moved, err := taskSvc.BatchUpdate(ctx, service.BatchUpdateInput{
+		Refs:       []string{t1.Code, t2.Code},
+		ProjectKey: "OPS",
+	})
+	if err != nil {
+		t.Fatalf("BatchUpdate project: %v", err)
+	}
+	if len(moved) != 2 || moved[0].Code != "OPS-1" || moved[1].Code != "OPS-2" || len(moved[0].Labels) != 1 {
+		t.Fatalf("unexpected moved tasks: %+v", moved)
+	}
+}

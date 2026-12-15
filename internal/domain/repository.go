@@ -34,6 +34,7 @@ type TaskRepository interface {
 	UpdateTaskStatus(ctx context.Context, id int64, status TaskStatus, updatedAt time.Time, completedAt *time.Time) (Task, error)
 	UpdateTaskPriority(ctx context.Context, id int64, priority Priority, updatedAt time.Time) (Task, error)
 	AssignTaskToCycle(ctx context.Context, taskID int64, cycleID *int64, updatedAt time.Time) (Task, error)
+	AssignTaskToProject(ctx context.Context, taskID int64, projectID int64, updatedAt time.Time) (Task, error)
 	DeleteTask(ctx context.Context, id int64) error
 }
 

@@ -88,6 +88,9 @@ func (m Model) View() string {
 	if m.mode == modeBatchLabel {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderBatchLabelModal(maxInt(w-6, 16))))
 	}
+	if m.mode == modeBatchProject {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderBatchProjectModal(maxInt(w-6, 16))))
+	}
 
 	sections = append(sections, m.styles.Divider.Render(strings.Repeat("─", w)))
 
@@ -707,6 +710,7 @@ func (m Model) renderEditTaskForm(innerW int) []string {
 	cycleLabel := m.cycleName(m.editCycleID) + "  (←/→ cambiar)"
 	statusLabel := renderStatusBadge(m.editStatus, false, m.styles) + "  (←/→)"
 	prioLabel := renderPriorityBadge(m.editPriority, m.styles) + "  (←/→)"
+	projLabel := m.projectName(m.editProjectID) + "  (←/→ cambiar)"
 	return []string{
 		m.styles.ModalTitle.Render(truncateText("Editar tarea (Tab/↑↓ mover · Enter guardar · Esc cancelar)", innerW)),
 		fieldLabel(0, "Título", m.editTitleInput.View()),
@@ -718,6 +722,7 @@ func (m Model) renderEditTaskForm(innerW int) []string {
 		fieldLabel(6, "Ciclo ", cycleLabel),
 		fieldLabel(7, "Estado", statusLabel),
 		fieldLabel(8, "Prio  ", prioLabel),
+		fieldLabel(9, "Proy  ", projLabel),
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 
 func newMoveCmd(rt *appRuntime) *cobra.Command {
 	var (
+		projectKey  string
 		statusRaw   string
 		cycleRaw    string
 		priorityRaw string
@@ -21,7 +22,7 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "move <code|id>... [status]",
-		Short: "Move one or more tasks to another status, priority, and/or cycle",
+		Short: "Move one or more tasks to another project, status, priority, and/or cycle",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			refs := args
@@ -54,8 +55,8 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 				priorityPtr = &parsed
 			}
 
-			if statusPtr == nil && priorityPtr == nil && strings.TrimSpace(cycleRaw) == "" {
-				return fmt.Errorf("%w: specify a target status, --priority, or --cycle (active|<id>|none)", domain.ErrInvalidInput)
+			if strings.TrimSpace(projectKey) == "" && statusPtr == nil && priorityPtr == nil && strings.TrimSpace(cycleRaw) == "" {
+				return fmt.Errorf("%w: specify --project, target status, --priority, or --cycle (active|<id>|none)", domain.ErrInvalidInput)
 			}
 
 			svcs, closeFn, err := rt.openServices(cmd.Context())
@@ -71,6 +72,7 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 
 			moved, err := svcs.task.BatchUpdate(cmd.Context(), service.BatchUpdateInput{
 				Refs:       refs,
+				ProjectKey: projectKey,
 				Status:     statusPtr,
 				Priority:   priorityPtr,
 				CycleID:    cycleID,
@@ -80,10 +82,24 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 				return err
 			}
 
+			normProject := domain.NormalizeProjectKey(projectKey)
 			for _, updated := range moved {
 				cycleDesc := "none"
 				if updated.CycleID != nil {
 					cycleDesc = fmt.Sprintf("%d", *updated.CycleID)
+				}
+				if normProject != "" {
+					if _, err := fmt.Fprintf(
+						cmd.OutOrStdout(),
+						"Moved %s: status=%s, cycle=%s, project=%s\n",
+						updated.Code,
+						updated.Status,
+						cycleDesc,
+						normProject,
+					); err != nil {
+						return err
+					}
+					continue
 				}
 				if _, err := fmt.Fprintf(
 					cmd.OutOrStdout(),
@@ -99,6 +115,7 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 		},
 	}
 
+	cmd.Flags().StringVarP(&projectKey, "project", "p", "", "Target project key (reassigns task code)")
 	cmd.Flags().StringVarP(&statusRaw, "status", "s", "", "Target status (backlog|todo|in_progress|done|canceled)")
 	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Target cycle (active|<id>|none)")
 	cmd.Flags().StringVar(&priorityRaw, "priority", "", "Target priority (none|low|medium|high|urgent or 0..4)")

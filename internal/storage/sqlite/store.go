@@ -560,22 +560,11 @@ func (s *Store) CreateTask(ctx context.Context, task domain.Task) (domain.Task, 
 	}
 
 	if task.Code == "" {
-		prefix := projectKey + "-"
-		var maxNum int64
-		err = tx.QueryRowContext(
-			ctx,
-			`SELECT COALESCE(MAX(CAST(SUBSTR(code, ?) AS INTEGER)), 0)
-			 FROM tasks
-			 WHERE project_id = ? AND SUBSTR(code, 1, ?) = ?`,
-			len(prefix)+1,
-			task.ProjectID,
-			len(prefix),
-			prefix,
-		).Scan(&maxNum)
+		nextCode, err := nextTaskCodeTx(ctx, tx, task.ProjectID, projectKey)
 		if err != nil {
-			return domain.Task{}, fmt.Errorf("compute next task code: %w", err)
+			return domain.Task{}, err
 		}
-		task.Code = fmt.Sprintf("%s%d", prefix, maxNum+1)
+		task.Code = nextCode
 	}
 
 	var cycleVal any
@@ -879,6 +868,88 @@ func (s *Store) AssignTaskToCycle(
 		return domain.Task{}, fmt.Errorf("commit assign task to cycle: %w", err)
 	}
 	return s.GetTaskByID(ctx, taskID)
+}
+
+func (s *Store) AssignTaskToProject(
+	ctx context.Context,
+	taskID int64,
+	projectID int64,
+	updatedAt time.Time,
+) (domain.Task, error) {
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	} else {
+		updatedAt = updatedAt.UTC()
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Task{}, fmt.Errorf("begin assign task to project tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var currentProjectID int64
+	err = tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id = ?`, taskID).Scan(&currentProjectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Task{}, domain.ErrTaskNotFound
+	}
+	if err != nil {
+		return domain.Task{}, fmt.Errorf("lookup task project: %w", err)
+	}
+
+	var targetKey string
+	err = tx.QueryRowContext(ctx, `SELECT key FROM projects WHERE id = ?`, projectID).Scan(&targetKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Task{}, domain.ErrProjectNotFound
+	}
+	if err != nil {
+		return domain.Task{}, fmt.Errorf("lookup target project: %w", err)
+	}
+
+	if currentProjectID == projectID {
+		_ = tx.Rollback()
+		return s.GetTaskByID(ctx, taskID)
+	}
+
+	newCode, err := nextTaskCodeTx(ctx, tx, projectID, targetKey)
+	if err != nil {
+		return domain.Task{}, err
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE tasks SET project_id = ?, code = ?, updated_at = ? WHERE id = ?`,
+		projectID,
+		newCode,
+		formatTime(updatedAt),
+		taskID,
+	); err != nil {
+		return domain.Task{}, fmt.Errorf("assign task to project: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.Task{}, fmt.Errorf("commit assign task to project: %w", err)
+	}
+	return s.GetTaskByID(ctx, taskID)
+}
+
+func nextTaskCodeTx(ctx context.Context, tx *sql.Tx, projectID int64, projectKey string) (string, error) {
+	prefix := projectKey + "-"
+	var maxNum int64
+	err := tx.QueryRowContext(
+		ctx,
+		`SELECT COALESCE(MAX(CAST(SUBSTR(code, ?) AS INTEGER)), 0)
+		 FROM tasks
+		 WHERE project_id = ? AND SUBSTR(code, 1, ?) = ?`,
+		len(prefix)+1,
+		projectID,
+		len(prefix),
+		prefix,
+	).Scan(&maxNum)
+	if err != nil {
+		return "", fmt.Errorf("compute next task code: %w", err)
+	}
+	return fmt.Sprintf("%s%d", prefix, maxNum+1), nil
 }
 
 func (s *Store) UpdateTaskStatus(

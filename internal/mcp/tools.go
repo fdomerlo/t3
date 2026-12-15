@@ -148,6 +148,43 @@ func (s *Server) registerTools() {
 			},
 		},
 		{
+			Name:        "t3_move_task",
+			Description: "Move one or multiple tasks to another project (reassigning code), status, priority, and/or cycle.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"code": map[string]any{
+						"type":        "string",
+						"description": "Single task code or ID",
+					},
+					"codes": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Multiple task codes or IDs for batch move",
+					},
+					"project": map[string]any{
+						"type":        "string",
+						"description": "Target project key (e.g. OPS)",
+					},
+					"status": map[string]any{
+						"type":        "string",
+						"enum":        []string{"backlog", "todo", "in_progress", "done", "canceled"},
+						"description": "Target status",
+					},
+					"priority": map[string]any{
+						"type":        "string",
+						"enum":        []string{"none", "low", "medium", "high", "urgent"},
+						"description": "Target priority",
+					},
+					"cycle": map[string]any{
+						"type":        "string",
+						"description": "Target cycle (active, none, or numeric ID)",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "t3_list_labels",
 			Description: "List all reusable task labels.",
 			InputSchema: map[string]any{
@@ -183,6 +220,7 @@ func (s *Server) registerTools() {
 		"t3_list_tasks":         s.handleListTasks,
 		"t3_create_task":        s.handleCreateTask,
 		"t3_update_task_status": s.handleUpdateTaskStatus,
+		"t3_move_task":          s.handleMoveTask,
 		"t3_list_labels":        s.handleListLabels,
 		"t3_timer":              s.handleTimer,
 	}
@@ -535,6 +573,105 @@ func (s *Server) handleUpdateTaskStatus(ctx context.Context, rawArgs json.RawMes
 		Labels:          updated.Labels,
 		TrackedSeconds:  int64(tracked / time.Second),
 	}, nil
+}
+
+func (s *Server) handleMoveTask(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Code     string   `json:"code"`
+		Codes    []string `json:"codes"`
+		Project  string   `json:"project"`
+		Status   string   `json:"status"`
+		Priority string   `json:"priority"`
+		Cycle    string   `json:"cycle"`
+	}
+	if err := decodeToolArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+
+	refs := append([]string(nil), args.Codes...)
+	if c := strings.TrimSpace(args.Code); c != "" {
+		refs = append(refs, c)
+	}
+
+	var statusPtr *domain.TaskStatus
+	if strings.TrimSpace(args.Status) != "" {
+		parsed, err := domain.ParseTaskStatus(args.Status)
+		if err != nil {
+			return nil, err
+		}
+		statusPtr = &parsed
+	}
+
+	var priorityPtr *domain.Priority
+	if strings.TrimSpace(args.Priority) != "" {
+		parsed, err := domain.ParsePriority(args.Priority)
+		if err != nil {
+			return nil, err
+		}
+		priorityPtr = &parsed
+	}
+
+	cycleID, clearCycle, err := s.cycles.ResolveFilter(ctx, args.Cycle)
+	if err != nil {
+		return nil, err
+	}
+
+	moved, err := s.tasks.BatchUpdate(ctx, service.BatchUpdateInput{
+		Refs:       refs,
+		ProjectKey: args.Project,
+		Status:     statusPtr,
+		Priority:   priorityPtr,
+		CycleID:    cycleID,
+		ClearCycle: clearCycle,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	projects, err := s.projects.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	projectKeys := make(map[int64]string, len(projects))
+	for _, p := range projects {
+		projectKeys[p.ID] = p.Key
+	}
+	durations, err := s.timers.TotalDurations(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]taskItem, 0, len(moved))
+	for _, t := range moved {
+		d := durations[t.ID]
+		if d < 0 {
+			d = 0
+		}
+		var checklist *checklistProgress
+		if t.Checklist.Total > 0 {
+			checklist = &checklistProgress{
+				Total: t.Checklist.Total,
+				Done:  t.Checklist.Done,
+			}
+		}
+		items = append(items, taskItem{
+			ID:              t.ID,
+			Code:            t.Code,
+			ProjectKey:      projectKeys[t.ProjectID],
+			CycleID:         t.CycleID,
+			Title:           t.Title,
+			Description:     t.Description,
+			Status:          string(t.Status),
+			Priority:        t.Priority.String(),
+			EstimateMinutes: t.EstimateMinutes,
+			DueDate:         duePtr(t.DueDate),
+			Recurrence:      t.Recurrence,
+			Labels:          t.Labels,
+			Checklist:       checklist,
+			TrackedSeconds:  int64(d / time.Second),
+		})
+	}
+	return map[string]any{"moved": items}, nil
 }
 
 type timerResult struct {
