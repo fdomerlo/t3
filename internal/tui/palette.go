@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/tui-task-traker/internal/service"
 )
 
 // PaletteItem is a single entry of the Ctrl+K command palette.
@@ -25,8 +27,11 @@ const (
 	paletteActionLabel       = "filter-label"
 	paletteActionProject     = "filter-project"
 	paletteActionCycle       = "filter-cycle"
-	paletteActionReview      = "daily-review"
-	paletteActionReports     = "reports"
+	paletteActionReview       = "daily-review"
+	paletteActionAgenda       = "daily-agenda"
+	paletteActionPlanToday    = "plan-today"
+	paletteActionPlanTomorrow = "plan-tomorrow"
+	paletteActionReports      = "reports"
 	paletteActionExport      = "export-tasks"
 	paletteActionImport      = "import-tasks"
 	paletteActionPomodoro    = "pomodoro"
@@ -35,8 +40,15 @@ const (
 	paletteActionSaveView    = "save-view"
 	paletteActionClearFilter = "clear-filters"
 	paletteActionView        = "saved-view"
-	paletteActionGotoTask    = "goto-task"
-	paletteActionGotoProject = "goto-project"
+	paletteActionGotoTask     = "goto-task"
+	paletteActionGotoProject  = "goto-project"
+	paletteActionBatchStatus  = "batch-status"
+	paletteActionBatchPrio    = "batch-priority"
+	paletteActionBatchCycle   = "batch-cycle"
+	paletteActionBatchLabel   = "batch-label"
+	paletteActionBatchDone    = "batch-done"
+	paletteActionBatchDelete  = "batch-delete"
+	paletteActionBatchClear   = "batch-clear"
 )
 
 const paletteMaxVisible = 8
@@ -60,7 +72,19 @@ func (m *Model) closePalette() {
 
 // buildPaletteItems computes the filtered palette entries for the current query.
 func (m Model) buildPaletteItems() []PaletteItem {
-	items := []PaletteItem{
+	var items []PaletteItem
+	if n := len(m.selectedTaskIDs); n > 0 {
+		items = append(items,
+			PaletteItem{Title: fmt.Sprintf("Lote: Cambiar estado (%d)", n), Hint: "s", Action: paletteActionBatchStatus},
+			PaletteItem{Title: fmt.Sprintf("Lote: Cambiar prioridad (%d)", n), Hint: "p", Action: paletteActionBatchPrio},
+			PaletteItem{Title: fmt.Sprintf("Lote: Asignar ciclo (%d)", n), Hint: "M", Action: paletteActionBatchCycle},
+			PaletteItem{Title: fmt.Sprintf("Lote: Agregar label (%d)", n), Hint: "A", Action: paletteActionBatchLabel},
+			PaletteItem{Title: fmt.Sprintf("Lote: Completar (%d)", n), Hint: "d", Action: paletteActionBatchDone},
+			PaletteItem{Title: fmt.Sprintf("Lote: Eliminar (%d)", n), Hint: "x", Action: paletteActionBatchDelete},
+			PaletteItem{Title: fmt.Sprintf("Limpiar selección (%d)", n), Hint: "esc", Action: paletteActionBatchClear},
+		)
+	}
+	items = append(items, []PaletteItem{
 		{Title: "Nueva tarea", Hint: "n", Action: paletteActionNewTask},
 		{Title: "Reanudar último timer", Hint: "R", Action: paletteActionResume},
 		{Title: "Buscar", Hint: "/", Action: paletteActionSearch},
@@ -69,6 +93,9 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Filtrar por proyecto", Hint: "P", Action: paletteActionProject},
 		{Title: "Alternar ciclo activo", Hint: "c", Action: paletteActionCycle},
 		{Title: "Resumen diario", Hint: "r", Action: paletteActionReview},
+		{Title: "Agenda diaria (Hoy / Mañana)", Hint: "a", Action: paletteActionAgenda},
+		{Title: "Planificar para Hoy", Hint: "hoy", Action: paletteActionPlanToday},
+		{Title: "Planificar para Mañana", Hint: "mañana", Action: paletteActionPlanTomorrow},
 		{Title: "Reportes de tiempo", Hint: "T", Action: paletteActionReports},
 		{Title: "Exportar tareas (JSON / MD)", Hint: "export", Action: paletteActionExport},
 		{Title: "Importar tareas (JSON / MD)", Hint: "import", Action: paletteActionImport},
@@ -77,7 +104,7 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Nuevo proyecto", Hint: "N", Action: paletteActionNewProject},
 		{Title: "Guardar vista actual", Hint: "saved", Action: paletteActionSaveView},
 		{Title: "Limpiar filtros", Hint: "esc", Action: paletteActionClearFilter},
-	}
+	}...)
 	for _, view := range m.savedViews {
 		items = append(items, PaletteItem{
 			Title:    "Vista: " + view.Name,
@@ -174,6 +201,27 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.reviewViewport.GotoTop()
 		m.syncReviewViewport(false)
 		return m, m.loadDailyReviewCmd()
+	case paletteActionAgenda:
+		return m, m.openAgenda("")
+	case paletteActionPlanToday, paletteActionPlanTomorrow:
+		target := "today"
+		if item.Action == paletteActionPlanTomorrow {
+			target = "tomorrow"
+		}
+		refs := m.selectedTaskRefs()
+		if len(refs) == 0 {
+			if sel, ok := m.SelectedTask(); ok {
+				refs = []string{sel.Code}
+			}
+		}
+		if len(refs) == 0 {
+			m.setFeedback("No hay tarea seleccionada para planificar", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.clearTaskSelection()
+		m.syncWidgets()
+		return m, m.planTasksCmd(refs, target, "")
 	case paletteActionReports:
 		return m, m.openReports("")
 	case paletteActionExport:
@@ -182,6 +230,46 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		return m, nil
 	case paletteActionImport:
 		m.startImportForm()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionBatchStatus:
+		m.startBatchStatusMode()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionBatchPrio:
+		m.startBatchPriorityMode()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionBatchCycle:
+		m.startBatchCycleMode()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionBatchLabel:
+		cmd := m.startBatchLabelMode()
+		m.syncWidgets()
+		return m, cmd
+	case paletteActionBatchDone:
+		refs := m.selectedTaskRefs()
+		m.clearTaskSelection()
+		m.syncWidgets()
+		if len(refs) == 0 {
+			return m, nil
+		}
+		doneSt := domain.StatusDone
+		return m, m.batchUpdateCmd(service.BatchUpdateInput{Refs: refs, Status: &doneSt}, fmt.Sprintf("%d tarea(s) completada(s)", len(refs)))
+	case paletteActionBatchDelete:
+		refs := m.selectedTaskRefs()
+		if len(refs) == 0 {
+			return m, nil
+		}
+		m.mode = modeConfirmDeleteTask
+		m.deletingTaskRefs = refs
+		m.deletingTaskID = 0
+		m.deletingTaskCode = ""
+		m.syncWidgets()
+		return m, nil
+	case paletteActionBatchClear:
+		m.clearTaskSelection()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionPomodoro:

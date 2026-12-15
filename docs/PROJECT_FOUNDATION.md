@@ -51,6 +51,7 @@
    - `priority` (INTEGER: `0=none`, `1=low`, `2=medium`, `3=high`, `4=urgent`)
    - `estimate_minutes` (INTEGER default 0)
    - `due_date` (DATE NULL) — fecha límite sin hora, normalizada a medianoche UTC.
+   - `recurrence` (TEXT NOT NULL DEFAULT `''`) — regla opcional de recurrencia (`daily`, `weekdays`, `weekly`, `monthly`, `Nd`, `Nw`, `Nm`).
    - `labels` (relación N:M vía `task_labels`)
    - `created_at`, `updated_at`, `completed_at` (DATETIME)
 
@@ -58,6 +59,14 @@
    - `id` (INTEGER PK)
    - `name` (TEXT UNIQUE, minúsculas, `[a-z0-9][a-z0-9._/-]{0,31}`)
    - Relación `task_labels(task_id, label_id)` con `ON DELETE CASCADE`.
+
+6. **`ChecklistItem`**
+   - `id` (INTEGER PK)
+   - `task_id` (FK -> `tasks.id` con `ON DELETE CASCADE`)
+   - `title` (TEXT NOT NULL)
+   - `done` (BOOLEAN NOT NULL)
+   - `position` (INTEGER NOT NULL)
+   - `created_at` (DATETIME)
 
 5. **`TimeEntry`**
    - `id` (INTEGER PK)
@@ -67,6 +76,9 @@
    - `note` (TEXT)
 
 ### Reglas de Negocio Invariantes
+- **Checklists embebidas:** cada tarea puede tener pasos en `task_checklists` (sin contaminar la vista principal como subtareas sueltas), con progreso roll-up `done/total` calculado en consulta y preservado al exportar/importar JSON o Markdown.
+- **Recurrencia automática:** al completar (`done`) una tarea recurrente por primera vez, se genera automáticamente la siguiente ocurrencia (`todo`) preservando proyecto, ciclo, labels, checklists (reiniciados) y calculando su próximo `due_date`.
+- **Agenda diaria:** `AgendaService` combina tareas vencidas, planificadas para el día, abiertas sin fecha y el timeline cronológico real del día trabajado en zona horaria local.
 - **Un solo timer activo:** solo puede existir un registro en `time_entries` con `ended_at IS NULL` a la vez. Iniciar un timer nuevo cierra automáticamente el anterior en la misma transacción.
 - **Un solo ciclo activo:** solo puede existir un ciclo con estado `active` a la vez (índice único parcial en SQLite).
 - **Transición automática:** iniciar el timer en una tarea `backlog` o `todo` la pasa automáticamente a `in_progress`.

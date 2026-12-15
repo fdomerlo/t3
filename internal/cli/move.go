@@ -14,22 +14,26 @@ import (
 
 func newMoveCmd(rt *appRuntime) *cobra.Command {
 	var (
-		statusRaw string
-		cycleRaw  string
+		statusRaw   string
+		cycleRaw    string
+		priorityRaw string
 	)
 
 	cmd := &cobra.Command{
-		Use:   "move <code|id> [status]",
-		Short: "Move a task to another status and/or cycle",
-		Args:  cobra.RangeArgs(1, 2),
+		Use:   "move <code|id>... [status]",
+		Short: "Move one or more tasks to another status, priority, and/or cycle",
+		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ref := args[0]
+			refs := args
 			effectiveStatus := strings.TrimSpace(statusRaw)
 			if len(args) == 2 {
-				if effectiveStatus != "" {
-					return fmt.Errorf("%w: specify status either as argument or --status flag, not both", domain.ErrInvalidInput)
+				if parsed, err := domain.ParseTaskStatus(args[1]); err == nil {
+					if effectiveStatus != "" {
+						return fmt.Errorf("%w: specify status either as argument or --status flag, not both", domain.ErrInvalidInput)
+					}
+					refs = args[:1]
+					effectiveStatus = string(parsed)
 				}
-				effectiveStatus = strings.TrimSpace(args[1])
 			}
 
 			var statusPtr *domain.TaskStatus
@@ -41,8 +45,17 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 				statusPtr = &parsed
 			}
 
-			if statusPtr == nil && strings.TrimSpace(cycleRaw) == "" {
-				return fmt.Errorf("%w: specify a target status or --cycle (active|<id>|none)", domain.ErrInvalidInput)
+			var priorityPtr *domain.Priority
+			if strings.TrimSpace(priorityRaw) != "" {
+				parsed, err := domain.ParsePriority(priorityRaw)
+				if err != nil {
+					return err
+				}
+				priorityPtr = &parsed
+			}
+
+			if statusPtr == nil && priorityPtr == nil && strings.TrimSpace(cycleRaw) == "" {
+				return fmt.Errorf("%w: specify a target status, --priority, or --cycle (active|<id>|none)", domain.ErrInvalidInput)
 			}
 
 			svcs, closeFn, err := rt.openServices(cmd.Context())
@@ -56,9 +69,10 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 				return err
 			}
 
-			updated, err := svcs.task.MoveTask(cmd.Context(), service.MoveTaskInput{
-				Ref:        ref,
+			moved, err := svcs.task.BatchUpdate(cmd.Context(), service.BatchUpdateInput{
+				Refs:       refs,
 				Status:     statusPtr,
+				Priority:   priorityPtr,
 				CycleID:    cycleID,
 				ClearCycle: clearCycle,
 			})
@@ -66,23 +80,28 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 				return err
 			}
 
-			cycleDesc := "none"
-			if updated.CycleID != nil {
-				cycleDesc = fmt.Sprintf("%d", *updated.CycleID)
+			for _, updated := range moved {
+				cycleDesc := "none"
+				if updated.CycleID != nil {
+					cycleDesc = fmt.Sprintf("%d", *updated.CycleID)
+				}
+				if _, err := fmt.Fprintf(
+					cmd.OutOrStdout(),
+					"Moved %s: status=%s, cycle=%s\n",
+					updated.Code,
+					updated.Status,
+					cycleDesc,
+				); err != nil {
+					return err
+				}
 			}
-			_, err = fmt.Fprintf(
-				cmd.OutOrStdout(),
-				"Moved %s: status=%s, cycle=%s\n",
-				updated.Code,
-				updated.Status,
-				cycleDesc,
-			)
-			return err
+			return nil
 		},
 	}
 
 	cmd.Flags().StringVarP(&statusRaw, "status", "s", "", "Target status (backlog|todo|in_progress|done|canceled)")
 	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Target cycle (active|<id>|none)")
+	cmd.Flags().StringVar(&priorityRaw, "priority", "", "Target priority (none|low|medium|high|urgent or 0..4)")
 	return cmd
 }
 

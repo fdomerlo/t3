@@ -40,9 +40,11 @@ type runtimeServices struct {
 	project  *service.ProjectService
 	cycle    *service.CycleService
 	report   *service.ReportService
-	review   *service.ReviewService
-	transfer *service.TransferService
-	label    *service.LabelService
+	review    *service.ReviewService
+	agenda    *service.AgendaService
+	transfer  *service.TransferService
+	label     *service.LabelService
+	checklist *service.ChecklistService
 }
 
 func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() error, error) {
@@ -65,16 +67,33 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		service.WithReviewClock(r.clock),
 		service.WithReviewLocation(r.location),
 	)
+	agendaSvc := service.NewAgendaService(
+		store,
+		store,
+		store,
+		store,
+		service.WithAgendaClock(r.clock),
+		service.WithAgendaLocation(r.location),
+	)
 
 	svcs := runtimeServices{
-		task:     service.NewTaskService(store, store, store, service.WithTaskClock(r.clock), service.WithCycleRepository(store), service.WithLabelRepository(store)),
+		task: service.NewTaskService(
+			store, store, store,
+			service.WithTaskClock(r.clock),
+			service.WithCycleRepository(store),
+			service.WithLabelRepository(store),
+			service.WithTaskChecklistRepository(store),
+			service.WithTaskLocation(r.location),
+		),
 		timer:    service.NewTimerService(store, store, service.WithTimerClock(r.clock)),
 		project:  service.NewProjectService(store, service.WithProjectClock(r.clock)),
 		cycle:    service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
 		report:   reportSvc,
 		review:   reviewSvc,
-		transfer: service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store)),
-		label:    service.NewLabelService(store),
+		agenda:   agendaSvc,
+		transfer:  service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store)),
+		label:     service.NewLabelService(store),
+		checklist: service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
 	}
 	return svcs, store.Close, nil
 }
@@ -127,7 +146,9 @@ func NewRootCmd(opts Options) *cobra.Command {
 				CycleSvc:         svcs.cycle,
 				ReportSvc:        svcs.report,
 				ReviewSvc:        svcs.review,
+				AgendaSvc:        svcs.agenda,
 				LabelSvc:         svcs.label,
+				ChecklistSvc:     svcs.checklist,
 				TransferSvc:      svcs.transfer,
 				PomodoroDuration: rt.pomodoroDur,
 				BreakDuration:    rt.breakDur,
@@ -173,9 +194,11 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newProjectCmd(rt),
 		newCycleCmd(rt),
 		newLabelCmd(rt),
+		newChecklistCmd(rt),
 		newLogCmd(rt),
 		newReportCmd(rt),
 		newReviewCmd(rt),
+		newAgendaCmd(rt),
 		newExportCmd(rt),
 		newImportCmd(rt),
 		newSnapshotCmd(rt),

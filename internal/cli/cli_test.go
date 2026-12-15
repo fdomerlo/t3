@@ -1007,3 +1007,190 @@ func TestCLIDueDatesLabelsAndResume(t *testing.T) {
 		t.Fatalf("expected active resumed timer, got %q", out)
 	}
 }
+
+func TestCLIBatchMoveDoneAndDelete(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "batch.db")
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	opts := cli.Options{Clock: func() time.Time { return now }}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "cycle", "add", "Sprint 1", "--active"); err != nil {
+		t.Fatalf("cycle add: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Batch task 1", "-s", "backlog"); err != nil {
+		t.Fatalf("add CORE-1: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Batch task 2", "-s", "backlog"); err != nil {
+		t.Fatalf("add CORE-2: %v", err)
+	}
+
+	out, err := execCLI(t, opts, "--db", dbPath, "move", "CORE-1", "CORE-2", "--status", "in_progress", "--priority", "high", "--cycle", "active")
+	if err != nil {
+		t.Fatalf("batch move: %v", err)
+	}
+	if !strings.Contains(out, "Moved CORE-1: status=in_progress, cycle=1") || !strings.Contains(out, "Moved CORE-2: status=in_progress, cycle=1") {
+		t.Fatalf("unexpected batch move output:\n%s", out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "done", "CORE-1", "CORE-2")
+	if err != nil {
+		t.Fatalf("batch done: %v", err)
+	}
+	if !strings.Contains(out, "Completed CORE-1") || !strings.Contains(out, "Completed CORE-2") {
+		t.Fatalf("unexpected batch done output:\n%s", out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "delete", "CORE-1", "CORE-2")
+	if err != nil {
+		t.Fatalf("batch delete: %v", err)
+	}
+	if !strings.Contains(out, "Deleted CORE-1") || !strings.Contains(out, "Deleted CORE-2") {
+		t.Fatalf("unexpected batch delete output:\n%s", out)
+	}
+
+	listOut, err := execCLI(t, opts, "--db", dbPath, "list", "--json")
+	if err != nil || strings.TrimSpace(listOut) != "[]" {
+		t.Fatalf("expected empty list after batch delete, got %q err=%v", listOut, err)
+	}
+}
+
+func TestCLIChecklistLifecycleAndListJSON(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "checklist.db")
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	opts := cli.Options{Clock: func() time.Time { return now }}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Release checklist task"); err != nil {
+		t.Fatalf("add task: %v", err)
+	}
+
+	out, err := execCLI(t, opts, "--db", dbPath, "checklist", "add", "CORE-1", "Run", "migrations")
+	if err != nil {
+		t.Fatalf("checklist add 1: %v", err)
+	}
+	if !strings.Contains(out, "Added #1 to CORE-1: Run migrations") {
+		t.Fatalf("unexpected checklist add output: %q", out)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "checklist", "add", "CORE-1", "Publish binary"); err != nil {
+		t.Fatalf("checklist add 2: %v", err)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "checklist", "toggle", "1")
+	if err != nil {
+		t.Fatalf("checklist toggle: %v", err)
+	}
+	if !strings.Contains(out, "#1 [x] Run migrations") {
+		t.Fatalf("unexpected toggle output: %q", out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "checklist", "done", "2")
+	if err != nil {
+		t.Fatalf("checklist done: %v", err)
+	}
+	if !strings.Contains(out, "#2 [x] Publish binary") {
+		t.Fatalf("unexpected done output: %q", out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "checklist", "undone", "2")
+	if err != nil {
+		t.Fatalf("checklist undone: %v", err)
+	}
+	if !strings.Contains(out, "#2 [ ] Publish binary") {
+		t.Fatalf("unexpected undone output: %q", out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "checklist", "list", "CORE-1")
+	if err != nil {
+		t.Fatalf("checklist list: %v", err)
+	}
+	if !strings.Contains(out, "CORE-1 Checklist (1/2)") || !strings.Contains(out, "#1 [x] Run migrations") || !strings.Contains(out, "#2 [ ] Publish binary") {
+		t.Fatalf("unexpected checklist list output:\n%s", out)
+	}
+
+	listJSON, err := execCLI(t, opts, "--db", dbPath, "list", "--json")
+	if err != nil {
+		t.Fatalf("list json: %v", err)
+	}
+	var listed []struct {
+		Code      string `json:"code"`
+		Checklist *struct {
+			Total int `json:"total"`
+			Done  int `json:"done"`
+		} `json:"checklist"`
+	}
+	if err := json.Unmarshal([]byte(listJSON), &listed); err != nil {
+		t.Fatalf("unmarshal list json: %v\n%s", err, listJSON)
+	}
+	if len(listed) != 1 || listed[0].Checklist == nil || listed[0].Checklist.Total != 2 || listed[0].Checklist.Done != 1 {
+		t.Fatalf("unexpected checklist rollup in list json: %+v", listed)
+	}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "checklist", "delete", "2"); err != nil {
+		t.Fatalf("checklist delete: %v", err)
+	}
+	itemsJSON, err := execCLI(t, opts, "--db", dbPath, "checklist", "list", "CORE-1", "--json")
+	if err != nil {
+		t.Fatalf("checklist list json: %v", err)
+	}
+	var items []struct {
+		ID    int64  `json:"id"`
+		Title string `json:"title"`
+		Done  bool   `json:"done"`
+	}
+	if err := json.Unmarshal([]byte(itemsJSON), &items); err != nil {
+		t.Fatalf("unmarshal checklist items: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != 1 || !items[0].Done {
+		t.Fatalf("unexpected remaining checklist items: %+v", items)
+	}
+}
+
+func TestCLIRecurrenceAndAgendaWorkflow(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "agenda.db")
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	opts := cli.Options{
+		Clock:    func() time.Time { return now },
+		Location: time.UTC,
+	}
+
+	out, err := execCLI(t, opts, "--db", dbPath, "add", "Daily standup", "--due", "today", "--recur", "daily", "-e", "15m")
+	if err != nil {
+		t.Fatalf("add recurring task: %v", err)
+	}
+	if !strings.Contains(out, "recur: daily") {
+		t.Fatalf("expected recur in add output: %q", out)
+	}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Plan later", "-e", "30m"); err != nil {
+		t.Fatalf("add CORE-2: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "log", "add", "CORE-1", "--duration", "15m", "-n", "sync"); err != nil {
+		t.Fatalf("log add: %v", err)
+	}
+
+	planOut, err := execCLI(t, opts, "--db", dbPath, "agenda", "plan", "CORE-2", "--to", "tomorrow")
+	if err != nil {
+		t.Fatalf("agenda plan: %v", err)
+	}
+	if !strings.Contains(planOut, "Planned CORE-2 (2026-12-16)") {
+		t.Fatalf("unexpected plan output: %q", planOut)
+	}
+
+	agendaJSON, err := execCLI(t, opts, "--db", dbPath, "agenda", "--date", "today", "--json")
+	if err != nil {
+		t.Fatalf("agenda json: %v", err)
+	}
+	if !strings.Contains(agendaJSON, `"planned_minutes": 15`) || !strings.Contains(agendaJSON, `"tracked_day_seconds": 900`) || !strings.Contains(agendaJSON, `"recurrence": "daily"`) {
+		t.Fatalf("unexpected agenda json:\n%s", agendaJSON)
+	}
+
+	// Completing CORE-1 spawns CORE-3 due 2026-12-16.
+	if _, err := execCLI(t, opts, "--db", dbPath, "done", "CORE-1"); err != nil {
+		t.Fatalf("done CORE-1: %v", err)
+	}
+	tomorrowOut, err := execCLI(t, opts, "--db", dbPath, "agenda", "--date", "tomorrow")
+	if err != nil {
+		t.Fatalf("agenda tomorrow: %v", err)
+	}
+	if !strings.Contains(tomorrowOut, "CORE-2") || !strings.Contains(tomorrowOut, "CORE-3") || !strings.Contains(tomorrowOut, "Daily standup") {
+		t.Fatalf("expected planned + spawned recurring task on tomorrow's agenda:\n%s", tomorrowOut)
+	}
+}

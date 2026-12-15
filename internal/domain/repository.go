@@ -66,3 +66,13 @@ type LabelRepository interface {
 	ListTaskLabels(ctx context.Context, taskID int64) ([]Label, error)
 	ListLabelsForTasks(ctx context.Context, taskIDs []int64) (map[int64][]string, error)
 }
+
+type ChecklistRepository interface {
+	AddChecklistItem(ctx context.Context, item ChecklistItem) (ChecklistItem, error)
+	ListChecklistItems(ctx context.Context, taskID int64) ([]ChecklistItem, error)
+	GetChecklistItemByID(ctx context.Context, id int64) (ChecklistItem, error)
+	ToggleChecklistItem(ctx context.Context, id int64) (ChecklistItem, error)
+	UpdateChecklistItem(ctx context.Context, id int64, title string, done bool) (ChecklistItem, error)
+	DeleteChecklistItem(ctx context.Context, id int64) error
+	ChecklistProgressForTasks(ctx context.Context, taskIDs []int64) (map[int64]ChecklistProgress, error)
+}

@@ -33,7 +33,7 @@ func (m Model) View() string {
 		modalInner := maxInt(w-6, 16)
 		modalContent := m.styles.ModalTitle.Render("Nueva tarea") + "\n" +
 			m.newTaskInput.View() + "\n" +
-			m.styles.ModalHint.Render(truncateText("Tokens: @PROJ !prio ~30m #backlog · Enter guardar · Esc cancelar", modalInner))
+			m.styles.ModalHint.Render(truncateText("Tokens: @PROJ !prio ~30m #backlog due:hoy recur:daily +tag · Enter guardar · Esc cancelar", modalInner))
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(modalContent))
 	}
 	if m.mode == modeNewCycle {
@@ -65,6 +65,9 @@ func (m Model) View() string {
 	}
 	if m.mode == modeConfirmDeleteTask {
 		msg := fmt.Sprintf("¿Eliminar tarea %s? (y/Enter confirmar, n/Esc cancelar)", m.deletingTaskCode)
+		if len(m.deletingTaskRefs) > 1 {
+			msg = fmt.Sprintf("¿Eliminar %d tareas seleccionadas? (y/Enter confirmar, n/Esc cancelar)", len(m.deletingTaskRefs))
+		}
 		sections = append(sections, m.styles.FeedbackErr.Render(truncateText(msg, w)))
 	}
 	if m.mode == modeExport {
@@ -72,6 +75,18 @@ func (m Model) View() string {
 	}
 	if m.mode == modeImport {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderImportForm(maxInt(w-6, 16))))
+	}
+	if m.mode == modeBatchStatus {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderBatchStatusModal(maxInt(w-6, 16))))
+	}
+	if m.mode == modeBatchPriority {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderBatchPriorityModal(maxInt(w-6, 16))))
+	}
+	if m.mode == modeBatchCycle {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderBatchCycleModal(maxInt(w-6, 16))))
+	}
+	if m.mode == modeBatchLabel {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderBatchLabelModal(maxInt(w-6, 16))))
 	}
 
 	sections = append(sections, m.styles.Divider.Render(strings.Repeat("─", w)))
@@ -81,6 +96,8 @@ func (m Model) View() string {
 		sections = append(sections, m.renderDailyReview(w))
 	case m.reportOpen:
 		sections = append(sections, m.renderReportsView(w))
+	case m.agendaOpen:
+		sections = append(sections, m.renderAgendaView(w))
 	case m.isSplitView():
 		leftW, rightW := m.splitWidths()
 		leftPane := lipgloss.NewStyle().Width(leftW).MaxWidth(leftW).Render(m.renderTable(leftW))
@@ -192,6 +209,10 @@ func (m Model) renderContextBar(w int) string {
 		labelPill := m.styles.ContextActive.Render("Label: " + m.labelFilter)
 		left += "   " + labelPill
 	}
+	if len(m.selectedTaskIDs) > 0 {
+		selPill := m.styles.ContextActive.Render(fmt.Sprintf("☑ %d sel.", len(m.selectedTaskIDs)))
+		left += "   " + selPill
+	}
 	if w < 72 {
 		return lipgloss.NewStyle().MaxWidth(w).Render(left)
 	}
@@ -290,6 +311,7 @@ func (m Model) renderTable(w int) string {
 	for idx := start; idx < end; idx++ {
 		t := m.filteredTasks[idx]
 		isSelected := idx == m.cursor
+		isChecked := m.selectedTaskIDs[t.ID]
 		isActive := t.ID == activeTaskID
 
 		baseStyle := m.styles.RowNormal
@@ -301,13 +323,33 @@ func (m Model) renderTable(w int) string {
 		}
 
 		marker := "  "
-		switch {
-		case isSelected && isActive:
-			marker = "▶●"
-		case isSelected:
-			marker = "▶ "
-		case isActive:
-			marker = " ●"
+		if layout.markerWidth >= 3 {
+			cursorCh := " "
+			if isSelected {
+				cursorCh = "▶"
+			}
+			checkCh := " "
+			if isChecked {
+				checkCh = "✓"
+			}
+			activeCh := " "
+			if isActive {
+				activeCh = "●"
+			}
+			marker = cursorCh + checkCh + activeCh
+		} else {
+			switch {
+			case isSelected && isActive:
+				marker = "▶●"
+			case isSelected && isChecked:
+				marker = "▶✓"
+			case isSelected:
+				marker = "▶ "
+			case isChecked:
+				marker = " ✓"
+			case isActive:
+				marker = " ●"
+			}
 		}
 
 		codeStyle := m.styles.Code
@@ -316,10 +358,14 @@ func (m Model) renderTable(w int) string {
 		}
 
 		markerStyle := baseStyle
-		if isActive && !isSelected {
+		if isChecked && !isSelected {
+			markerStyle = m.styles.Code
+		} else if isActive && !isSelected {
 			markerStyle = m.styles.RowActiveTimer
 		} else if isActive && isSelected {
 			markerStyle = m.styles.RowActiveTimer.Background(selBg)
+		} else if isChecked && isSelected {
+			markerStyle = m.styles.Code.Background(selBg)
 		}
 
 		sep := " "
@@ -336,7 +382,14 @@ func (m Model) renderTable(w int) string {
 			cells = append(cells, renderPriorityBadgeStyled(t.Priority, m.styles, isSelected))
 		}
 
-		titleText := padRight(truncateText(t.Title, layout.titleWidth), layout.titleWidth)
+		titleDisplay := t.Title
+		if t.Recurrence != "" {
+			titleDisplay += " ↻"
+		}
+		if t.Checklist.Total > 0 {
+			titleDisplay = fmt.Sprintf("%s [%d/%d]", titleDisplay, t.Checklist.Done, t.Checklist.Total)
+		}
+		titleText := padRight(truncateText(titleDisplay, layout.titleWidth), layout.titleWidth)
 		titleStyle := baseStyle
 		if !isSelected && !isActive {
 			switch domain.ClassifyDue(t.DueDate, m.now, m.location) {
@@ -472,6 +525,9 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 		dueLabel,
 	)
 	lines = append(lines, lipgloss.NewStyle().MaxWidth(innerW).Render(meta))
+	if task.Recurrence != "" {
+		lines = append(lines, m.styles.Muted.Render(truncateText("Recurrencia: ↻ "+task.Recurrence, innerW)))
+	}
 	if len(task.Labels) > 0 {
 		lines = append(lines, m.styles.Muted.Render(truncateText("Labels: "+strings.Join(task.Labels, ", "), innerW)))
 	}
@@ -494,7 +550,55 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 	}
 
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
-	lines = append(lines, m.styles.SectionTitle.Render(fmt.Sprintf("Time Entries (%d)", len(m.detailEntries))))
+	checklistTitle := fmt.Sprintf("Checklist (%d/%d)", task.Checklist.Done, task.Checklist.Total)
+	if m.detailSection == 0 && len(m.detailChecklist) > 0 {
+		checklistTitle = "▸ " + checklistTitle
+	}
+	lines = append(lines, m.styles.SectionTitle.Render(checklistTitle))
+
+	switch m.mode {
+	case modeAddChecklist:
+		focusLine = len(lines)
+		lines = append(lines, m.styles.ModalTitle.Render(truncateText("Nuevo paso (Enter guardar · Esc cancelar)", innerW)))
+		lines = append(lines, truncateText("▶ "+m.checklistInput.View(), innerW))
+	case modeConfirmDeleteChecklist:
+		focusLine = len(lines)
+		lines = append(lines, m.styles.FeedbackErr.Render(truncateText(fmt.Sprintf("¿Eliminar paso #%d? (y/Enter confirmar, n/Esc cancelar)", m.deletingChecklistID), innerW)))
+	}
+
+	if len(m.detailChecklist) == 0 {
+		lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin pasos. Pulsa 'c' para agregar.", innerW)))
+	} else {
+		for idx, item := range m.detailChecklist {
+			cursor := "  "
+			isSelectedItem := m.detailSection == 0 && idx == m.detailChecklistCursor
+			if isSelectedItem {
+				cursor = "▶ "
+				if m.mode == modeNormal {
+					focusLine = len(lines)
+				}
+			}
+			box := "[ ]"
+			if item.Done {
+				box = "[✓]"
+			}
+			row := truncateText(fmt.Sprintf("%s%s %s", cursor, box, item.Title), innerW)
+			if isSelectedItem {
+				lines = append(lines, m.styles.RowSelected.Width(innerW).Render(row))
+			} else if item.Done {
+				lines = append(lines, m.styles.Muted.Render(row))
+			} else {
+				lines = append(lines, m.styles.RowNormal.Render(row))
+			}
+		}
+	}
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+	entriesTitle := fmt.Sprintf("Time Entries (%d)", len(m.detailEntries))
+	if m.detailSection == 1 && len(m.detailChecklist) > 0 {
+		entriesTitle = "▸ " + entriesTitle
+	}
+	lines = append(lines, m.styles.SectionTitle.Render(entriesTitle))
 
 	switch m.mode {
 	case modeAddEntry, modeEditEntry:
@@ -510,7 +614,8 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 	} else {
 		for idx, entry := range m.detailEntries {
 			cursor := "  "
-			if idx == m.detailEntryCursor {
+			isSelectedEntry := m.detailSection == 1 && idx == m.detailEntryCursor
+			if isSelectedEntry {
 				cursor = "▶ "
 				if m.mode == modeNormal {
 					focusLine = len(lines)
@@ -528,7 +633,7 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 			}
 			row := fmt.Sprintf("%s#%d %s [%s]%s%s", cursor, entry.ID, ts, durStr, statusSuffix, noteStr)
 			row = truncateText(row, innerW)
-			if idx == m.detailEntryCursor {
+			if isSelectedEntry {
 				lines = append(lines, m.styles.RowSelected.Width(innerW).Render(row))
 			} else if entry.IsActive() {
 				lines = append(lines, m.styles.RowActiveTimer.Render(row))
@@ -608,10 +713,11 @@ func (m Model) renderEditTaskForm(innerW int) []string {
 		fieldLabel(1, "Desc  ", m.editDescInput.View()),
 		fieldLabel(2, "Est   ", m.editEstInput.View()),
 		fieldLabel(3, "Vence ", m.editDueInput.View()),
-		fieldLabel(4, "Labels", m.editLabelsInput.View()),
-		fieldLabel(5, "Ciclo ", cycleLabel),
-		fieldLabel(6, "Estado", statusLabel),
-		fieldLabel(7, "Prio  ", prioLabel),
+		fieldLabel(4, "Recur ", m.editRecurInput.View()),
+		fieldLabel(5, "Labels", m.editLabelsInput.View()),
+		fieldLabel(6, "Ciclo ", cycleLabel),
+		fieldLabel(7, "Estado", statusLabel),
+		fieldLabel(8, "Prio  ", prioLabel),
 	}
 }
 

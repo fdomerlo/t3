@@ -32,9 +32,11 @@ type Dependencies struct {
 	Projects *service.ProjectService
 	Cycles   *service.CycleService
 	Tasks    *service.TaskService
-	Timers   *service.TimerService
-	Labels   *service.LabelService
-	Version  string
+	Timers     *service.TimerService
+	Labels     *service.LabelService
+	Checklists *service.ChecklistService
+	Agenda     *service.AgendaService
+	Version    string
 	// Clock and Location are optional; they make due-date filters deterministic.
 	Clock    func() time.Time
 	Location *time.Location
@@ -48,9 +50,11 @@ type Server struct {
 	projects *service.ProjectService
 	cycles   *service.CycleService
 	tasks    *service.TaskService
-	timers   *service.TimerService
-	labels   *service.LabelService
-	version  string
+	timers     *service.TimerService
+	labels     *service.LabelService
+	checklists *service.ChecklistService
+	agenda     *service.AgendaService
+	version    string
 	clock    func() time.Time
 	location *time.Location
 
@@ -100,9 +104,11 @@ func NewServer(deps Dependencies) (*Server, error) {
 		projects: deps.Projects,
 		cycles:   deps.Cycles,
 		tasks:    deps.Tasks,
-		timers:   deps.Timers,
-		labels:   deps.Labels,
-		version:  ver,
+		timers:     deps.Timers,
+		labels:     deps.Labels,
+		checklists: deps.Checklists,
+		agenda:     deps.Agenda,
+		version:    ver,
 		clock:    clock,
 		location: location,
 		in:       in,

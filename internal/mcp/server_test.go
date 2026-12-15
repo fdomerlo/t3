@@ -36,10 +36,12 @@ func newTestMCPServices(t *testing.T, now *time.Time) mcp.Dependencies {
 	return mcp.Dependencies{
 		Projects: service.NewProjectService(store, service.WithProjectClock(clock)),
 		Cycles:   service.NewCycleService(store, store, service.WithCycleClock(clock)),
-		Tasks:    service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store), service.WithLabelRepository(store)),
-		Timers:   service.NewTimerService(store, store, service.WithTimerClock(clock)),
-		Labels:   service.NewLabelService(store),
-		Version:  "v0.1.0",
+		Tasks:      service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store), service.WithLabelRepository(store), service.WithTaskChecklistRepository(store), service.WithTaskLocation(time.UTC)),
+		Timers:     service.NewTimerService(store, store, service.WithTimerClock(clock)),
+		Labels:     service.NewLabelService(store),
+		Checklists: service.NewChecklistService(store, store, service.WithChecklistClock(clock)),
+		Agenda:     service.NewAgendaService(store, store, store, store, service.WithAgendaClock(clock), service.WithAgendaLocation(time.UTC)),
+		Version:    "v0.1.0",
 		Clock:    clock,
 		Location: time.UTC,
 	}
@@ -136,8 +138,8 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 	if err := json.Unmarshal(resps[1].Result, &listToolsRes); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listToolsRes.Tools) != 6 {
-		t.Fatalf("got %d tools, want 6", len(listToolsRes.Tools))
+	if len(listToolsRes.Tools) != 8 {
+		t.Fatalf("got %d tools, want 8", len(listToolsRes.Tools))
 	}
 
 	// Helper to unwrap tools/call text content.
@@ -378,5 +380,118 @@ func TestMCPOverdueFilterSkipsTerminalTasks(t *testing.T) {
 	}
 	if strings.Contains(text, "Late done") {
 		t.Fatalf("expected done task excluded from overdue, got %s", text)
+	}
+}
+
+func TestMCPChecklistToolAndListRollup(t *testing.T) {
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Deploy release"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"add","code":"CORE-1","title":"Tag v0.7.0"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"add","code":"CORE-1","title":"Verify CI"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"toggle","item_id":1}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"list","code":"CORE-1"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"delete","item_id":2}}}`,
+	)
+	if errOut != "" {
+		t.Fatalf("unexpected stderr: %s", errOut)
+	}
+	if len(resps) != 7 {
+		t.Fatalf("got %d responses, want 7", len(resps))
+	}
+
+	unwrap := func(idx int) string {
+		t.Helper()
+		if resps[idx].Error != nil {
+			t.Fatalf("resp %d rpc error: %+v", idx, resps[idx].Error)
+		}
+		var callRes struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		}
+		if err := json.Unmarshal(resps[idx].Result, &callRes); err != nil {
+			t.Fatalf("unmarshal resp %d: %v", idx, err)
+		}
+		if callRes.IsError {
+			t.Fatalf("resp %d returned isError: %s", idx, callRes.Content[0].Text)
+		}
+		return callRes.Content[0].Text
+	}
+
+	if !strings.Contains(unwrap(1), `"title":"Tag v0.7.0"`) {
+		t.Fatalf("unexpected add checklist response: %s", unwrap(1))
+	}
+	if !strings.Contains(unwrap(3), `"done":true`) {
+		t.Fatalf("unexpected toggle response: %s", unwrap(3))
+	}
+	listChecklist := unwrap(4)
+	if !strings.Contains(listChecklist, `"total":2`) || !strings.Contains(listChecklist, `"done":1`) {
+		t.Fatalf("unexpected checklist list response: %s", listChecklist)
+	}
+	listTasks := unwrap(5)
+	if !strings.Contains(listTasks, `"checklist":{"total":2,"done":1}`) {
+		t.Fatalf("expected checklist rollup in t3_list_tasks, got: %s", listTasks)
+	}
+	if !strings.Contains(unwrap(6), `"deleted":true`) {
+		t.Fatalf("unexpected delete response: %s", unwrap(6))
+	}
+}
+
+func TestMCPRecurrenceAndAgendaTool(t *testing.T) {
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Weekly review","recurrence":"weekly","due":"today","estimate_minutes":30}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Ad-hoc task"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_agenda","arguments":{"action":"plan","code":"CORE-2","target":"tomorrow"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_agenda","arguments":{"action":"view","date":"today"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_update_task_status","arguments":{"code":"CORE-1","status":"done"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{"status":"todo"}}}`,
+	)
+	if errOut != "" {
+		t.Fatalf("unexpected stderr: %s", errOut)
+	}
+	if len(resps) != 6 {
+		t.Fatalf("got %d responses, want 6", len(resps))
+	}
+
+	unwrap := func(idx int) string {
+		t.Helper()
+		if resps[idx].Error != nil {
+			t.Fatalf("resp %d rpc error: %+v", idx, resps[idx].Error)
+		}
+		var callRes struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		}
+		if err := json.Unmarshal(resps[idx].Result, &callRes); err != nil {
+			t.Fatalf("unmarshal resp %d: %v", idx, err)
+		}
+		if callRes.IsError {
+			t.Fatalf("resp %d isError: %s", idx, callRes.Content[0].Text)
+		}
+		return callRes.Content[0].Text
+	}
+
+	if !strings.Contains(unwrap(0), `"recurrence":"weekly"`) {
+		t.Fatalf("expected recurrence in create output: %s", unwrap(0))
+	}
+	if !strings.Contains(unwrap(2), `"due_date":"2026-12-16"`) {
+		t.Fatalf("expected CORE-2 planned for tomorrow: %s", unwrap(2))
+	}
+	if !strings.Contains(unwrap(3), `"planned_minutes":30`) || !strings.Contains(unwrap(3), `"CORE-1"`) {
+		t.Fatalf("unexpected agenda view: %s", unwrap(3))
+	}
+	todoTasks := unwrap(5)
+	if !strings.Contains(todoTasks, `"code":"CORE-3"`) || !strings.Contains(todoTasks, `"due_date":"2026-12-22"`) || !strings.Contains(todoTasks, `"recurrence":"weekly"`) {
+		t.Fatalf("expected spawned CORE-3 due 2026-12-22 in todo tasks, got: %s", todoTasks)
 	}
 }

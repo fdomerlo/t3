@@ -13,18 +13,25 @@ import (
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 )
 
+type jsonChecklistProgress struct {
+	Total int `json:"total"`
+	Done  int `json:"done"`
+}
+
 type jsonTaskListItem struct {
-	ID              int64    `json:"id"`
-	Code            string   `json:"code"`
-	ProjectKey      string   `json:"project_key"`
-	CycleID         *int64   `json:"cycle_id"`
-	Title           string   `json:"title"`
-	Status          string   `json:"status"`
-	Priority        string   `json:"priority"`
-	EstimateMinutes int      `json:"estimate_minutes"`
-	DueDate         *string  `json:"due_date,omitempty"`
-	Labels          []string `json:"labels,omitempty"`
-	TrackedSeconds  int64    `json:"tracked_seconds"`
+	ID              int64                  `json:"id"`
+	Code            string                 `json:"code"`
+	ProjectKey      string                 `json:"project_key"`
+	CycleID         *int64                 `json:"cycle_id"`
+	Title           string                 `json:"title"`
+	Status          string                 `json:"status"`
+	Priority        string                 `json:"priority"`
+	EstimateMinutes int                    `json:"estimate_minutes"`
+	DueDate         *string                `json:"due_date,omitempty"`
+	Recurrence      string                 `json:"recurrence,omitempty"`
+	Labels          []string               `json:"labels,omitempty"`
+	Checklist       *jsonChecklistProgress `json:"checklist,omitempty"`
+	TrackedSeconds  int64                  `json:"tracked_seconds"`
 }
 
 func newListCmd(rt *appRuntime) *cobra.Command {
@@ -164,6 +171,13 @@ func writeListJSON(w io.Writer, tasks []domain.Task, projectKeys map[int64]strin
 			formatted := domain.FormatDueDate(t.DueDate)
 			due = &formatted
 		}
+		var checklist *jsonChecklistProgress
+		if t.Checklist.Total > 0 {
+			checklist = &jsonChecklistProgress{
+				Total: t.Checklist.Total,
+				Done:  t.Checklist.Done,
+			}
+		}
 		items = append(items, jsonTaskListItem{
 			ID:              t.ID,
 			Code:            t.Code,
@@ -174,7 +188,9 @@ func writeListJSON(w io.Writer, tasks []domain.Task, projectKeys map[int64]strin
 			Priority:        t.Priority.String(),
 			EstimateMinutes: t.EstimateMinutes,
 			DueDate:         due,
+			Recurrence:      t.Recurrence,
 			Labels:          t.Labels,
+			Checklist:       checklist,
 			TrackedSeconds:  int64(d / time.Second),
 		})
 	}

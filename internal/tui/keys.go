@@ -33,14 +33,22 @@ type KeyMap struct {
 	TogglePomodoro key.Binding
 	DailyReview    key.Binding
 	Reports        key.Binding
+	Agenda         key.Binding
 	NewTask        key.Binding
 	NewCycle       key.Binding
 	NewProject     key.Binding
 	DeleteTask     key.Binding
+	SelectToggle   key.Binding
+	SelectAll      key.Binding
+	BatchCycle     key.Binding
+	BatchLabel     key.Binding
 	CycleStatus    key.Binding
 	CyclePriority  key.Binding
 	MarkDone       key.Binding
 	EditTask       key.Binding
+	AddChecklist   key.Binding
+	ToggleChecklist key.Binding
+	SwitchSection  key.Binding
 	AddEntry       key.Binding
 	EditEntry      key.Binding
 	DeleteEntry    key.Binding
@@ -161,6 +169,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("T"),
 			key.WithHelp("T", "reportes"),
 		),
+		Agenda: key.NewBinding(
+			key.WithKeys("a"),
+			key.WithHelp("a", "agenda"),
+		),
 		NewTask: key.NewBinding(
 			key.WithKeys("n"),
 			key.WithHelp("n", "nueva tarea"),
@@ -177,6 +189,22 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("x", "delete"),
 			key.WithHelp("x", "borrar"),
 		),
+		SelectToggle: key.NewBinding(
+			key.WithKeys("v"),
+			key.WithHelp("v", "seleccionar"),
+		),
+		SelectAll: key.NewBinding(
+			key.WithKeys("V"),
+			key.WithHelp("V", "sel. todas"),
+		),
+		BatchCycle: key.NewBinding(
+			key.WithKeys("M"),
+			key.WithHelp("M", "ciclo lote"),
+		),
+		BatchLabel: key.NewBinding(
+			key.WithKeys("A"),
+			key.WithHelp("A", "label lote"),
+		),
 		CycleStatus: key.NewBinding(
 			key.WithKeys("s"),
 			key.WithHelp("s", "estado"),
@@ -192,6 +220,18 @@ func DefaultKeyMap() KeyMap {
 		EditTask: key.NewBinding(
 			key.WithKeys("i", "E", "enter"),
 			key.WithHelp("i", "editar tarea"),
+		),
+		AddChecklist: key.NewBinding(
+			key.WithKeys("c"),
+			key.WithHelp("c", "+paso"),
+		),
+		ToggleChecklist: key.NewBinding(
+			key.WithKeys("v"),
+			key.WithHelp("v", "marcar paso"),
+		),
+		SwitchSection: key.NewBinding(
+			key.WithKeys("tab"),
+			key.WithHelp("tab", "sección"),
 		),
 		AddEntry: key.NewBinding(
 			key.WithKeys("a"),
@@ -247,9 +287,9 @@ func (k KeyMap) ShortHelp() []key.Binding {
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail},
-		{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.NewTask, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+		{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.Agenda, k.Reports, k.NewTask, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
 		{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.Search, k.Clear},
-		{k.EditTask, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Help, k.Quit},
+		{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Help, k.Quit},
 	}
 }
 
@@ -287,6 +327,14 @@ func (m Model) activeHelpMap() help.KeyMap {
 				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.FocusList, k.FocusDetail, k.Clear, k.Quit},
 			},
 		}
+	case m.agendaOpen:
+		return contextualHelpMap{
+			short: []key.Binding{k.Up, k.Down, k.OpenDetail, k.ToggleTimer, k.MarkDone, k.Clear, k.Quit},
+			full: [][]key.Binding{
+				{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown},
+				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.OpenDetail, k.ToggleTimer, k.MarkDone, k.Clear, k.Quit},
+			},
+		}
 	case m.reviewOpen:
 		return contextualHelpMap{
 			short: []key.Binding{k.Up, k.Down, k.ReviewCycle, k.MarkDone, k.ReviewBacklog, k.ReviewClose, k.Clear},
@@ -300,22 +348,31 @@ func (m Model) activeHelpMap() help.KeyMap {
 		if m.isSplitView() {
 			navRow = append(navRow, k.FocusList)
 		}
-		short := []key.Binding{k.Up, k.Down, k.EditTask, k.AddEntry, k.EditEntry, k.DeleteEntry, k.ToggleTimer, k.Clear, k.Help}
+		short := []key.Binding{k.Up, k.Down, k.EditTask, k.AddChecklist, k.ToggleChecklist, k.AddEntry, k.DeleteEntry, k.ToggleTimer, k.Clear, k.Help}
 		if m.isSplitView() {
-			short = []key.Binding{k.FocusList, k.Up, k.Down, k.EditTask, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Clear, k.Help}
+			short = []key.Binding{k.FocusList, k.Up, k.Down, k.EditTask, k.AddChecklist, k.ToggleChecklist, k.AddEntry, k.DeleteEntry, k.Clear, k.Help}
 		}
 		return contextualHelpMap{
 			short: short,
 			full: [][]key.Binding{
 				navRow,
-				{k.EditTask, k.AddEntry, k.EditEntry, k.DeleteEntry},
+				{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry},
 				{k.ToggleTimer, k.CycleStatus, k.CyclePriority, k.MarkDone, k.TogglePomodoro, k.Clear, k.Help, k.Quit},
 			},
 		}
 	default:
-		short := []key.Binding{k.Up, k.Down, k.OpenDetail, k.ToggleTimer, k.NewTask, k.DeleteTask, k.ResumeLast, k.Palette, k.Search, k.DailyReview, k.Help, k.Quit}
+		if len(m.selectedTaskIDs) > 0 {
+			return contextualHelpMap{
+				short: []key.Binding{k.SelectToggle, k.SelectAll, k.CycleStatus, k.CyclePriority, k.MarkDone, k.BatchCycle, k.BatchLabel, k.DeleteTask, k.Palette, k.Clear},
+				full: [][]key.Binding{
+					{k.SelectToggle, k.SelectAll, k.Up, k.Down, k.Clear},
+					{k.CycleStatus, k.CyclePriority, k.MarkDone, k.BatchCycle, k.BatchLabel, k.DeleteTask, k.Palette},
+				},
+			}
+		}
+		short := []key.Binding{k.Up, k.Down, k.OpenDetail, k.ToggleTimer, k.SelectToggle, k.NewTask, k.DeleteTask, k.ResumeLast, k.Palette, k.Search, k.DailyReview, k.Help, k.Quit}
 		if m.isSplitView() {
-			short = []key.Binding{k.Up, k.Down, k.FocusDetail, k.ToggleTimer, k.NewTask, k.DeleteTask, k.ResumeLast, k.Palette, k.Search, k.DailyReview, k.Help, k.Quit}
+			short = []key.Binding{k.Up, k.Down, k.FocusDetail, k.ToggleTimer, k.SelectToggle, k.NewTask, k.DeleteTask, k.ResumeLast, k.Palette, k.Search, k.DailyReview, k.Help, k.Quit}
 		}
 		row1 := []key.Binding{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail}
 		if m.isSplitView() {
@@ -325,7 +382,7 @@ func (m Model) activeHelpMap() help.KeyMap {
 			short: short,
 			full: [][]key.Binding{
 				row1,
-				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.DailyReview, k.Reports, k.NewTask, k.NewCycle, k.NewProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.DailyReview, k.Agenda, k.Reports, k.SelectToggle, k.SelectAll, k.NewTask, k.NewCycle, k.NewProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
 				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.DueFilter, k.LabelFilter, k.Palette, k.Search, k.Clear},
 				{k.Help, k.Quit},
 			},

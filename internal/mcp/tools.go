@@ -113,6 +113,10 @@ func (s *Server) registerTools() {
 						"type":        "string",
 						"description": "Optional due date (YYYY-MM-DD, today, tomorrow, +7d, or none)",
 					},
+					"recurrence": map[string]any{
+						"type":        "string",
+						"description": "Optional recurrence rule (daily, weekdays, weekly, monthly, Nd, Nw, Nm, or none)",
+					},
 					"labels": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
@@ -182,6 +186,81 @@ func (s *Server) registerTools() {
 		"t3_list_labels":        s.handleListLabels,
 		"t3_timer":              s.handleTimer,
 	}
+	if s.checklists != nil {
+		s.toolDefs = append(s.toolDefs, toolDefinition{
+			Name:        "t3_checklist",
+			Description: "Manage task checklist items: add, list, toggle, mark done/undone, or delete.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"add", "list", "toggle", "done", "undone", "delete"},
+						"description": "Checklist action",
+					},
+					"code": map[string]any{
+						"type":        "string",
+						"description": "Task code (required for add and list)",
+					},
+					"title": map[string]any{
+						"type":        "string",
+						"description": "Checklist item title (required for add)",
+					},
+					"item_id": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Checklist item ID (required for toggle, done, undone, and delete)",
+					},
+				},
+				"required":             []string{"action"},
+				"additionalProperties": false,
+			},
+		})
+		s.toolHandlers["t3_checklist"] = s.handleChecklist
+	}
+	if s.agenda != nil {
+		s.toolDefs = append(s.toolDefs, toolDefinition{
+			Name:        "t3_agenda",
+			Description: "Inspect the daily agenda timeline/planned tasks or schedule tasks for today/tomorrow/YYYY-MM-DD.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"view", "plan"},
+						"description": "Agenda action (view or plan; defaults to view)",
+					},
+					"date": map[string]any{
+						"type":        "string",
+						"description": "Target date for view (today, tomorrow, yesterday, +Nd, or YYYY-MM-DD)",
+					},
+					"project": map[string]any{
+						"type":        "string",
+						"description": "Optional project key filter for view",
+					},
+					"cycle": map[string]any{
+						"type":        "string",
+						"description": "Optional cycle filter for view: active or numeric ID",
+					},
+					"code": map[string]any{
+						"type":        "string",
+						"description": "Task code (for action='plan')",
+					},
+					"codes": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Multiple task codes (for action='plan')",
+					},
+					"target": map[string]any{
+						"type":        "string",
+						"description": "Schedule target for action='plan' (today, tomorrow, +Nd, YYYY-MM-DD, or none)",
+					},
+				},
+				"additionalProperties": false,
+			},
+		})
+		s.toolHandlers["t3_agenda"] = s.handleAgenda
+	}
 }
 
 type projectItem struct {
@@ -210,19 +289,26 @@ func (s *Server) handleListProjects(ctx context.Context, rawArgs json.RawMessage
 	return map[string]any{"projects": items}, nil
 }
 
+type checklistProgress struct {
+	Total int `json:"total"`
+	Done  int `json:"done"`
+}
+
 type taskItem struct {
-	ID              int64    `json:"id"`
-	Code            string   `json:"code"`
-	ProjectKey      string   `json:"project_key"`
-	CycleID         *int64   `json:"cycle_id"`
-	Title           string   `json:"title"`
-	Description     string   `json:"description,omitempty"`
-	Status          string   `json:"status"`
-	Priority        string   `json:"priority"`
-	EstimateMinutes int      `json:"estimate_minutes"`
-	DueDate         *string  `json:"due_date,omitempty"`
-	Labels          []string `json:"labels,omitempty"`
-	TrackedSeconds  int64    `json:"tracked_seconds"`
+	ID              int64              `json:"id"`
+	Code            string             `json:"code"`
+	ProjectKey      string             `json:"project_key"`
+	CycleID         *int64             `json:"cycle_id"`
+	Title           string             `json:"title"`
+	Description     string             `json:"description,omitempty"`
+	Status          string             `json:"status"`
+	Priority        string             `json:"priority"`
+	EstimateMinutes int                `json:"estimate_minutes"`
+	DueDate         *string            `json:"due_date,omitempty"`
+	Recurrence      string             `json:"recurrence,omitempty"`
+	Labels          []string           `json:"labels,omitempty"`
+	Checklist       *checklistProgress `json:"checklist,omitempty"`
+	TrackedSeconds  int64              `json:"tracked_seconds"`
 }
 
 func (s *Server) handleListTasks(ctx context.Context, rawArgs json.RawMessage) (any, error) {
@@ -290,6 +376,13 @@ func (s *Server) handleListTasks(ctx context.Context, rawArgs json.RawMessage) (
 		if d < 0 {
 			d = 0
 		}
+		var checklist *checklistProgress
+		if t.Checklist.Total > 0 {
+			checklist = &checklistProgress{
+				Total: t.Checklist.Total,
+				Done:  t.Checklist.Done,
+			}
+		}
 		items = append(items, taskItem{
 			ID:              t.ID,
 			Code:            t.Code,
@@ -301,7 +394,9 @@ func (s *Server) handleListTasks(ctx context.Context, rawArgs json.RawMessage) (
 			Priority:        t.Priority.String(),
 			EstimateMinutes: t.EstimateMinutes,
 			DueDate:         duePtr(t.DueDate),
+			Recurrence:      t.Recurrence,
 			Labels:          t.Labels,
+			Checklist:       checklist,
 			TrackedSeconds:  int64(d / time.Second),
 		})
 	}
@@ -317,6 +412,7 @@ func (s *Server) handleCreateTask(ctx context.Context, rawArgs json.RawMessage) 
 		EstimateMinutes int      `json:"estimate_minutes"`
 		Status          string   `json:"status"`
 		Due             string   `json:"due"`
+		Recurrence      string   `json:"recurrence"`
 		Labels          []string `json:"labels"`
 	}
 	if err := decodeToolArgs(rawArgs, &args); err != nil {
@@ -362,6 +458,7 @@ func (s *Server) handleCreateTask(ctx context.Context, rawArgs json.RawMessage) 
 		Priority:        priority,
 		EstimateMinutes: args.EstimateMinutes,
 		DueDate:         due,
+		Recurrence:      args.Recurrence,
 		Labels:          args.Labels,
 	})
 	if err != nil {
@@ -384,6 +481,7 @@ func (s *Server) handleCreateTask(ctx context.Context, rawArgs json.RawMessage) 
 		Priority:        created.Priority.String(),
 		EstimateMinutes: created.EstimateMinutes,
 		DueDate:         duePtr(created.DueDate),
+		Recurrence:      created.Recurrence,
 		Labels:          created.Labels,
 		TrackedSeconds:  0,
 	}, nil
@@ -433,6 +531,7 @@ func (s *Server) handleUpdateTaskStatus(ctx context.Context, rawArgs json.RawMes
 		Priority:        updated.Priority.String(),
 		EstimateMinutes: updated.EstimateMinutes,
 		DueDate:         duePtr(updated.DueDate),
+		Recurrence:      updated.Recurrence,
 		Labels:          updated.Labels,
 		TrackedSeconds:  int64(tracked / time.Second),
 	}, nil
@@ -591,6 +690,223 @@ func (s *Server) handleTimer(ctx context.Context, rawArgs json.RawMessage) (any,
 
 	default:
 		return nil, fmt.Errorf("%w: invalid action %q (must be start, resume, stop, or status)", domain.ErrInvalidInput, args.Action)
+	}
+}
+
+type checklistItemPayload struct {
+	ID       int64  `json:"id"`
+	TaskID   int64  `json:"task_id"`
+	Title    string `json:"title"`
+	Done     bool   `json:"done"`
+	Position int    `json:"position"`
+}
+
+func (s *Server) handleChecklist(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Action string `json:"action"`
+		Code   string `json:"code"`
+		Title  string `json:"title"`
+		ItemID int64  `json:"item_id"`
+	}
+	if err := decodeToolArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+
+	action := strings.ToLower(strings.TrimSpace(args.Action))
+	switch action {
+	case "add":
+		if strings.TrimSpace(args.Code) == "" {
+			return nil, fmt.Errorf("%w: code is required when action is 'add'", domain.ErrInvalidInput)
+		}
+		item, err := s.checklists.Add(ctx, args.Code, args.Title)
+		if err != nil {
+			return nil, err
+		}
+		return checklistItemPayload{
+			ID:       item.ID,
+			TaskID:   item.TaskID,
+			Title:    item.Title,
+			Done:     item.Done,
+			Position: item.Position,
+		}, nil
+
+	case "list":
+		if strings.TrimSpace(args.Code) == "" {
+			return nil, fmt.Errorf("%w: code is required when action is 'list'", domain.ErrInvalidInput)
+		}
+		task, items, err := s.checklists.List(ctx, args.Code)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]checklistItemPayload, 0, len(items))
+		for _, it := range items {
+			out = append(out, checklistItemPayload{
+				ID:       it.ID,
+				TaskID:   it.TaskID,
+				Title:    it.Title,
+				Done:     it.Done,
+				Position: it.Position,
+			})
+		}
+		return map[string]any{
+			"task_code": task.Code,
+			"checklist": checklistProgress{Total: task.Checklist.Total, Done: task.Checklist.Done},
+			"items":     out,
+		}, nil
+
+	case "toggle":
+		if args.ItemID <= 0 {
+			return nil, fmt.Errorf("%w: item_id must be positive", domain.ErrInvalidInput)
+		}
+		item, err := s.checklists.Toggle(ctx, args.ItemID)
+		if err != nil {
+			return nil, err
+		}
+		return checklistItemPayload{
+			ID:       item.ID,
+			TaskID:   item.TaskID,
+			Title:    item.Title,
+			Done:     item.Done,
+			Position: item.Position,
+		}, nil
+
+	case "done", "undone":
+		if args.ItemID <= 0 {
+			return nil, fmt.Errorf("%w: item_id must be positive", domain.ErrInvalidInput)
+		}
+		item, err := s.checklists.SetDone(ctx, args.ItemID, action == "done")
+		if err != nil {
+			return nil, err
+		}
+		return checklistItemPayload{
+			ID:       item.ID,
+			TaskID:   item.TaskID,
+			Title:    item.Title,
+			Done:     item.Done,
+			Position: item.Position,
+		}, nil
+
+	case "delete":
+		if args.ItemID <= 0 {
+			return nil, fmt.Errorf("%w: item_id must be positive", domain.ErrInvalidInput)
+		}
+		if err := s.checklists.Delete(ctx, args.ItemID); err != nil {
+			return nil, err
+		}
+		return map[string]any{"deleted": true, "item_id": args.ItemID}, nil
+
+	default:
+		return nil, fmt.Errorf("%w: invalid checklist action %q", domain.ErrInvalidInput, args.Action)
+	}
+}
+
+func (s *Server) handleAgenda(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Action  string   `json:"action"`
+		Date    string   `json:"date"`
+		Project string   `json:"project"`
+		Cycle   string   `json:"cycle"`
+		Code    string   `json:"code"`
+		Codes   []string `json:"codes"`
+		Target  string   `json:"target"`
+	}
+	if err := decodeToolArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+
+	action := strings.ToLower(strings.TrimSpace(args.Action))
+	if action == "" {
+		action = "view"
+	}
+
+	switch action {
+	case "plan":
+		refs := append([]string(nil), args.Codes...)
+		if c := strings.TrimSpace(args.Code); c != "" {
+			refs = append(refs, c)
+		}
+		target := strings.TrimSpace(args.Target)
+		if target == "" {
+			target = strings.TrimSpace(args.Date)
+		}
+		updated, err := s.agenda.PlanTasks(ctx, refs, target)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]map[string]any, 0, len(updated))
+		for _, t := range updated {
+			out = append(out, map[string]any{
+				"code":     t.Code,
+				"title":    t.Title,
+				"due_date": domain.FormatDueDate(t.DueDate),
+			})
+		}
+		return map[string]any{"planned": out}, nil
+
+	case "view":
+		var cycleID *int64
+		if strings.TrimSpace(args.Cycle) != "" {
+			id, onlyNone, err := s.cycles.ResolveFilter(ctx, args.Cycle)
+			if err != nil {
+				return nil, err
+			}
+			if !onlyNone {
+				cycleID = id
+			}
+		}
+		agenda, err := s.agenda.BuildAgenda(ctx, service.AgendaInput{
+			Date:       args.Date,
+			ProjectKey: args.Project,
+			CycleID:    cycleID,
+			Location:   s.location,
+		})
+		if err != nil {
+			return nil, err
+		}
+		toItems := func(list []service.AgendaTaskItem) []map[string]any {
+			out := make([]map[string]any, 0, len(list))
+			for _, it := range list {
+				out = append(out, map[string]any{
+					"code":              it.Task.Code,
+					"project_key":       it.ProjectKey,
+					"title":             it.Task.Title,
+					"status":            string(it.Task.Status),
+					"priority":          it.Task.Priority.String(),
+					"estimate_minutes":  it.Task.EstimateMinutes,
+					"due_date":          domain.FormatDueDate(it.Task.DueDate),
+					"recurrence":        it.Task.Recurrence,
+					"tracked_day_sec":   int64(it.TrackedOnDay.Seconds()),
+					"tracked_total_sec": int64(it.TrackedTotal.Seconds()),
+				})
+			}
+			return out
+		}
+		timeline := make([]map[string]any, 0, len(agenda.Timeline))
+		for _, b := range agenda.Timeline {
+			timeline = append(timeline, map[string]any{
+				"task_code":        b.TaskCode,
+				"task_title":       b.TaskTitle,
+				"start":            b.StartLocal.Format(time.RFC3339),
+				"end":              b.EndLocal.Format(time.RFC3339),
+				"duration_seconds": int64(b.Duration.Seconds()),
+				"note":             b.Note,
+				"active":           b.Active,
+			})
+		}
+		return map[string]any{
+			"date":                  agenda.Date.Format(time.DateOnly),
+			"is_today":              agenda.IsToday,
+			"planned_minutes":       agenda.PlannedMinutes,
+			"overdue_minutes":       agenda.OverdueMinutes,
+			"tracked_day_seconds":   int64(agenda.TrackedOnDay.Seconds()),
+			"tracked_day_formatted": service.FormatDurationHMS(agenda.TrackedOnDay),
+			"overdue_tasks":         toItems(agenda.OverdueTasks),
+			"planned_tasks":         toItems(agenda.PlannedTasks),
+			"timeline":              timeline,
+		}, nil
+
+	default:
+		return nil, fmt.Errorf("%w: invalid agenda action %q (must be view or plan)", domain.ErrInvalidInput, args.Action)
 	}
 }
 

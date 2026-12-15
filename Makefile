@@ -30,7 +30,7 @@ RELEASE_TAG ?= $(NEXT_VERSION)
 
 PLATFORMS ?= linux/amd64
 
-.PHONY: build install test vet dist tag release gh-release clean
+.PHONY: build install test vet dist tag release gh-release demo publish clean
 
 build:
 	@mkdir -p $(BUILD_DIR)
@@ -100,6 +100,15 @@ gh-release:
 	@command -v gh >/dev/null 2>&1 || { echo "Error: gh CLI is required." >&2; exit 1; }
 	@test -d "$(DIST_DIR)" || { echo "Error: $(DIST_DIR)/ not found. Run 'make dist' first." >&2; exit 1; }
 	gh release create "$(LATEST_TAG)" $(DIST_DIR)/* --title "$(BINARY_NAME) $(LATEST_TAG)" --generate-notes
+
+demo:
+	@command -v vhs >/dev/null 2>&1 || { echo "Error: vhs CLI is required." >&2; exit 1; }
+	vhs assets/demo.tape
+
+publish: release
+	@echo "Instalando $(RELEASE_TAG) en local..."
+	$(MAKE) install VERSION=$(RELEASE_TAG)
+	git push origin main --tags
 
 clean:
 	rm -rf $(BUILD_DIR) $(DIST_DIR)

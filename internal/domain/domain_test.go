@@ -288,3 +288,56 @@ func TestLabelsNormalizationAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestRecurrenceParsingAndNextOccurrence(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"", ""},
+		{"none", ""},
+		{"daily", "daily"},
+		{"1d", "daily"},
+		{"diaria", "daily"},
+		{"weekdays", "weekdays"},
+		{"weekly", "weekly"},
+		{"2w", "2w"},
+		{"monthly", "monthly"},
+		{"3m", "3m"},
+	}
+	for _, tc := range cases {
+		got, err := domain.ParseRecurrence(tc.raw)
+		if err != nil {
+			t.Fatalf("ParseRecurrence(%q) error: %v", tc.raw, err)
+		}
+		if got != tc.want {
+			t.Fatalf("ParseRecurrence(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+	if _, err := domain.ParseRecurrence("yearly"); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for invalid recurrence, got %v", err)
+	}
+
+	loc := time.UTC
+	// Overdue daily task advances from completion date (Dec 15 -> Dec 16).
+	oldDue := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	completed := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	next, err := domain.NextOccurrenceDate("daily", completed, &oldDue, loc)
+	if err != nil || next.Format(time.DateOnly) != "2026-12-16" {
+		t.Fatalf("expected 2026-12-16, got %v err=%v", next, err)
+	}
+
+	// Friday -> weekdays advances to Monday.
+	fri := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	nextWeekday, err := domain.NextOccurrenceDate("weekdays", fri, nil, loc)
+	if err != nil || nextWeekday.Format(time.DateOnly) != "2026-12-21" {
+		t.Fatalf("expected Monday 2026-12-21, got %v err=%v", nextWeekday, err)
+	}
+
+	// Jan 31 + 1m clamps to Feb 28.
+	jan31 := time.Date(2027, 1, 31, 12, 0, 0, 0, time.UTC)
+	nextMonth, err := domain.NextOccurrenceDate("monthly", jan31, nil, loc)
+	if err != nil || nextMonth.Format(time.DateOnly) != "2027-02-28" {
+		t.Fatalf("expected 2027-02-28, got %v err=%v", nextMonth, err)
+	}
+}

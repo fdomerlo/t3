@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
@@ -21,10 +22,11 @@ type dataLoadedMsg struct {
 	labels        []domain.Label
 	activeCycle   *domain.Cycle
 	tasks         []domain.Task
-	active        service.TimerStatus
-	totals        map[int64]time.Duration
-	detailEntries []domain.TimeEntry
-	loadedAt      time.Time
+	active          service.TimerStatus
+	totals          map[int64]time.Duration
+	detailEntries   []domain.TimeEntry
+	detailChecklist []domain.ChecklistItem
+	loadedAt        time.Time
 	selectTaskID  int64
 	feedback      string
 	err           error
@@ -241,25 +243,33 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 		}
 
 		var entries []domain.TimeEntry
+		var checklist []domain.ChecklistItem
 		if detailID > 0 {
 			entries, err = m.timerSvc.ListTimeEntries(m.ctx, fmt.Sprintf("%d", detailID))
 			if err != nil && !errors.Is(err, domain.ErrTaskNotFound) {
 				return dataLoadedMsg{err: err}
 			}
+			if m.checklistSvc != nil {
+				_, checklist, err = m.checklistSvc.List(m.ctx, fmt.Sprintf("%d", detailID))
+				if err != nil && !errors.Is(err, domain.ErrTaskNotFound) {
+					return dataLoadedMsg{err: err}
+				}
+			}
 		}
 
 		return dataLoadedMsg{
-			projects:      projects,
-			cycles:        cycles,
-			labels:        labels,
-			activeCycle:   activeCycle,
-			tasks:         tasks,
-			active:        active,
-			totals:        totals,
-			detailEntries: entries,
-			loadedAt:      m.currentTime(),
-			selectTaskID:  selectTaskID,
-			feedback:      feedback,
+			projects:        projects,
+			cycles:          cycles,
+			labels:          labels,
+			activeCycle:     activeCycle,
+			tasks:           tasks,
+			active:          active,
+			totals:          totals,
+			detailEntries:   entries,
+			detailChecklist: checklist,
+			loadedAt:        m.currentTime(),
+			selectTaskID:    selectTaskID,
+			feedback:        feedback,
 		}
 	}
 }
@@ -274,7 +284,7 @@ func (m Model) createTaskCmd(input service.CreateTaskInput) tea.Cmd {
 	}
 }
 
-func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *int64, dueDate *time.Time, labels []string, status domain.TaskStatus, priority domain.Priority, origStatus domain.TaskStatus, origPriority domain.Priority) tea.Cmd {
+func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *int64, dueDate *time.Time, recurrence string, labels []string, status domain.TaskStatus, priority domain.Priority, origStatus domain.TaskStatus, origPriority domain.Priority) tea.Cmd {
 	return func() tea.Msg {
 		updated, err := m.taskSvc.UpdateTask(m.ctx, service.UpdateTaskInput{
 			Ref:             ref,
@@ -283,6 +293,8 @@ func (m Model) updateTaskCmd(ref, title, desc string, estMinutes int, cycleID *i
 			EstimateMinutes: estMinutes,
 			CycleID:         cycleID,
 			DueDate:         dueDate,
+			Recurrence:      recurrence,
+			SetRecurrence:   true,
 			Labels:          labels,
 			SetLabels:       true,
 		})
@@ -340,6 +352,39 @@ func (m Model) deleteTimeEntryCmd(entryID int64, taskID int64) tea.Cmd {
 			return dataLoadedMsg{err: err}
 		}
 		return m.loadDataCmd(taskID, fmt.Sprintf("Registro #%d eliminado", entryID))()
+	}
+}
+
+func (m Model) addChecklistItemCmd(taskRef, title string, taskID int64) tea.Cmd {
+	return func() tea.Msg {
+		item, err := m.checklistSvc.Add(m.ctx, taskRef, title)
+		if err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		return m.loadDataCmd(taskID, fmt.Sprintf("Paso agregado: %s", item.Title))()
+	}
+}
+
+func (m Model) toggleChecklistItemCmd(itemID, taskID int64) tea.Cmd {
+	return func() tea.Msg {
+		item, err := m.checklistSvc.Toggle(m.ctx, itemID)
+		if err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		state := "pendiente"
+		if item.Done {
+			state = "completado"
+		}
+		return m.loadDataCmd(taskID, fmt.Sprintf("Paso %s: %s", state, item.Title))()
+	}
+}
+
+func (m Model) deleteChecklistItemCmd(itemID, taskID int64) tea.Cmd {
+	return func() tea.Msg {
+		if err := m.checklistSvc.Delete(m.ctx, itemID); err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		return m.loadDataCmd(taskID, fmt.Sprintf("Paso #%d eliminado", itemID))()
 	}
 }
 
@@ -408,12 +453,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.editTitleInput.Width = detailInputW
 		m.editDescInput.Width = detailInputW
 		m.editDueInput.Width = maxInt(minInt(detailInputW, 20), 12)
+		m.editRecurInput.Width = maxInt(minInt(detailInputW, 24), 12)
 		m.editLabelsInput.Width = detailInputW
 		m.entryNoteInput.Width = detailInputW
+		m.checklistInput.Width = detailInputW
 		m.cycleNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.projectNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.exportPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.importPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
+		m.batchLabelInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.adjustScroll()
 		m.syncWidgets()
 		if m.detailOpen {
@@ -517,6 +565,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncReportViewport()
 		return m, nil
 
+	case agendaLoadedMsg:
+		if msg.err != nil {
+			m.agendaOpen = false
+			m.setFeedback(msg.err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.agendaData = msg.agenda
+		if msg.date != "" {
+			m.agendaDate = msg.date
+		}
+		rows := m.agendaSelectableRows()
+		if len(rows) == 0 {
+			m.agendaCursor = 0
+		} else if m.agendaCursor >= len(rows) {
+			m.agendaCursor = len(rows) - 1
+		}
+		if msg.feedback != "" {
+			m.setFeedback(msg.feedback, false)
+		}
+		m.syncAgendaViewport()
+		return m, nil
+
 	case transferDoneMsg:
 		if msg.err != nil {
 			m.setFeedback(msg.err.Error(), true)
@@ -552,9 +623,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.pomodoroLastTick.IsZero() {
 			m.pomodoroLastTick = msg.loadedAt
 		}
+		prevChecklistLen := len(m.detailChecklist)
 		m.detailEntries = msg.detailEntries
 		if m.detailEntryCursor >= len(m.detailEntries) {
 			m.detailEntryCursor = maxInt(len(m.detailEntries)-1, 0)
+		}
+		m.detailChecklist = msg.detailChecklist
+		if m.detailChecklistCursor >= len(m.detailChecklist) {
+			m.detailChecklistCursor = maxInt(len(m.detailChecklist)-1, 0)
+		}
+		if len(m.detailChecklist) == 0 {
+			m.detailSection = 1
+		} else if prevChecklistLen == 0 {
+			m.detailSection = 0
+			m.detailChecklistCursor = 0
 		}
 
 		if m.selectedProjectKey != "" {
@@ -595,6 +677,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.feedback != "" {
 			m.setFeedback(msg.feedback, false)
 		}
+		m.pruneSelectedTaskIDs()
 		m.applyFilter(msg.selectTaskID)
 		return m, nil
 
@@ -613,6 +696,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.reportOpen {
 			return m.updateReportsMode(msg)
 		}
+		if m.agendaOpen {
+			return m.updateAgendaMode(msg)
+		}
 
 		switch m.mode {
 		case modeNewTask:
@@ -625,6 +711,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateEntryFormMode(msg)
 		case modeConfirmDeleteEntry:
 			return m.updateConfirmDeleteMode(msg)
+		case modeAddChecklist:
+			return m.updateAddChecklistMode(msg)
+		case modeConfirmDeleteChecklist:
+			return m.updateConfirmDeleteChecklistMode(msg)
 		case modeConfirmDeleteTask:
 			return m.updateConfirmDeleteTaskMode(msg)
 		case modeNewCycle:
@@ -641,6 +731,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateExportMode(msg)
 		case modeImport:
 			return m.updateImportMode(msg)
+		case modeBatchStatus:
+			return m.updateBatchStatusMode(msg)
+		case modeBatchPriority:
+			return m.updateBatchPriorityMode(msg)
+		case modeBatchCycle:
+			return m.updateBatchCycleMode(msg)
+		case modeBatchLabel:
+			return m.updateBatchLabelMode(msg)
 		default:
 			if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
 				return m.updateDetailBrowseMode(msg)
@@ -1091,6 +1189,8 @@ func (m *Model) startEditTaskForm(task domain.Task) tea.Cmd {
 		m.editDueInput.SetValue("")
 	}
 	m.editDueInput.CursorEnd()
+	m.editRecurInput.SetValue(task.Recurrence)
+	m.editRecurInput.CursorEnd()
 	m.editLabelsInput.SetValue(strings.Join(task.Labels, ", "))
 	m.editLabelsInput.CursorEnd()
 	if task.CycleID != nil {
@@ -1111,6 +1211,7 @@ func (m *Model) focusEditField(idx int) {
 	m.editDescInput.Blur()
 	m.editEstInput.Blur()
 	m.editDueInput.Blur()
+	m.editRecurInput.Blur()
 	m.editLabelsInput.Blur()
 	switch idx {
 	case 0:
@@ -1122,6 +1223,8 @@ func (m *Model) focusEditField(idx int) {
 	case 3:
 		m.editDueInput.Focus()
 	case 4:
+		m.editRecurInput.Focus()
+	case 5:
 		m.editLabelsInput.Focus()
 	}
 }
@@ -1135,28 +1238,28 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyTab, tea.KeyDown:
-		next := (m.editFieldIdx + 1) % 8
+		next := (m.editFieldIdx + 1) % 9
 		m.focusEditField(next)
 		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyShiftTab, tea.KeyUp:
-		prev := (m.editFieldIdx + 7) % 8
+		prev := (m.editFieldIdx + 8) % 9
 		m.focusEditField(prev)
 		m.syncDetailViewport(true)
 		return m, nil
 
 	case tea.KeyLeft:
 		switch m.editFieldIdx {
-		case 5:
+		case 6:
 			m.editCycleID = m.cycleCycleSelection(m.editCycleID, -1)
 			m.syncDetailViewport(true)
 			return m, nil
-		case 6:
+		case 7:
 			m.editStatus = cycleTaskStatus(m.editStatus, -1)
 			m.syncDetailViewport(true)
 			return m, nil
-		case 7:
+		case 8:
 			m.editPriority = cycleTaskPriority(m.editPriority, -1)
 			m.syncDetailViewport(true)
 			return m, nil
@@ -1164,15 +1267,15 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyRight, tea.KeySpace:
 		switch m.editFieldIdx {
-		case 5:
+		case 6:
 			m.editCycleID = m.cycleCycleSelection(m.editCycleID, 1)
 			m.syncDetailViewport(true)
 			return m, nil
-		case 6:
+		case 7:
 			m.editStatus = cycleTaskStatus(m.editStatus, 1)
 			m.syncDetailViewport(true)
 			return m, nil
-		case 7:
+		case 8:
 			m.editPriority = cycleTaskPriority(m.editPriority, 1)
 			m.syncDetailViewport(true)
 			return m, nil
@@ -1203,6 +1306,12 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.syncDetailViewport(true)
 			return m, nil
 		}
+		recurrence, err := domain.ParseRecurrence(m.editRecurInput.Value())
+		if err != nil {
+			m.setFeedback(err.Error(), true)
+			m.syncDetailViewport(true)
+			return m, nil
+		}
 		labels := domain.ParseLabels(m.editLabelsInput.Value())
 		desc := strings.TrimSpace(m.editDescInput.Value())
 		var cycleID *int64
@@ -1215,7 +1324,7 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeNormal
 		m.focusEditField(-1)
 		m.syncDetailViewport(false)
-		return m, m.updateTaskCmd(task.Code, title, desc, estMinutes, cycleID, dueDate, labels, nextStatus, nextPriority, task.Status, task.Priority)
+		return m, m.updateTaskCmd(task.Code, title, desc, estMinutes, cycleID, dueDate, recurrence, labels, nextStatus, nextPriority, task.Status, task.Priority)
 	}
 
 	var cmd tea.Cmd
@@ -1229,6 +1338,8 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case 3:
 		m.editDueInput, cmd = m.editDueInput.Update(msg)
 	case 4:
+		m.editRecurInput, cmd = m.editRecurInput.Update(msg)
+	case 5:
 		m.editLabelsInput, cmd = m.editLabelsInput.Update(msg)
 	}
 	m.syncDetailViewport(true)
@@ -1338,29 +1449,111 @@ func (m Model) updateConfirmDeleteMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) updateAddChecklistMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.checklistInput.Blur()
+		m.syncDetailViewport(false)
+		return m, nil
+
+	case tea.KeyEnter:
+		title := strings.TrimSpace(m.checklistInput.Value())
+		if title == "" {
+			m.setFeedback("El texto del paso no puede estar vacío", true)
+			m.syncDetailViewport(true)
+			return m, nil
+		}
+		task, ok := m.DetailTask()
+		if !ok || m.checklistSvc == nil {
+			m.mode = modeNormal
+			m.checklistInput.Blur()
+			return m, nil
+		}
+		m.mode = modeNormal
+		m.checklistInput.Blur()
+		m.detailSection = 0
+		m.detailChecklistCursor = len(m.detailChecklist)
+		m.syncDetailViewport(true)
+		return m, m.addChecklistItemCmd(task.Code, title, task.ID)
+	}
+
+	var cmd tea.Cmd
+	m.checklistInput, cmd = m.checklistInput.Update(msg)
+	m.syncDetailViewport(true)
+	return m, cmd
+}
+
+func (m Model) updateConfirmDeleteChecklistMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case msg.Type == tea.KeyEsc || strings.EqualFold(msg.String(), "n"):
+		m.mode = modeNormal
+		m.deletingChecklistID = 0
+		m.syncDetailViewport(false)
+		return m, nil
+
+	case msg.Type == tea.KeyEnter || strings.EqualFold(msg.String(), "y"):
+		task, ok := m.DetailTask()
+		itemID := m.deletingChecklistID
+		m.mode = modeNormal
+		m.deletingChecklistID = 0
+		m.syncDetailViewport(false)
+		if !ok || itemID <= 0 || m.checklistSvc == nil {
+			return m, nil
+		}
+		return m, m.deleteChecklistItemCmd(itemID, task.ID)
+	}
+	return m, nil
+}
+
 func (m Model) updateConfirmDeleteTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case msg.Type == tea.KeyEsc || strings.EqualFold(msg.String(), "n"):
 		m.mode = modeNormal
 		m.deletingTaskID = 0
 		m.deletingTaskCode = ""
+		m.deletingTaskRefs = nil
 		m.syncWidgets()
 		return m, nil
 
 	case msg.Type == tea.KeyEnter || strings.EqualFold(msg.String(), "y"):
 		taskID := m.deletingTaskID
 		code := m.deletingTaskCode
+		refs := m.deletingTaskRefs
 		m.mode = modeNormal
 		m.deletingTaskID = 0
 		m.deletingTaskCode = ""
+		m.deletingTaskRefs = nil
+		if len(refs) > 1 {
+			if m.detailOpen && m.selectedTaskIDs[m.detailTaskID] {
+				m.detailOpen = false
+				m.detailFocused = false
+				m.detailTaskID = 0
+				m.detailEntries = nil
+				m.detailEntryCursor = 0
+				m.detailChecklist = nil
+				m.detailChecklistCursor = 0
+			}
+			m.clearTaskSelection()
+			m.syncWidgets()
+			return m, m.batchDeleteCmd(refs)
+		}
 		if m.detailOpen && m.detailTaskID == taskID {
 			m.detailOpen = false
 			m.detailFocused = false
 			m.detailTaskID = 0
 			m.detailEntries = nil
 			m.detailEntryCursor = 0
+			m.detailChecklist = nil
+			m.detailChecklistCursor = 0
+		}
+		if taskID != 0 {
+			delete(m.selectedTaskIDs, taskID)
 		}
 		m.syncWidgets()
+		if len(refs) == 1 {
+			return m, m.deleteTaskCmd(refs[0], taskID)
+		}
 		if code == "" {
 			return m, nil
 		}
@@ -1410,10 +1603,34 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.detailTaskID = 0
 		m.detailEntries = nil
 		m.detailEntryCursor = 0
+		m.detailChecklist = nil
+		m.detailChecklistCursor = 0
 		m.syncWidgets()
 		return m, nil
 
+	case key.Matches(msg, m.keys.SwitchSection):
+		if len(m.detailChecklist) == 0 {
+			m.detailSection = 1
+			return m, nil
+		}
+		if m.detailSection == 0 {
+			m.detailSection = 1
+		} else {
+			m.detailSection = 0
+		}
+		m.syncDetailViewport(true)
+		return m, nil
+
 	case key.Matches(msg, m.keys.Down):
+		if m.detailSection == 0 && len(m.detailChecklist) > 0 {
+			if m.detailChecklistCursor < len(m.detailChecklist)-1 {
+				m.detailChecklistCursor++
+				m.syncDetailViewport(true)
+			} else {
+				m.detailViewport.LineDown(1)
+			}
+			return m, nil
+		}
 		if len(m.detailEntries) > 0 && m.detailEntryCursor < len(m.detailEntries)-1 {
 			m.detailEntryCursor++
 			m.syncDetailViewport(true)
@@ -1423,6 +1640,15 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.Up):
+		if m.detailSection == 0 && len(m.detailChecklist) > 0 {
+			if m.detailChecklistCursor > 0 {
+				m.detailChecklistCursor--
+				m.syncDetailViewport(true)
+			} else {
+				m.detailViewport.LineUp(1)
+			}
+			return m, nil
+		}
 		if len(m.detailEntries) > 0 && m.detailEntryCursor > 0 {
 			m.detailEntryCursor--
 			m.syncDetailViewport(true)
@@ -1452,7 +1678,34 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.syncDetailViewport(true)
 		return m, cmd
 
+	case key.Matches(msg, m.keys.AddChecklist):
+		if m.checklistSvc == nil {
+			m.setFeedback("Servicio de checklist no disponible", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.mode = modeAddChecklist
+		m.detailSection = 0
+		m.checklistInput.SetValue("")
+		m.checklistInput.Focus()
+		m.syncDetailViewport(true)
+		return m, textinput.Blink
+
+	case key.Matches(msg, m.keys.ToggleChecklist):
+		if m.checklistSvc == nil || len(m.detailChecklist) == 0 {
+			m.setFeedback("Sin pasos de checklist (pulsa 'c' para agregar)", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.detailSection = 0
+		idx := m.detailChecklistCursor
+		if idx < 0 || idx >= len(m.detailChecklist) {
+			idx = 0
+		}
+		return m, m.toggleChecklistItemCmd(m.detailChecklist[idx].ID, task.ID)
+
 	case key.Matches(msg, m.keys.AddEntry):
+		m.detailSection = 1
 		m.startAddEntryForm()
 		m.syncDetailViewport(true)
 		return m, nil
@@ -1463,6 +1716,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.syncWidgets()
 			return m, nil
 		}
+		m.detailSection = 1
 		entry := m.detailEntries[m.detailEntryCursor]
 		if entry.IsActive() {
 			m.setFeedback("No se puede editar un timer activo; detenlo primero", true)
@@ -1474,6 +1728,16 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.DeleteEntry):
+		if m.detailSection == 0 && len(m.detailChecklist) > 0 {
+			idx := m.detailChecklistCursor
+			if idx < 0 || idx >= len(m.detailChecklist) {
+				idx = 0
+			}
+			m.mode = modeConfirmDeleteChecklist
+			m.deletingChecklistID = m.detailChecklist[idx].ID
+			m.syncDetailViewport(true)
+			return m, nil
+		}
 		if len(m.detailEntries) == 0 {
 			m.setFeedback("No hay registros para eliminar", true)
 			m.syncWidgets()
@@ -1506,6 +1770,9 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Reports):
 		return m, m.openReports("")
+
+	case key.Matches(msg, m.keys.Agenda):
+		return m, m.openAgenda("")
 
 	case key.Matches(msg, m.keys.CycleStatus):
 		return m, m.cycleStatusCmd(task)
@@ -1543,6 +1810,9 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Clear):
 		if m.pomodoroAlert != "" {
 			m.pomodoroAlert = ""
+			m.syncWidgets()
+		} else if len(m.selectedTaskIDs) > 0 {
+			m.clearTaskSelection()
 			m.syncWidgets()
 		} else if m.searchQuery != "" {
 			m.searchQuery = ""
@@ -1586,6 +1856,9 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Reports):
 		return m, m.openReports("")
+
+	case key.Matches(msg, m.keys.Agenda):
+		return m, m.openAgenda("")
 
 	case key.Matches(msg, m.keys.OpenDetail):
 		task, ok := m.SelectedTask()
@@ -1732,6 +2005,19 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.DeleteTask):
+		if len(m.selectedTaskIDs) > 0 {
+			refs := m.selectedTaskRefs()
+			m.mode = modeConfirmDeleteTask
+			m.deletingTaskRefs = refs
+			if len(refs) == 1 {
+				m.deletingTaskCode = refs[0]
+			} else {
+				m.deletingTaskCode = ""
+			}
+			m.deletingTaskID = 0
+			m.syncWidgets()
+			return m, nil
+		}
 		task, ok := m.SelectedTask()
 		if !ok {
 			return m, nil
@@ -1739,7 +2025,37 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeConfirmDeleteTask
 		m.deletingTaskID = task.ID
 		m.deletingTaskCode = task.Code
+		m.deletingTaskRefs = nil
 		m.syncWidgets()
+		return m, nil
+
+	case key.Matches(msg, m.keys.SelectToggle):
+		task, ok := m.SelectedTask()
+		if !ok {
+			return m, nil
+		}
+		m.toggleTaskSelection(task.ID)
+		m.syncWidgets()
+		return m, nil
+
+	case key.Matches(msg, m.keys.SelectAll):
+		m.toggleSelectAllFiltered()
+		m.syncWidgets()
+		return m, nil
+
+	case key.Matches(msg, m.keys.BatchCycle):
+		if len(m.selectedTaskIDs) > 0 {
+			m.startBatchCycleMode()
+			m.syncWidgets()
+		}
+		return m, nil
+
+	case key.Matches(msg, m.keys.BatchLabel):
+		if len(m.selectedTaskIDs) > 0 {
+			cmd := m.startBatchLabelMode()
+			m.syncWidgets()
+			return m, cmd
+		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.ToggleTimer):
@@ -1750,6 +2066,11 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.toggleTimerCmd(task)
 
 	case key.Matches(msg, m.keys.CycleStatus):
+		if len(m.selectedTaskIDs) > 0 {
+			m.startBatchStatusMode()
+			m.syncWidgets()
+			return m, nil
+		}
 		task, ok := m.SelectedTask()
 		if !ok {
 			return m, nil
@@ -1757,6 +2078,11 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.cycleStatusCmd(task)
 
 	case key.Matches(msg, m.keys.CyclePriority):
+		if len(m.selectedTaskIDs) > 0 {
+			m.startBatchPriorityMode()
+			m.syncWidgets()
+			return m, nil
+		}
 		task, ok := m.SelectedTask()
 		if !ok {
 			return m, nil
@@ -1764,6 +2090,13 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.cyclePriorityCmd(task)
 
 	case key.Matches(msg, m.keys.MarkDone):
+		if len(m.selectedTaskIDs) > 0 {
+			refs := m.selectedTaskRefs()
+			m.clearTaskSelection()
+			m.syncWidgets()
+			doneSt := domain.StatusDone
+			return m, m.batchUpdateCmd(service.BatchUpdateInput{Refs: refs, Status: &doneSt}, fmt.Sprintf("%d tarea(s) completada(s)", len(refs)))
+		}
 		task, ok := m.SelectedTask()
 		if !ok {
 			return m, nil

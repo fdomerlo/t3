@@ -231,3 +231,40 @@ func TestStoreLabelsLifecycleAndFilter(t *testing.T) {
 		t.Fatalf("expected ErrNotFound on second delete, got %v", err)
 	}
 }
+
+func TestStoreTaskRecurrencePersistence(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	core, err := store.GetProjectByKey(ctx, "CORE")
+	if err != nil {
+		t.Fatalf("get CORE: %v", err)
+	}
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	created, err := store.CreateTask(ctx, domain.Task{
+		ProjectID:  core.ID,
+		Title:      "Standup prep",
+		Status:     domain.StatusTodo,
+		Priority:   domain.PriorityMedium,
+		Recurrence: "weekdays",
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	})
+	if err != nil {
+		t.Fatalf("create recurring task: %v", err)
+	}
+	if created.Recurrence != "weekdays" {
+		t.Fatalf("expected weekdays recurrence, got %q", created.Recurrence)
+	}
+
+	got, err := store.GetTaskByCode(ctx, created.Code)
+	if err != nil || got.Recurrence != "weekdays" {
+		t.Fatalf("get recurring task: %+v err=%v", got, err)
+	}
+
+	got.Recurrence = "weekly"
+	updated, err := store.UpdateTask(ctx, got)
+	if err != nil || updated.Recurrence != "weekly" {
+		t.Fatalf("update recurring task: %+v err=%v", updated, err)
+	}
+}

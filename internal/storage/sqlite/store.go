@@ -595,9 +595,9 @@ func (s *Store) CreateTask(ctx context.Context, task domain.Task) (domain.Task, 
 		ctx,
 		`INSERT INTO tasks (
 			project_id, cycle_id, code, title, description,
-			status, priority, estimate_minutes, due_date,
+			status, priority, estimate_minutes, due_date, recurrence,
 			created_at, updated_at, completed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		task.ProjectID,
 		cycleVal,
 		task.Code,
@@ -607,6 +607,7 @@ func (s *Store) CreateTask(ctx context.Context, task domain.Task) (domain.Task, 
 		int(task.Priority),
 		task.EstimateMinutes,
 		dueVal,
+		task.Recurrence,
 		formatTime(task.CreatedAt),
 		formatTime(task.UpdatedAt),
 		completedVal,
@@ -634,7 +635,7 @@ func (s *Store) GetTaskByID(ctx context.Context, id int64) (domain.Task, error) 
 	row := s.db.QueryRowContext(
 		ctx,
 		`SELECT id, project_id, cycle_id, code, title, description,
-		        status, priority, estimate_minutes, due_date, created_at, updated_at, completed_at
+		        status, priority, estimate_minutes, due_date, recurrence, created_at, updated_at, completed_at
 		 FROM tasks
 		 WHERE id = ?`,
 		id,
@@ -644,6 +645,9 @@ func (s *Store) GetTaskByID(ctx context.Context, id int64) (domain.Task, error) 
 		return domain.Task{}, err
 	}
 	if err := s.attachTaskLabels(ctx, &task); err != nil {
+		return domain.Task{}, err
+	}
+	if err := s.attachTaskChecklistProgress(ctx, &task); err != nil {
 		return domain.Task{}, err
 	}
 	return task, nil
@@ -657,7 +661,7 @@ func (s *Store) GetTaskByCode(ctx context.Context, code string) (domain.Task, er
 	row := s.db.QueryRowContext(
 		ctx,
 		`SELECT id, project_id, cycle_id, code, title, description,
-		        status, priority, estimate_minutes, due_date, created_at, updated_at, completed_at
+		        status, priority, estimate_minutes, due_date, recurrence, created_at, updated_at, completed_at
 		 FROM tasks
 		 WHERE code = ?`,
 		norm,
@@ -669,13 +673,16 @@ func (s *Store) GetTaskByCode(ctx context.Context, code string) (domain.Task, er
 	if err := s.attachTaskLabels(ctx, &task); err != nil {
 		return domain.Task{}, err
 	}
+	if err := s.attachTaskChecklistProgress(ctx, &task); err != nil {
+		return domain.Task{}, err
+	}
 	return task, nil
 }
 
 func (s *Store) ListTasks(ctx context.Context, filter domain.TaskFilter) ([]domain.Task, error) {
 	query := `
 		SELECT t.id, t.project_id, t.cycle_id, t.code, t.title, t.description,
-		       t.status, t.priority, t.estimate_minutes, t.due_date, t.created_at, t.updated_at, t.completed_at
+		       t.status, t.priority, t.estimate_minutes, t.due_date, t.recurrence, t.created_at, t.updated_at, t.completed_at
 		FROM tasks t
 		JOIN projects p ON p.id = t.project_id
 		WHERE 1 = 1`
@@ -740,6 +747,9 @@ func (s *Store) ListTasks(ctx context.Context, filter domain.TaskFilter) ([]doma
 	if err := s.attachTaskLabelsForList(ctx, out); err != nil {
 		return nil, err
 	}
+	if err := s.attachTaskChecklistsForList(ctx, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -797,13 +807,14 @@ func (s *Store) UpdateTask(ctx context.Context, task domain.Task) (domain.Task, 
 	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE tasks
-		 SET title = ?, description = ?, estimate_minutes = ?, cycle_id = ?, due_date = ?, updated_at = ?
+		 SET title = ?, description = ?, estimate_minutes = ?, cycle_id = ?, due_date = ?, recurrence = ?, updated_at = ?
 		 WHERE id = ?`,
 		task.Title,
 		task.Description,
 		task.EstimateMinutes,
 		cycleVal,
 		dueVal,
+		task.Recurrence,
 		formatTime(updatedAt),
 		task.ID,
 	); err != nil {
@@ -987,7 +998,7 @@ func (s *Store) StartTimer(ctx context.Context, taskID int64, note string, now t
 	taskRow := tx.QueryRowContext(
 		ctx,
 		`SELECT id, project_id, cycle_id, code, title, description,
-		        status, priority, estimate_minutes, due_date, created_at, updated_at, completed_at
+		        status, priority, estimate_minutes, due_date, recurrence, created_at, updated_at, completed_at
 		 FROM tasks
 		 WHERE id = ?`,
 		taskID,
@@ -1110,7 +1121,7 @@ func (s *Store) StopActiveTimer(ctx context.Context, now time.Time) (domain.Acti
 	taskRow := tx.QueryRowContext(
 		ctx,
 		`SELECT id, project_id, cycle_id, code, title, description,
-		        status, priority, estimate_minutes, due_date, created_at, updated_at, completed_at
+		        status, priority, estimate_minutes, due_date, recurrence, created_at, updated_at, completed_at
 		 FROM tasks
 		 WHERE id = ?`,
 		entry.TaskID,
@@ -1182,7 +1193,7 @@ func (s *Store) GetActiveTimer(ctx context.Context) (domain.ActiveTimer, error) 
 		ctx,
 		`SELECT e.id, e.task_id, e.started_at, e.ended_at, e.note,
 		        t.id, t.project_id, t.cycle_id, t.code, t.title, t.description,
-		        t.status, t.priority, t.estimate_minutes, t.due_date, t.created_at, t.updated_at, t.completed_at
+		        t.status, t.priority, t.estimate_minutes, t.due_date, t.recurrence, t.created_at, t.updated_at, t.completed_at
 		 FROM time_entries e
 		 JOIN tasks t ON t.id = e.task_id
 		 WHERE e.ended_at IS NULL
@@ -1206,7 +1217,7 @@ func (s *Store) GetActiveTimer(ctx context.Context) (domain.ActiveTimer, error) 
 	err := row.Scan(
 		&e.ID, &e.TaskID, &startedStr, &endedStr, &e.Note,
 		&t.ID, &t.ProjectID, &cycleID, &t.Code, &t.Title, &t.Description,
-		&statusStr, &priorityInt, &t.EstimateMinutes, &dueStr, &createdStr, &updatedStr, &completedStr,
+		&statusStr, &priorityInt, &t.EstimateMinutes, &dueStr, &t.Recurrence, &createdStr, &updatedStr, &completedStr,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ActiveTimer{}, domain.ErrNoActiveTimer
@@ -1492,7 +1503,7 @@ func (s *Store) ListTimeEntriesInRange(ctx context.Context, filter domain.Report
 	query := `
 		SELECT e.id, e.task_id, e.started_at, e.ended_at, e.note,
 		       t.id, t.project_id, t.cycle_id, t.code, t.title, t.description,
-		       t.status, t.priority, t.estimate_minutes, t.due_date, t.created_at, t.updated_at, t.completed_at,
+		       t.status, t.priority, t.estimate_minutes, t.due_date, t.recurrence, t.created_at, t.updated_at, t.completed_at,
 		       p.key, p.name
 		FROM time_entries e
 		JOIN tasks t ON t.id = e.task_id
@@ -1541,7 +1552,7 @@ func (s *Store) ListTimeEntriesInRange(ctx context.Context, filter domain.Report
 		if err := rows.Scan(
 			&e.ID, &e.TaskID, &startedStr, &endedStr, &e.Note,
 			&t.ID, &t.ProjectID, &cycleID, &t.Code, &t.Title, &t.Description,
-			&statusStr, &priorityInt, &t.EstimateMinutes, &dueStr, &createdStr, &updatedStr, &completedStr,
+			&statusStr, &priorityInt, &t.EstimateMinutes, &dueStr, &t.Recurrence, &createdStr, &updatedStr, &completedStr,
 			&projKey, &projName,
 		); err != nil {
 			return nil, fmt.Errorf("scan report time entry: %w", err)
@@ -1585,7 +1596,7 @@ func (s *Store) ListTimeEntriesInRange(ctx context.Context, filter domain.Report
 func (s *Store) ListCompletedTasksInRange(ctx context.Context, filter domain.ReportFilter) ([]domain.Task, error) {
 	query := `
 		SELECT t.id, t.project_id, t.cycle_id, t.code, t.title, t.description,
-		       t.status, t.priority, t.estimate_minutes, t.due_date, t.created_at, t.updated_at, t.completed_at
+		       t.status, t.priority, t.estimate_minutes, t.due_date, t.recurrence, t.created_at, t.updated_at, t.completed_at
 		FROM tasks t
 		JOIN projects p ON p.id = t.project_id
 		WHERE t.status = ? AND t.completed_at IS NOT NULL`
@@ -1694,7 +1705,7 @@ func scanTask(row rowScanner) (domain.Task, error) {
 	)
 	err := row.Scan(
 		&t.ID, &t.ProjectID, &cycleID, &t.Code, &t.Title, &t.Description,
-		&statusStr, &priorityInt, &t.EstimateMinutes, &dueStr, &createdStr, &updatedStr, &completedStr,
+		&statusStr, &priorityInt, &t.EstimateMinutes, &dueStr, &t.Recurrence, &createdStr, &updatedStr, &completedStr,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Task{}, domain.ErrTaskNotFound

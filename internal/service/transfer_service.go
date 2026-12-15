@@ -66,20 +66,27 @@ type ExportCycle struct {
 	Status    domain.CycleStatus `json:"status"`
 }
 
+type ExportChecklistItem struct {
+	Title string `json:"title"`
+	Done  bool   `json:"done"`
+}
+
 type ExportTask struct {
-	Code            string            `json:"code"`
-	ProjectKey      string            `json:"project_key"`
-	CycleName       string            `json:"cycle_name,omitempty"`
-	Title           string            `json:"title"`
-	Description     string            `json:"description,omitempty"`
-	Status          domain.TaskStatus `json:"status"`
-	Priority        domain.Priority   `json:"priority"`
-	EstimateMinutes int               `json:"estimate_minutes"`
-	DueDate         *string           `json:"due_date,omitempty"`
-	Labels          []string          `json:"labels,omitempty"`
-	CreatedAt       time.Time         `json:"created_at"`
-	UpdatedAt       time.Time         `json:"updated_at"`
-	CompletedAt     *time.Time        `json:"completed_at,omitempty"`
+	Code            string                `json:"code"`
+	ProjectKey      string                `json:"project_key"`
+	CycleName       string                `json:"cycle_name,omitempty"`
+	Title           string                `json:"title"`
+	Description     string                `json:"description,omitempty"`
+	Status          domain.TaskStatus     `json:"status"`
+	Priority        domain.Priority       `json:"priority"`
+	EstimateMinutes int                   `json:"estimate_minutes"`
+	DueDate         *string               `json:"due_date,omitempty"`
+	Recurrence      string                `json:"recurrence,omitempty"`
+	Labels          []string              `json:"labels,omitempty"`
+	Checklist       []ExportChecklistItem `json:"checklist,omitempty"`
+	CreatedAt       time.Time             `json:"created_at"`
+	UpdatedAt       time.Time             `json:"updated_at"`
+	CompletedAt     *time.Time            `json:"completed_at,omitempty"`
 }
 
 type ExportTimeEntry struct {
@@ -126,12 +133,13 @@ type ImportOutcome struct {
 }
 
 type TransferService struct {
-	projects domain.ProjectRepository
-	cycles   domain.CycleRepository
-	tasks    domain.TaskRepository
-	timers   domain.TimeEntryRepository
-	labels   domain.LabelRepository
-	now      Clock
+	projects   domain.ProjectRepository
+	cycles     domain.CycleRepository
+	tasks      domain.TaskRepository
+	timers     domain.TimeEntryRepository
+	labels     domain.LabelRepository
+	checklists domain.ChecklistRepository
+	now        Clock
 }
 
 type TransferOption func(*TransferService)
@@ -148,6 +156,14 @@ func WithTransferLabelRepository(labels domain.LabelRepository) TransferOption {
 	return func(s *TransferService) {
 		if labels != nil {
 			s.labels = labels
+		}
+	}
+}
+
+func WithTransferChecklistRepository(checklists domain.ChecklistRepository) TransferOption {
+	return func(s *TransferService) {
+		if checklists != nil {
+			s.checklists = checklists
 		}
 	}
 }
@@ -174,6 +190,11 @@ func NewTransferService(
 	if svc.labels == nil {
 		if lr, ok := tasks.(domain.LabelRepository); ok {
 			svc.labels = lr
+		}
+	}
+	if svc.checklists == nil {
+		if cr, ok := tasks.(domain.ChecklistRepository); ok {
+			svc.checklists = cr
 		}
 	}
 	return svc
@@ -292,6 +313,19 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 		if len(t.Labels) > 0 {
 			labelsCopy = append([]string(nil), t.Labels...)
 		}
+		var checklistItems []ExportChecklistItem
+		if s.checklists != nil {
+			items, err := s.checklists.ListChecklistItems(ctx, t.ID)
+			if err != nil {
+				return ExportBundle{}, nil, err
+			}
+			for _, ci := range items {
+				checklistItems = append(checklistItems, ExportChecklistItem{
+					Title: ci.Title,
+					Done:  ci.Done,
+				})
+			}
+		}
 		bundle.Tasks = append(bundle.Tasks, ExportTask{
 			Code:            t.Code,
 			ProjectKey:      projKey,
@@ -302,7 +336,9 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 			Priority:        t.Priority,
 			EstimateMinutes: t.EstimateMinutes,
 			DueDate:         duePtr,
+			Recurrence:      t.Recurrence,
 			Labels:          labelsCopy,
+			Checklist:       checklistItems,
 			CreatedAt:       t.CreatedAt.UTC(),
 			UpdatedAt:       t.UpdatedAt.UTC(),
 			CompletedAt:     completedPtr,
@@ -550,6 +586,10 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 			dueDate = parsedDue
 		}
 		normLabels := domain.NormalizeLabels(et.Labels)
+		recurrence, err := domain.ParseRecurrence(et.Recurrence)
+		if err != nil {
+			return outcome, fmt.Errorf("%w: invalid recurrence %q for %q", domain.ErrInvalidInput, et.Recurrence, et.Title)
+		}
 
 		origCode := strings.ToUpper(strings.TrimSpace(et.Code))
 		var existing domain.Task
@@ -577,6 +617,7 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 				existing.EstimateMinutes = et.EstimateMinutes
 				existing.CycleID = cycleID
 				existing.DueDate = dueDate
+				existing.Recurrence = recurrence
 				existing.UpdatedAt = now
 				updated, err := s.tasks.UpdateTask(ctx, existing)
 				if err != nil {
@@ -654,6 +695,7 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 			Priority:        et.Priority,
 			EstimateMinutes: et.EstimateMinutes,
 			DueDate:         dueDate,
+			Recurrence:      recurrence,
 			CreatedAt:       createdAt.UTC(),
 			UpdatedAt:       updatedAt.UTC(),
 			CompletedAt:     completedAt,
@@ -664,6 +706,27 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 		if s.labels != nil && len(normLabels) > 0 {
 			if err := s.labels.SetTaskLabels(ctx, created.ID, normLabels); err != nil {
 				return outcome, err
+			}
+			created, err = s.tasks.GetTaskByID(ctx, created.ID)
+			if err != nil {
+				return outcome, err
+			}
+		}
+		if s.checklists != nil && len(et.Checklist) > 0 {
+			for idx, ci := range et.Checklist {
+				title := strings.TrimSpace(ci.Title)
+				if title == "" {
+					continue
+				}
+				if _, err := s.checklists.AddChecklistItem(ctx, domain.ChecklistItem{
+					TaskID:    created.ID,
+					Title:     title,
+					Done:      ci.Done,
+					Position:  idx + 1,
+					CreatedAt: now,
+				}); err != nil {
+					return outcome, err
+				}
 			}
 			created, err = s.tasks.GetTaskByID(ctx, created.ID)
 			if err != nil {
@@ -842,6 +905,9 @@ func FormatExportMarkdown(bundle ExportBundle) string {
 				if t.DueDate != nil && strings.TrimSpace(*t.DueDate) != "" {
 					extraTags += fmt.Sprintf(" `[due:%s]`", strings.TrimSpace(*t.DueDate))
 				}
+				if strings.TrimSpace(t.Recurrence) != "" {
+					extraTags += fmt.Sprintf(" `[recur:%s]`", strings.TrimSpace(t.Recurrence))
+				}
 				if len(t.Labels) > 0 {
 					extraTags += fmt.Sprintf(" `[labels:%s]`", strings.Join(t.Labels, ","))
 				}
@@ -859,6 +925,13 @@ func FormatExportMarkdown(bundle ExportBundle) string {
 					for _, dl := range strings.Split(strings.TrimSpace(t.Description), "\n") {
 						b.WriteString("  " + dl + "\n")
 					}
+				}
+				for _, ci := range t.Checklist {
+					ciMark := " "
+					if ci.Done {
+						ciMark = "x"
+					}
+					b.WriteString(fmt.Sprintf("  - [%s] %s\n", ciMark, ci.Title))
 				}
 				for _, e := range entriesByCode[t.Code] {
 					endStr := "active"
@@ -888,6 +961,7 @@ var (
 	mdTaskLineRe      = regexp.MustCompile(`^\s*[-*]\s+\[([ xX])\]\s+(.+)$`)
 	mdCodePrefixRe    = regexp.MustCompile(`^\*\*([A-Za-z0-9]{2,8}-\d+)\*\*\s+(.+)$`)
 	mdTagRe           = regexp.MustCompile("`?\\[(status|priority|estimate|due|labels):([^\\]]+)\\]`?")
+	mdChecklistLineRe = regexp.MustCompile(`^\s+[-*]\s+\[([ xX])\]\s+(.+)$`)
 	mdLogLineRe       = regexp.MustCompile(`^\s+-\s+log:\s+(\S+)\s+\.\.\s+(\S+)(?:\s+\([^)]*\))?(?:\s+[—-]\s+(.+))?$`)
 )
 
@@ -963,6 +1037,16 @@ func ParseExportMarkdown(raw string, defaultProjectKey string) (ExportBundle, er
 		}
 
 		if curTaskIdx >= 0 {
+			if cm := mdChecklistLineRe.FindStringSubmatch(line); cm != nil {
+				ciTitle := strings.TrimSpace(cm[2])
+				if ciTitle != "" {
+					bundle.Tasks[curTaskIdx].Checklist = append(bundle.Tasks[curTaskIdx].Checklist, ExportChecklistItem{
+						Title: ciTitle,
+						Done:  strings.EqualFold(cm[1], "x"),
+					})
+				}
+				continue
+			}
 			if lm := mdLogLineRe.FindStringSubmatch(line); lm != nil {
 				startT, err := time.Parse(time.RFC3339, lm[1])
 				if err != nil {
@@ -1009,6 +1093,7 @@ func ParseExportMarkdown(raw string, defaultProjectKey string) (ExportBundle, er
 			priority := domain.PriorityNone
 			estimateMins := 0
 			var duePtr *string
+			var recurrence string
 			var labels []string
 
 			tags := mdTagRe.FindAllStringSubmatch(rest, -1)
@@ -1041,6 +1126,12 @@ func ParseExportMarkdown(raw string, defaultProjectKey string) (ExportBundle, er
 						ds := domain.FormatDueDate(parsed)
 						duePtr = &ds
 					}
+				case "recur", "recurrence":
+					parsed, err := domain.ParseRecurrence(tag[2])
+					if err != nil {
+						return ExportBundle{}, err
+					}
+					recurrence = parsed
 				case "labels":
 					var rawLabels []string
 					for _, part := range strings.Split(tag[2], ",") {
@@ -1070,6 +1161,7 @@ func ParseExportMarkdown(raw string, defaultProjectKey string) (ExportBundle, er
 				Priority:        priority,
 				EstimateMinutes: estimateMins,
 				DueDate:         duePtr,
+				Recurrence:      recurrence,
 				Labels:          labels,
 			})
 			curTaskIdx = len(bundle.Tasks) - 1

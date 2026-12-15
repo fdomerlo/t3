@@ -18,6 +18,7 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 		priorityRaw string
 		statusRaw   string
 		dueRaw      string
+		recurRaw    string
 		labelsRaw   string
 	)
 
@@ -67,6 +68,7 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 				Priority:        priority,
 				EstimateMinutes: estMinutes,
 				DueDate:         dueDate,
+				Recurrence:      recurRaw,
 				Labels:          domain.ParseLabels(labelsRaw),
 			})
 			if err != nil {
@@ -76,6 +78,9 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 			details := make([]string, 0, 2)
 			if task.DueDate != nil {
 				details = append(details, "due: "+domain.FormatDueDate(task.DueDate))
+			}
+			if task.Recurrence != "" {
+				details = append(details, "recur: "+task.Recurrence)
 			}
 			if task.EstimateMinutes > 0 {
 				details = append(details, "est: "+FormatEstimate(task.EstimateMinutes))
@@ -95,6 +100,7 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().StringVar(&priorityRaw, "priority", "", "Task priority (none|low|medium|high|urgent or 0..4)")
 	cmd.Flags().StringVarP(&statusRaw, "status", "s", "", "Initial status (backlog|todo|in_progress|done|canceled)")
 	cmd.Flags().StringVar(&dueRaw, "due", "", "Due date (YYYY-MM-DD, today, tomorrow, +7d, -1d, or none)")
+	cmd.Flags().StringVar(&recurRaw, "recur", "", "Recurrence rule (daily|weekdays|weekly|monthly|Nd|Nw|Nm)")
 	cmd.Flags().StringVarP(&labelsRaw, "label", "l", "", "Comma-separated labels (created on demand)")
 
 	return cmd

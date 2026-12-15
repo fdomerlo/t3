@@ -19,12 +19,14 @@ func newMCPCmd(rt *appRuntime) *cobra.Command {
 			defer func() { _ = closeFn() }()
 
 			srv, err := mcp.NewServer(mcp.Dependencies{
-				Projects: svcs.project,
-				Cycles:   svcs.cycle,
-				Tasks:    svcs.task,
-				Timers:   svcs.timer,
-				Labels:   svcs.label,
-				Version:  rt.version,
+				Projects:   svcs.project,
+				Cycles:     svcs.cycle,
+				Tasks:      svcs.task,
+				Timers:     svcs.timer,
+				Labels:     svcs.label,
+				Checklists: svcs.checklist,
+				Agenda:     svcs.agenda,
+				Version:    rt.version,
 				In:       cmd.InOrStdin(),
 				Out:      cmd.OutOrStdout(),
 				Err:      cmd.ErrOrStderr(),

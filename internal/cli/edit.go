@@ -19,6 +19,7 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 		statusRaw   string
 		cycleRaw    string
 		dueRaw      string
+		recurRaw    string
 		labelsRaw   string
 	)
 
@@ -35,6 +36,7 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 				!flags.Changed("status") &&
 				!flags.Changed("cycle") &&
 				!flags.Changed("due") &&
+				!flags.Changed("recur") &&
 				!flags.Changed("label") {
 				return fmt.Errorf("%w: specify at least one field to update", domain.ErrInvalidInput)
 			}
@@ -51,12 +53,13 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 			}
 
 			setLabels := flags.Changed("label")
+			setRecur := flags.Changed("recur")
 			var newLabels []string
 			if setLabels {
 				newLabels = domain.ParseLabels(labelsRaw)
 			}
 
-			if flags.Changed("title") || flags.Changed("description") || flags.Changed("estimate") || flags.Changed("cycle") || flags.Changed("due") || setLabels {
+			if flags.Changed("title") || flags.Changed("description") || flags.Changed("estimate") || flags.Changed("cycle") || flags.Changed("due") || setRecur || setLabels {
 				newTitle := task.Title
 				if flags.Changed("title") {
 					newTitle = title
@@ -99,6 +102,8 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 					EstimateMinutes: newEst,
 					CycleID:         newCycleID,
 					DueDate:         newDue,
+					Recurrence:      recurRaw,
+					SetRecurrence:   setRecur,
 					Labels:          newLabels,
 					SetLabels:       setLabels,
 				})
@@ -141,6 +146,7 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().StringVarP(&statusRaw, "status", "s", "", "New status (backlog|todo|in_progress|done|canceled)")
 	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Assign cycle (active|<id>|none)")
 	cmd.Flags().StringVar(&dueRaw, "due", "", "New due date (YYYY-MM-DD, today, tomorrow, +7d, -1d, or none)")
+	cmd.Flags().StringVar(&recurRaw, "recur", "", "Recurrence rule (daily|weekdays|weekly|monthly|Nd|Nw|Nm or none)")
 	cmd.Flags().StringVarP(&labelsRaw, "label", "l", "", "Replace labels (comma-separated; empty clears)")
 
 	return cmd

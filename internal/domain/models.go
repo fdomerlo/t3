@@ -217,7 +217,9 @@ type Task struct {
 	Priority        Priority
 	EstimateMinutes int
 	DueDate         *time.Time
+	Recurrence      string
 	Labels          []string
+	Checklist       ChecklistProgress
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	CompletedAt     *time.Time

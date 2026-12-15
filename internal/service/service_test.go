@@ -24,7 +24,7 @@ func newTestServices(t *testing.T, initialNow time.Time) (*service.TaskService, 
 	now := initialNow.UTC()
 	clock := func() time.Time { return now }
 
-	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store))
+	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store), service.WithLabelRepository(store))
 	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(clock))
 	projectSvc := service.NewProjectService(store, service.WithProjectClock(clock))
 	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock))
@@ -434,5 +434,209 @@ func TestMoveTaskAndCRUDServices(t *testing.T) {
 	}
 	if err := cycleSvc.Delete(ctx, c1.ID); err != nil {
 		t.Fatalf("delete cycle: %v", err)
+	}
+}
+
+func TestTaskServiceBatchUpdateAndBatchDelete(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	taskSvc, timerSvc, _, cycleSvc, _ := newTestServices(t, start)
+
+	c1, err := cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Sprint A", Active: true})
+	if err != nil {
+		t.Fatalf("create cycle: %v", err)
+	}
+	t1, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Batch One", Status: domain.StatusTodo, Labels: []string{"api"}})
+	if err != nil {
+		t.Fatalf("create CORE-1: %v", err)
+	}
+	t2, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Batch Two", Status: domain.StatusBacklog})
+	if err != nil {
+		t.Fatalf("create CORE-2: %v", err)
+	}
+
+	// Start active timer on CORE-1 so we verify batch StatusDone stops it.
+	if _, err := timerSvc.StartTimer(ctx, t1.Code, ""); err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
+
+	// Invalid ref in batch aborts upfront without mutating CORE-1.
+	high := domain.PriorityHigh
+	if _, err := taskSvc.BatchUpdate(ctx, service.BatchUpdateInput{
+		Refs:     []string{t1.Code, "CORE-999"},
+		Priority: &high,
+	}); err == nil {
+		t.Fatal("expected error when one ref is missing")
+	}
+	got1, _ := taskSvc.GetTask(ctx, t1.Code)
+	if got1.Priority != domain.PriorityNone {
+		t.Fatalf("expected CORE-1 untouched on aborted batch, got priority %s", got1.Priority)
+	}
+
+	// Valid BatchUpdate applies status=done, priority=high, cycle=c1, and merges labels.
+	done := domain.StatusDone
+	updated, err := taskSvc.BatchUpdate(ctx, service.BatchUpdateInput{
+		Refs:      []string{t1.Code, t2.Code, t1.Code}, // duplicate ref ignored
+		Status:    &done,
+		Priority:  &high,
+		CycleID:   &c1.ID,
+		AddLabels: []string{"urgent", "api"},
+	})
+	if err != nil {
+		t.Fatalf("BatchUpdate: %v", err)
+	}
+	if len(updated) != 2 {
+		t.Fatalf("got %d updated tasks, want 2", len(updated))
+	}
+	for _, u := range updated {
+		if u.Status != domain.StatusDone || u.Priority != domain.PriorityHigh || u.CycleID == nil || *u.CycleID != c1.ID {
+			t.Fatalf("unexpected batch updated task: %+v", u)
+		}
+	}
+	if len(updated[0].Labels) != 2 || updated[0].Labels[0] != "api" || updated[0].Labels[1] != "urgent" {
+		t.Fatalf("expected merged labels [api urgent] on CORE-1, got %v", updated[0].Labels)
+	}
+	if st, err := timerSvc.Status(ctx); err != nil || st.Active {
+		t.Fatalf("expected active timer stopped by batch done, got %+v err=%v", st, err)
+	}
+
+	// BatchDelete with unknown ref deletes nothing.
+	if _, err := taskSvc.BatchDelete(ctx, []string{t1.Code, "NOPE-1"}); err == nil {
+		t.Fatal("expected BatchDelete error for missing ref")
+	}
+	if _, err := taskSvc.GetTask(ctx, t1.Code); err != nil {
+		t.Fatalf("expected CORE-1 preserved on failed BatchDelete: %v", err)
+	}
+
+	// Valid BatchDelete deletes both.
+	deleted, err := taskSvc.BatchDelete(ctx, []string{t1.Code, t2.Code})
+	if err != nil || len(deleted) != 2 {
+		t.Fatalf("BatchDelete failed: deleted=%+v err=%v", deleted, err)
+	}
+	if remaining, _ := taskSvc.ListTasks(ctx, domain.TaskFilter{}); len(remaining) != 0 {
+		t.Fatalf("expected 0 remaining tasks, got %+v", remaining)
+	}
+}
+
+func TestChecklistServiceLifecycleAndRollup(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock))
+	chkSvc := service.NewChecklistService(store, store, service.WithChecklistClock(clock))
+
+	task, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Parent Task"})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	i1, err := chkSvc.Add(ctx, task.Code, "Step 1")
+	if err != nil {
+		t.Fatalf("add step 1: %v", err)
+	}
+	i2, err := chkSvc.Add(ctx, task.Code, "Step 2")
+	if err != nil {
+		t.Fatalf("add step 2: %v", err)
+	}
+
+	if _, err := chkSvc.Toggle(ctx, i1.ID); err != nil {
+		t.Fatalf("toggle step 1: %v", err)
+	}
+	if _, err := chkSvc.Rename(ctx, i2.ID, "Step 2 renamed"); err != nil {
+		t.Fatalf("rename step 2: %v", err)
+	}
+
+	gotTask, items, err := chkSvc.List(ctx, task.Code)
+	if err != nil {
+		t.Fatalf("list checklist: %v", err)
+	}
+	if len(items) != 2 || !items[0].Done || items[1].Title != "Step 2 renamed" {
+		t.Fatalf("unexpected checklist items: %+v", items)
+	}
+	if gotTask.Checklist.Total != 2 || gotTask.Checklist.Done != 1 {
+		t.Fatalf("unexpected roll-up progress: %+v", gotTask.Checklist)
+	}
+
+	if err := chkSvc.Delete(ctx, i2.ID); err != nil {
+		t.Fatalf("delete step 2: %v", err)
+	}
+	updated, err := taskSvc.GetTask(ctx, task.Code)
+	if err != nil || updated.Checklist.Total != 1 || updated.Checklist.Done != 1 {
+		t.Fatalf("unexpected roll-up after delete: %+v err=%v", updated.Checklist, err)
+	}
+}
+
+func TestTaskServiceRecurrenceSpawnsNextOnComplete(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	taskSvc := service.NewTaskService(
+		store, store, store,
+		service.WithTaskClock(clock),
+		service.WithCycleRepository(store),
+		service.WithLabelRepository(store),
+		service.WithTaskChecklistRepository(store),
+		service.WithTaskLocation(time.UTC),
+	)
+	chkSvc := service.NewChecklistService(store, store, service.WithChecklistClock(clock))
+
+	dueToday := domain.DateOnly(now)
+	habit, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:           "Daily triage",
+		Priority:        domain.PriorityHigh,
+		EstimateMinutes: 15,
+		DueDate:         &dueToday,
+		Recurrence:      "daily",
+		Labels:          []string{"routine"},
+	})
+	if err != nil {
+		t.Fatalf("create recurring task: %v", err)
+	}
+	step, err := chkSvc.Add(ctx, habit.Code, "Check alerts")
+	if err != nil {
+		t.Fatalf("add checklist item: %v", err)
+	}
+	if _, err := chkSvc.Toggle(ctx, step.ID); err != nil {
+		t.Fatalf("toggle checklist item: %v", err)
+	}
+
+	doneTask, err := taskSvc.CompleteTask(ctx, habit.Code)
+	if err != nil {
+		t.Fatalf("complete recurring task: %v", err)
+	}
+	if doneTask.Status != domain.StatusDone {
+		t.Fatalf("expected status done, got %s", doneTask.Status)
+	}
+
+	all, err := taskSvc.ListTasks(ctx, domain.TaskFilter{})
+	if err != nil || len(all) != 2 {
+		t.Fatalf("expected 2 tasks (completed + next occurrence), got %d err=%v", len(all), err)
+	}
+	next := all[1]
+	if next.Code != "CORE-2" || next.Status != domain.StatusTodo || next.Recurrence != "daily" ||
+		domain.FormatDueDate(next.DueDate) != "2026-12-16" || len(next.Labels) != 1 || next.Labels[0] != "routine" ||
+		next.Checklist.Total != 1 || next.Checklist.Done != 0 {
+		t.Fatalf("unexpected spawned recurrence task: %+v", next)
+	}
+
+	// Re-completing an already done task must NOT spawn duplicates.
+	if _, err := taskSvc.CompleteTask(ctx, habit.Code); err != nil {
+		t.Fatalf("re-complete done task: %v", err)
+	}
+	allAfter, _ := taskSvc.ListTasks(ctx, domain.TaskFilter{})
+	if len(allAfter) != 2 {
+		t.Fatalf("expected still 2 tasks, got %d", len(allAfter))
 	}
 }

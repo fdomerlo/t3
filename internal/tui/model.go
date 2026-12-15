@@ -59,6 +59,8 @@ const (
 	modeAddEntry
 	modeEditEntry
 	modeConfirmDeleteEntry
+	modeAddChecklist
+	modeConfirmDeleteChecklist
 	modeConfirmDeleteTask
 	modeNewCycle
 	modeNewProject
@@ -67,6 +69,10 @@ const (
 	modeIdlePrompt
 	modeExport
 	modeImport
+	modeBatchStatus
+	modeBatchPriority
+	modeBatchCycle
+	modeBatchLabel
 )
 
 type pomodoroPhase string
@@ -144,9 +150,11 @@ type Model struct {
 	projectSvc *service.ProjectService
 	cycleSvc   *service.CycleService
 	reportSvc  *service.ReportService
-	reviewSvc   *service.ReviewService
-	labelSvc    *service.LabelService
-	transferSvc *service.TransferService
+	reviewSvc    *service.ReviewService
+	agendaSvc    *service.AgendaService
+	labelSvc     *service.LabelService
+	checklistSvc *service.ChecklistService
+	transferSvc  *service.TransferService
 	clock       service.Clock
 	location   *time.Location
 	notifier   Notifier
@@ -164,6 +172,7 @@ type Model struct {
 
 	cursor             int
 	scrollOffset       int
+	selectedTaskIDs    map[int64]bool
 	filterMode         FilterMode
 	selectedProjectKey string
 	filterActiveCycle  bool
@@ -172,11 +181,14 @@ type Model struct {
 	searchQuery        string
 	mode               InputMode
 
-	detailOpen        bool
-	detailFocused     bool
-	detailTaskID      int64
-	detailEntries     []domain.TimeEntry
-	detailEntryCursor int
+	detailOpen            bool
+	detailFocused         bool
+	detailTaskID          int64
+	detailEntries         []domain.TimeEntry
+	detailEntryCursor     int
+	detailChecklist       []domain.ChecklistItem
+	detailChecklistCursor int
+	detailSection         int // 0 = checklist, 1 = time entries
 
 	reviewOpen    bool
 	reviewReport  *service.Report
@@ -184,9 +196,14 @@ type Model struct {
 	reviewActions map[int64]service.CarryOverAction
 	reviewCursor  int
 
-	reportOpen   bool
-	reportPeriod string
-	reportData   *service.Report
+	reportOpen     bool
+	reportPeriod   string
+	reportData     *service.Report
+
+	agendaOpen   bool
+	agendaDate   string
+	agendaData   *service.DailyAgenda
+	agendaCursor int
 
 	pomodoroEnabled   bool
 	pomodoroPhase     pomodoroPhase
@@ -199,6 +216,7 @@ type Model struct {
 	detailViewport viewport.Model
 	reviewViewport viewport.Model
 	reportViewport viewport.Model
+	agendaViewport viewport.Model
 
 	newTaskInput textinput.Model
 	searchInput  textinput.Model
@@ -207,6 +225,7 @@ type Model struct {
 	editDescInput   textinput.Model
 	editEstInput    textinput.Model
 	editDueInput    textinput.Model
+	editRecurInput  textinput.Model
 	editLabelsInput textinput.Model
 	editCycleID     *int64
 	editStatus      domain.TaskStatus
@@ -218,9 +237,17 @@ type Model struct {
 	entryFieldIdx  int
 	editingEntryID int64
 
-	deletingEntryID  int64
-	deletingTaskID   int64
-	deletingTaskCode string
+	deletingEntryID     int64
+	deletingChecklistID int64
+	deletingTaskID      int64
+	deletingTaskCode    string
+	deletingTaskRefs    []string
+	checklistInput      textinput.Model
+
+	batchStatusIdx   int
+	batchPriorityIdx int
+	batchCycleID     *int64
+	batchLabelInput  textinput.Model
 
 	cycleNameInput   textinput.Model
 	cycleStartInput  textinput.Model
@@ -310,6 +337,12 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	editDueIn.CharLimit = 20
 	editDueIn.Width = 20
 
+	editRecurIn := textinput.New()
+	editRecurIn.Placeholder = "daily, weekdays, weekly, monthly, 2w..."
+	editRecurIn.Prompt = ""
+	editRecurIn.CharLimit = 20
+	editRecurIn.Width = 24
+
 	editLabelsIn := textinput.New()
 	editLabelsIn.Placeholder = "bug, backend, urgente..."
 	editLabelsIn.Prompt = ""
@@ -382,6 +415,18 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	importPathIn.CharLimit = 200
 	importPathIn.Width = 44
 
+	batchLabelIn := textinput.New()
+	batchLabelIn.Placeholder = "backend, urgente..."
+	batchLabelIn.Prompt = ""
+	batchLabelIn.CharLimit = 120
+	batchLabelIn.Width = 44
+
+	checklistIn := textinput.New()
+	checklistIn.Placeholder = "Nuevo paso de checklist..."
+	checklistIn.Prompt = "☐ "
+	checklistIn.CharLimit = 200
+	checklistIn.Width = 44
+
 	styles := DefaultStyles()
 
 	h := help.New()
@@ -405,6 +450,9 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	reportVP := viewport.New(96, 18)
 	reportVP.MouseWheelEnabled = true
 
+	agendaVP := viewport.New(96, 18)
+	agendaVP.MouseWheelEnabled = true
+
 	pomoDur := cfg.PomodoroDuration
 	if pomoDur <= 0 {
 		pomoDur = DefaultPomodoroDuration
@@ -426,17 +474,22 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		cycleSvc:          cfg.CycleSvc,
 		reportSvc:         cfg.ReportSvc,
 		reviewSvc:         cfg.ReviewSvc,
+		agendaSvc:         cfg.AgendaSvc,
 		labelSvc:          cfg.LabelSvc,
+		checklistSvc:      cfg.ChecklistSvc,
 		transferSvc:       cfg.TransferSvc,
 		clock:             cfg.Clock,
 		location:          loc,
 		notifier:          cfg.Notifier,
 		bell:              cfg.Bell,
 		baseDurations:     make(map[int64]time.Duration),
+		selectedTaskIDs:   make(map[int64]bool),
 		reviewActions:     make(map[int64]service.CarryOverAction),
 		now:               time.Now().UTC(),
 		filterMode:        FilterActive,
 		mode:              modeNormal,
+		detailSection:     1,
+		checklistInput:    checklistIn,
 		pomodoroPhase:     pomodoroFocus,
 		pomodoroDur:       pomoDur,
 		breakDur:          brkDur,
@@ -446,6 +499,8 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		reviewViewport:    reviewVP,
 		reportViewport:    reportVP,
 		reportPeriod:      service.PeriodToday,
+		agendaViewport:    agendaVP,
+		agendaDate:        "today",
 		exportFormat:      service.FormatJSON,
 		importConflict:    service.ConflictSkip,
 		newTaskInput:      newTaskIn,
@@ -454,6 +509,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		editDescInput:     editDescIn,
 		editEstInput:      editEstIn,
 		editDueInput:      editDueIn,
+		editRecurInput:    editRecurIn,
 		editLabelsInput:   editLabelsIn,
 		entryDurInput:     entryDurIn,
 		entryNoteInput:    entryNoteIn,
@@ -466,6 +522,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		saveViewInput:     saveViewIn,
 		exportPathInput:   exportPathIn,
 		importPathInput:   importPathIn,
+		batchLabelInput:   batchLabelIn,
 		help:              h,
 		keys:              DefaultKeyMap(),
 		styles:            styles,
@@ -730,6 +787,10 @@ func (m Model) visibleTaskRows() int {
 		// Modal box: 4 content lines + 2 border lines.
 		reserved += 6
 	}
+	if m.mode == modeBatchStatus || m.mode == modeBatchPriority || m.mode == modeBatchCycle || m.mode == modeBatchLabel {
+		// Modal box: 3 content lines + 2 border lines.
+		reserved += 5
+	}
 	if m.feedback != "" {
 		reserved++
 	}
@@ -782,6 +843,9 @@ func (m *Model) syncWidgets() {
 	if m.reportOpen {
 		m.syncReportViewport()
 	}
+	if m.agendaOpen {
+		m.syncAgendaViewport()
+	}
 }
 
 type tableLayout struct {
@@ -823,12 +887,15 @@ func (m Model) computeTableLayout(w int) tableLayout {
 		statusWidth = 1
 	}
 
+	markerWidth := 2
+	if len(m.selectedTaskIDs) > 0 && w >= 44 {
+		markerWidth = 3
+	}
 	const (
-		markerWidth = 2
-		prioWidth   = 6
-		estWidth    = 5
-		dueWidth    = 10
-		timeWidth   = 8
+		prioWidth = 6
+		estWidth  = 5
+		dueWidth  = 10
+		timeWidth = 8
 	)
 
 	colCount := 4 // marker, code, status, title
@@ -896,6 +963,16 @@ func (m Model) parseQuickTaskInput(raw string) service.CreateTaskInput {
 		case strings.HasPrefix(lower, "due:") && len(tok) > 4:
 			if due, err := domain.ParseDueDate(tok[4:], m.now, m.location); err == nil {
 				in.DueDate = due
+				continue
+			}
+		case strings.HasPrefix(lower, "recur:") && len(tok) > 6:
+			if recur, err := domain.ParseRecurrence(tok[6:]); err == nil {
+				in.Recurrence = recur
+				continue
+			}
+		case strings.HasPrefix(lower, "every:") && len(tok) > 6:
+			if recur, err := domain.ParseRecurrence(tok[6:]); err == nil {
+				in.Recurrence = recur
 				continue
 			}
 		case strings.HasPrefix(lower, "label:") && len(tok) > 6:

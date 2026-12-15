@@ -12,30 +12,15 @@ Completado en P0:
 - **Labels reutilizables:** entidades `Label`/`task_labels`, filtros por label en TUI/CLI/MCP y tokens de captura rápida (`label:x`, `+tag`).
 - **Command palette y vistas guardadas:** `Ctrl+K` con acciones, filtros y vistas persistidas en `$XDG_CONFIG_HOME/tui-task-traker/views.json`.
 - **Inactividad del timer:** prompt “¿seguís trabajando?” con opción de mantener o recortar hasta la última actividad, más `R` / `t3 resume` para reanudar el último timer.
+- **Multiselección y acciones masivas:** selección múltiple en TUI (`v`/`V`/`Esc`) con cambios en lote de estado (`s`), prioridad (`p`), ciclo (`M`), labels (`A`), completar (`d`), borrar (`x`) y paleta `Ctrl+K`, más soporte multi-referencia en `t3 move`, `t3 done` y `t3 delete`.
+
+Completado en P1:
+
+- **Subtareas y checklists:** checklists embebidas en `task_checklists` (migración `005_task_checklists.sql`), progreso roll-up `done/total` en la tarea padre (lista TUI, `--json`, `t3_list_tasks`), CRUD completo en panel de detalle TUI (`c`, `v`, `Tab`, `x`), CLI (`t3 checklist`), MCP (`t3_checklist`) e import/export JSON y Markdown.
+- **Agenda diaria y planificación “para hoy”:** `AgendaService` con timeline cronológico real (`TimeEntry`) + tareas vencidas/planificadas/sin fecha, movimientos directos a Hoy/Mañana/sin fecha en TUI (`a`, `h`, `m`, `u`, `Ctrl+K`), CLI (`t3 agenda`, `t3 agenda plan`) y MCP (`t3_agenda`).
+- **Tareas recurrentes y hábitos:** columna `recurrence` (migración `006_task_recurrence.sql`), soporte para `daily`/`weekdays`/`weekly`/`monthly`/`Nd`/`Nw`/`Nm`, generación automática de la próxima ocurrencia al completar (`done`) clonando labels y checklist, paridad en `n` (`recur:daily`), editor TUI (`i`), `--recur` en CLI, `t3_create_task` y JSON/Markdown import/export.
 
 Todo lo que sigue son capacidades **pendientes**, ordenadas por valor esperado y esfuerzo.
-
-## P1 — Profundidad de producto
-
-### 1. Subtareas y checklists
-- Jerarquía (`parent_id`) o checklist embebida con progreso roll-up en la tarea padre.
-- Valor: descomponer trabajo sin crear ruido de tareas de primer nivel (Linear + SuperProductivity).
-- Esfuerzo: medio-alto.
-
-### 2. Agenda diaria y planificación “para hoy”
-- Timeline del día con sesiones reales y tareas planificadas; mover tareas a Hoy/Mañana.
-- Valor: une planificación y ejecución en una sola vista (SuperProductivity).
-- Esfuerzo: medio-alto.
-
-### 3. Tareas recurrentes y hábitos
-- Reglas de recurrencia diaria/semanal/mensual con próxima fecha de aparición.
-- Valor: rutinas y mantenimiento periódico sin recreación manual (SuperProductivity).
-- Esfuerzo: medio.
-
-### 4. Multiselección y acciones masivas
-- Selección múltiple para cambiar estado, prioridad, ciclo o borrar en lote.
-- Valor: operaciones reales sobre listas largas (Linear).
-- Esfuerzo: medio.
 
 ## P2 — Escala y análisis
 

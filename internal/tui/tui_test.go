@@ -22,9 +22,11 @@ type testTUIEnv struct {
 	timerSvc   *service.TimerService
 	projectSvc *service.ProjectService
 	cycleSvc   *service.CycleService
-	reportSvc  *service.ReportService
-	labelSvc   *service.LabelService
-	transferSvc *service.TransferService
+	reportSvc    *service.ReportService
+	agendaSvc    *service.AgendaService
+	labelSvc     *service.LabelService
+	checklistSvc *service.ChecklistService
+	transferSvc  *service.TransferService
 	now        *time.Time
 	bellCount  *int
 	notifies   *[]string
@@ -46,13 +48,15 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 	bells := 0
 	var notifies []string
 
-	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store), service.WithLabelRepository(store))
+	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store), service.WithLabelRepository(store), service.WithTaskChecklistRepository(store), service.WithTaskLocation(loc))
 	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(clock))
 	projectSvc := service.NewProjectService(store, service.WithProjectClock(clock))
 	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock))
 	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(loc))
+	agendaSvc := service.NewAgendaService(store, store, store, store, service.WithAgendaClock(clock), service.WithAgendaLocation(loc))
 	labelSvc := service.NewLabelService(store)
-	transferSvc := service.NewTransferService(store, store, store, store, service.WithTransferClock(clock), service.WithTransferLabelRepository(store))
+	checklistSvc := service.NewChecklistService(store, store, service.WithChecklistClock(clock))
+	transferSvc := service.NewTransferService(store, store, store, store, service.WithTransferClock(clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store))
 	reviewSvc := service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(loc))
 
 	m := NewModel(context.Background(), Config{
@@ -62,7 +66,9 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		CycleSvc:         cycleSvc,
 		ReportSvc:        reportSvc,
 		ReviewSvc:        reviewSvc,
+		AgendaSvc:        agendaSvc,
 		LabelSvc:         labelSvc,
+		ChecklistSvc:     checklistSvc,
 		TransferSvc:      transferSvc,
 		PomodoroDuration: 25 * time.Minute,
 		BreakDuration:    5 * time.Minute,
@@ -79,9 +85,11 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		timerSvc:   timerSvc,
 		projectSvc: projectSvc,
 		cycleSvc:   cycleSvc,
-		reportSvc:   reportSvc,
-		labelSvc:    labelSvc,
-		transferSvc: transferSvc,
+		reportSvc:    reportSvc,
+		agendaSvc:    agendaSvc,
+		labelSvc:     labelSvc,
+		checklistSvc: checklistSvc,
+		transferSvc:  transferSvc,
 		now:         &now,
 		bellCount:  &bells,
 		notifies:   &notifies,
@@ -935,13 +943,13 @@ func TestTUIUXQuickTokensSplitFocusDeleteAndContextualHelp(t *testing.T) {
 		t.Fatalf("expected live split preview updated to CORE-2, got %+v", dt)
 	}
 
-	// Focus detail with 'l', open unified edit ('i') and update Status (field 6) + Priority (field 7).
+	// Focus detail with 'l', open unified edit ('i') and update Status (field 7) + Priority (field 8).
 	m, _ = sendKey(t, m, tea.KeyRunes, 'l')
 	if !m.detailFocused {
 		t.Fatal("expected detailFocused=true after 'l'")
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'i')
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 7; i++ {
 		m, _ = sendKey(t, m, tea.KeyTab)
 	}
 	m, _ = sendKey(t, m, tea.KeyRight) // todo -> in_progress
@@ -1548,5 +1556,270 @@ func TestTUIReportsViewAndExportImportModals(t *testing.T) {
 	}
 	if domain.FormatDueDate(imported.DueDate) != "2026-12-20" || len(imported.Labels) != 2 {
 		t.Fatalf("expected imported due_date and labels preserved, got %+v", imported)
+	}
+}
+
+func TestTUIMultiselectAndBatchActions(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := env.model
+
+	c1, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Sprint 1", Active: true})
+	if err != nil {
+		t.Fatalf("create cycle: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Alpha", Status: domain.StatusTodo, NoCycle: true}); err != nil {
+		t.Fatalf("create CORE-1: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Beta", Status: domain.StatusTodo, NoCycle: true}); err != nil {
+		t.Fatalf("create CORE-2: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Gamma", Status: domain.StatusTodo, NoCycle: true}); err != nil {
+		t.Fatalf("create CORE-3: %v", err)
+	}
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Toggle selection with 'v' on CORE-1 and CORE-2.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'v')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'v')
+	if len(m.selectedTaskIDs) != 2 {
+		t.Fatalf("expected 2 selected tasks, got %d", len(m.selectedTaskIDs))
+	}
+	if !strings.Contains(m.View(), "☑ 2 sel.") {
+		t.Fatalf("expected selection pill in view:\n%s", m.View())
+	}
+
+	// Batch status change via 's' -> '3' (in_progress).
+	m, _ = sendKey(t, m, tea.KeyRunes, 's')
+	if m.mode != modeBatchStatus {
+		t.Fatalf("expected modeBatchStatus, got %v", m.mode)
+	}
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, '3')
+	m = runModelCmd(t, m, cmd)
+	if len(m.selectedTaskIDs) != 0 {
+		t.Fatalf("expected selection cleared after batch status, got %d", len(m.selectedTaskIDs))
+	}
+	got1, _ := env.taskSvc.GetTask(ctx, "CORE-1")
+	got2, _ := env.taskSvc.GetTask(ctx, "CORE-2")
+	got3, _ := env.taskSvc.GetTask(ctx, "CORE-3")
+	if got1.Status != domain.StatusInProgress || got2.Status != domain.StatusInProgress || got3.Status != domain.StatusTodo {
+		t.Fatalf("unexpected statuses after batch update: %s, %s, %s", got1.Status, got2.Status, got3.Status)
+	}
+
+	// Select all with 'V', then assign priority '4' (urgent) via 'p'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'V')
+	if len(m.selectedTaskIDs) != 3 {
+		t.Fatalf("expected 3 selected tasks after 'V', got %d", len(m.selectedTaskIDs))
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'p')
+	m, cmd = sendKey(t, m, tea.KeyRunes, '4')
+	m = runModelCmd(t, m, cmd)
+	for _, code := range []string{"CORE-1", "CORE-2", "CORE-3"} {
+		tk, _ := env.taskSvc.GetTask(ctx, code)
+		if tk.Priority != domain.PriorityUrgent {
+			t.Fatalf("expected %s urgent, got %s", code, tk.Priority)
+		}
+	}
+
+	// Select all with 'V', assign active cycle with 'M' -> Enter, then add labels with 'A'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'V')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'M')
+	if m.mode != modeBatchCycle {
+		t.Fatalf("expected modeBatchCycle, got %v", m.mode)
+	}
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	got1, _ = env.taskSvc.GetTask(ctx, "CORE-1")
+	if got1.CycleID == nil || *got1.CycleID != c1.ID {
+		t.Fatalf("expected CORE-1 assigned to cycle %d, got %v", c1.ID, got1.CycleID)
+	}
+
+	m, _ = sendKey(t, m, tea.KeyRunes, 'V')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'A')
+	m = sendRunesAndExec(t, m, "sprint, focus")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	got3, _ = env.taskSvc.GetTask(ctx, "CORE-3")
+	if len(got3.Labels) != 2 || got3.Labels[0] != "focus" || got3.Labels[1] != "sprint" {
+		t.Fatalf("expected batch labels on CORE-3, got %v", got3.Labels)
+	}
+
+	// Select CORE-1 & CORE-2 via 'v', cancel Esc clears selection; reselect and batch delete with 'x' -> 'y'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'g')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'v')
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if len(m.selectedTaskIDs) != 0 {
+		t.Fatalf("expected Esc to clear selection, got %d", len(m.selectedTaskIDs))
+	}
+
+	m, _ = sendKey(t, m, tea.KeyRunes, 'v')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'v')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'x')
+	if m.mode != modeConfirmDeleteTask || len(m.deletingTaskRefs) != 2 {
+		t.Fatalf("expected batch delete confirmation for 2 tasks, got mode=%v refs=%v", m.mode, m.deletingTaskRefs)
+	}
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'y')
+	m = runModelCmd(t, m, cmd)
+
+	remaining, _ := env.taskSvc.ListTasks(ctx, domain.TaskFilter{})
+	if len(remaining) != 1 || remaining[0].Code != "CORE-3" {
+		t.Fatalf("expected only CORE-3 remaining after batch delete, got %+v", remaining)
+	}
+}
+
+func TestTUIChecklistCRUDAndRollup(t *testing.T) {
+	now := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Deploy service"}); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	m := env.model
+	var cmd tea.Cmd
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 28})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Open detail panel on CORE-1.
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if !m.detailOpen {
+		t.Fatalf("expected detail panel open")
+	}
+
+	// Add two checklist items with 'c'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'c')
+	if m.mode != modeAddChecklist {
+		t.Fatalf("expected modeAddChecklist, got %v", m.mode)
+	}
+	m = sendRunesAndExec(t, m, "Build image")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	m, _ = sendKey(t, m, tea.KeyRunes, 'c')
+	m = sendRunesAndExec(t, m, "Smoke test")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	if len(m.detailChecklist) != 2 {
+		t.Fatalf("expected 2 checklist items in detail, got %d", len(m.detailChecklist))
+	}
+
+	// Toggle first item done using 'g'/'k' or move up then 'v'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'k')
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'v')
+	m = runModelCmd(t, m, cmd)
+
+	if len(m.detailChecklist) != 2 || !m.detailChecklist[0].Done {
+		t.Fatalf("expected first item marked done, got %+v", m.detailChecklist)
+	}
+	detailView := m.View()
+	if !strings.Contains(detailView, "Checklist (1/2)") || !strings.Contains(detailView, "[✓] Build image") {
+		t.Fatalf("expected checklist rollup & done item in detail view:\n%s", detailView)
+	}
+
+	// Switch section with Tab (checklist -> time entries) and back.
+	m, _ = sendKey(t, m, tea.KeyTab)
+	if m.detailSection != 1 {
+		t.Fatalf("expected detailSection 1 (entries) after Tab, got %d", m.detailSection)
+	}
+	m, _ = sendKey(t, m, tea.KeyTab)
+	if m.detailSection != 0 {
+		t.Fatalf("expected detailSection 0 (checklist) after second Tab, got %d", m.detailSection)
+	}
+
+	// Move down to second item and delete with 'x' -> 'y'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'x')
+	if m.mode != modeConfirmDeleteChecklist {
+		t.Fatalf("expected modeConfirmDeleteChecklist, got %v", m.mode)
+	}
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'y')
+	m = runModelCmd(t, m, cmd)
+	if len(m.detailChecklist) != 1 {
+		t.Fatalf("expected 1 checklist item remaining, got %d", len(m.detailChecklist))
+	}
+
+	// Close detail view with Esc and verify roll-up badge [1/1] appears in main task table.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	listView := m.View()
+	if !strings.Contains(listView, "Deploy service [1/1]") {
+		t.Fatalf("expected roll-up badge [1/1] in main table:\n%s", listView)
+	}
+}
+
+func TestTUIRecurrenceAndDailyAgenda(t *testing.T) {
+	now := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	m := env.model
+	var cmd tea.Cmd
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Create recurring task for today via inline quick capture ('n').
+	m, _ = sendKey(t, m, tea.KeyRunes, 'n')
+	m = sendRunesAndExec(t, m, "Daily backup due:today recur:daily ~15m")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	// Create an unscheduled task and log 30m on CORE-1 so timeline has a real block.
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Plan architecture", EstimateMinutes: 45}); err != nil {
+		t.Fatalf("create CORE-2: %v", err)
+	}
+	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, "CORE-1", 30*time.Minute, "snapshot run"); err != nil {
+		t.Fatalf("log CORE-1: %v", err)
+	}
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	if !strings.Contains(m.View(), "Daily backup ↻") {
+		t.Fatalf("expected recurrence indicator ↻ in main table:\n%s", m.View())
+	}
+
+	// Complete recurring CORE-1 ('d') -> spawns CORE-3 due 2026-12-16.
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'd')
+	m = runModelCmd(t, m, cmd)
+
+	// Open Daily Agenda with 'a'.
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'a')
+	m = runModelCmd(t, m, cmd)
+	if !m.agendaOpen {
+		t.Fatalf("expected agenda view open")
+	}
+	todayView := m.View()
+	if !strings.Contains(todayView, "Timeline del día (1 bloques)") || !strings.Contains(todayView, "snapshot run") || !strings.Contains(todayView, "Plan architecture") {
+		t.Fatalf("expected timeline block and unscheduled task in today agenda:\n%s", todayView)
+	}
+
+	// Schedule CORE-2 for Today ('h') and verify it moves to Planificadas.
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'h')
+	m = runModelCmd(t, m, cmd)
+	if m.agendaData == nil || len(m.agendaData.PlannedTasks) != 1 || m.agendaData.PlannedTasks[0].Task.Code != "CORE-2" {
+		t.Fatalf("expected CORE-2 planned for today, got %+v", m.agendaData)
+	}
+
+	// Move CORE-2 to Tomorrow ('m'), then switch to Mañana tab ('2').
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'm')
+	m = runModelCmd(t, m, cmd)
+	m, cmd = sendKey(t, m, tea.KeyRunes, '2')
+	m = runModelCmd(t, m, cmd)
+	tomorrowView := m.View()
+	if !strings.Contains(tomorrowView, "CORE-2") || !strings.Contains(tomorrowView, "CORE-3") {
+		t.Fatalf("expected moved CORE-2 and spawned recurring CORE-3 in tomorrow agenda:\n%s", tomorrowView)
+	}
+
+	// Close agenda with Esc.
+	m, cmd = sendKey(t, m, tea.KeyEsc)
+	m = runModelCmd(t, m, cmd)
+	if m.agendaOpen {
+		t.Fatalf("expected agenda closed on Esc")
 	}
 }

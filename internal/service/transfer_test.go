@@ -26,7 +26,12 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 	srcCycleSvc := service.NewCycleService(srcStore, srcStore, service.WithCycleClock(clock))
 	srcTaskSvc := service.NewTaskService(srcStore, srcStore, srcStore, service.WithTaskClock(clock), service.WithCycleRepository(srcStore), service.WithLabelRepository(srcStore))
 	srcTimerSvc := service.NewTimerService(srcStore, srcStore, service.WithTimerClock(clock))
-	srcTransfer := service.NewTransferService(srcStore, srcStore, srcStore, srcStore, service.WithTransferClock(clock), service.WithTransferLabelRepository(srcStore))
+	srcChecklistSvc := service.NewChecklistService(srcStore, srcStore, service.WithChecklistClock(clock))
+	srcTransfer := service.NewTransferService(srcStore, srcStore, srcStore, srcStore,
+		service.WithTransferClock(clock),
+		service.WithTransferLabelRepository(srcStore),
+		service.WithTransferChecklistRepository(srcStore),
+	)
 
 	if _, err := srcProjSvc.Create(ctx, "OPS", "Operations"); err != nil {
 		t.Fatalf("create OPS: %v", err)
@@ -50,6 +55,7 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 		EstimateMinutes: 90,
 		CycleID:         &sprint1.ID,
 		DueDate:         &dueOPS1,
+		Recurrence:      "weekly",
 		Labels:          []string{"infra", "backup"},
 	})
 	if err != nil {
@@ -57,6 +63,16 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 	}
 	if _, err := srcTimerSvc.CreateManualTimeEntry(ctx, ops1.Code, 45*time.Minute, "setup script"); err != nil {
 		t.Fatalf("log OPS-1: %v", err)
+	}
+	step1, err := srcChecklistSvc.Add(ctx, ops1.Code, "Verify disk space")
+	if err != nil {
+		t.Fatalf("add checklist 1: %v", err)
+	}
+	if _, err := srcChecklistSvc.Toggle(ctx, step1.ID); err != nil {
+		t.Fatalf("toggle checklist 1: %v", err)
+	}
+	if _, err := srcChecklistSvc.Add(ctx, ops1.Code, "Test restore"); err != nil {
+		t.Fatalf("add checklist 2: %v", err)
 	}
 	if _, err := srcTaskSvc.CreateTask(ctx, service.CreateTaskInput{
 		ProjectKey: "CORE",
@@ -82,7 +98,10 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 		!strings.Contains(mdStr, "**OPS-1** Configure backups") ||
 		!strings.Contains(mdStr, "`[priority:high]`") ||
 		!strings.Contains(mdStr, "`[due:2026-12-20]`") ||
+		!strings.Contains(mdStr, "`[recur:weekly]`") ||
 		!strings.Contains(mdStr, "`[labels:backup,infra]`") ||
+		!strings.Contains(mdStr, "  - [x] Verify disk space") ||
+		!strings.Contains(mdStr, "  - [ ] Test restore") ||
 		!strings.Contains(mdStr, "- [x] **CORE-1** Write docs") {
 		t.Fatalf("unexpected exported markdown:\n%s", mdStr)
 	}
@@ -93,7 +112,10 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 		t.Fatalf("open dst store: %v", err)
 	}
 	t.Cleanup(func() { _ = dstStore.Close() })
-	dstTransfer := service.NewTransferService(dstStore, dstStore, dstStore, dstStore, service.WithTransferClock(clock))
+	dstTransfer := service.NewTransferService(dstStore, dstStore, dstStore, dstStore,
+		service.WithTransferClock(clock),
+		service.WithTransferChecklistRepository(dstStore),
+	)
 
 	res1, err := dstTransfer.Import(ctx, service.ImportInput{
 		Format: service.FormatJSON,
@@ -111,8 +133,13 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 		t.Fatalf("get imported OPS-1: %v", err)
 	}
 	if gotOPS1.Title != "Configure backups" || !strings.Contains(gotOPS1.Description, "off-site sync") || gotOPS1.EstimateMinutes != 90 || gotOPS1.Priority != domain.PriorityHigh ||
-		domain.FormatDueDate(gotOPS1.DueDate) != "2026-12-20" || len(gotOPS1.Labels) != 2 || gotOPS1.Labels[0] != "backup" || gotOPS1.Labels[1] != "infra" {
+		domain.FormatDueDate(gotOPS1.DueDate) != "2026-12-20" || gotOPS1.Recurrence != "weekly" || len(gotOPS1.Labels) != 2 || gotOPS1.Labels[0] != "backup" || gotOPS1.Labels[1] != "infra" ||
+		gotOPS1.Checklist.Total != 2 || gotOPS1.Checklist.Done != 1 {
 		t.Fatalf("unexpected imported OPS-1 fields: %+v", gotOPS1)
+	}
+	dstChecklist, err := dstStore.ListChecklistItems(ctx, gotOPS1.ID)
+	if err != nil || len(dstChecklist) != 2 || dstChecklist[0].Title != "Verify disk space" || !dstChecklist[0].Done || dstChecklist[1].Title != "Test restore" || dstChecklist[1].Done {
+		t.Fatalf("unexpected imported checklist: %+v err=%v", dstChecklist, err)
 	}
 	entries, err := dstStore.ListTimeEntriesByTask(ctx, gotOPS1.ID)
 	if err != nil || len(entries) != 1 || entries[0].Note != "setup script" {

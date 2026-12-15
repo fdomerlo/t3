@@ -12,12 +12,14 @@ import (
 )
 
 type TaskService struct {
-	projects domain.ProjectRepository
-	tasks    domain.TaskRepository
-	timers   domain.TimeEntryRepository
-	cycles   domain.CycleRepository
-	labels   domain.LabelRepository
-	now      Clock
+	projects   domain.ProjectRepository
+	tasks      domain.TaskRepository
+	timers     domain.TimeEntryRepository
+	cycles     domain.CycleRepository
+	labels     domain.LabelRepository
+	checklists domain.ChecklistRepository
+	now        Clock
+	loc        *time.Location
 }
 
 type TaskOption func(*TaskService)
@@ -46,6 +48,22 @@ func WithLabelRepository(labels domain.LabelRepository) TaskOption {
 	}
 }
 
+func WithTaskChecklistRepository(checklists domain.ChecklistRepository) TaskOption {
+	return func(s *TaskService) {
+		if checklists != nil {
+			s.checklists = checklists
+		}
+	}
+}
+
+func WithTaskLocation(loc *time.Location) TaskOption {
+	return func(s *TaskService) {
+		if loc != nil {
+			s.loc = loc
+		}
+	}
+}
+
 func NewTaskService(
 	projects domain.ProjectRepository,
 	tasks domain.TaskRepository,
@@ -57,6 +75,7 @@ func NewTaskService(
 		tasks:    tasks,
 		timers:   timers,
 		now:      defaultClock,
+		loc:      time.Local,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -92,6 +111,7 @@ type CreateTaskInput struct {
 	CycleID         *int64
 	NoCycle         bool
 	DueDate         *time.Time
+	Recurrence      string
 	Labels          []string
 }
 
@@ -113,6 +133,10 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (do
 	}
 	if !input.Priority.Valid() {
 		return domain.Task{}, fmt.Errorf("%w: invalid priority %d", domain.ErrInvalidInput, input.Priority)
+	}
+	recurrence, err := domain.ParseRecurrence(input.Recurrence)
+	if err != nil {
+		return domain.Task{}, err
 	}
 
 	project, err := s.resolveProject(ctx, input.ProjectKey)
@@ -146,6 +170,7 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (do
 		Status:          status,
 		Priority:        input.Priority,
 		EstimateMinutes: input.EstimateMinutes,
+		Recurrence:      recurrence,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 		CompletedAt:     completedAt,
@@ -232,7 +257,60 @@ func (s *TaskService) UpdateTaskStatus(ctx context.Context, ref string, status d
 		}
 	}
 
+	if status == domain.StatusDone && task.Status != domain.StatusDone && strings.TrimSpace(updated.Recurrence) != "" {
+		if _, err := s.spawnNextRecurrence(ctx, updated, now); err != nil {
+			return domain.Task{}, err
+		}
+	}
+
 	return updated, nil
+}
+
+func (s *TaskService) spawnNextRecurrence(ctx context.Context, completed domain.Task, now time.Time) (domain.Task, error) {
+	nextDue, err := domain.NextOccurrenceDate(completed.Recurrence, now, completed.DueDate, s.loc)
+	if err != nil || nextDue == nil {
+		return domain.Task{}, err
+	}
+	nextTask := domain.Task{
+		ProjectID:       completed.ProjectID,
+		CycleID:         completed.CycleID,
+		Title:           completed.Title,
+		Description:     completed.Description,
+		Status:          domain.StatusTodo,
+		Priority:        completed.Priority,
+		EstimateMinutes: completed.EstimateMinutes,
+		DueDate:         nextDue,
+		Recurrence:      completed.Recurrence,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	created, err := s.tasks.CreateTask(ctx, nextTask)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	if s.labels != nil && len(completed.Labels) > 0 {
+		if err := s.labels.SetTaskLabels(ctx, created.ID, completed.Labels); err != nil {
+			return domain.Task{}, err
+		}
+	}
+	if s.checklists != nil {
+		items, err := s.checklists.ListChecklistItems(ctx, completed.ID)
+		if err != nil {
+			return domain.Task{}, err
+		}
+		for idx, item := range items {
+			if _, err := s.checklists.AddChecklistItem(ctx, domain.ChecklistItem{
+				TaskID:    created.ID,
+				Title:     item.Title,
+				Done:      false,
+				Position:  idx + 1,
+				CreatedAt: now,
+			}); err != nil {
+				return domain.Task{}, err
+			}
+		}
+	}
+	return s.tasks.GetTaskByID(ctx, created.ID)
 }
 
 func (s *TaskService) CompleteTask(ctx context.Context, ref string) (domain.Task, error) {
@@ -257,6 +335,8 @@ type UpdateTaskInput struct {
 	EstimateMinutes int
 	CycleID         *int64
 	DueDate         *time.Time
+	Recurrence      string
+	SetRecurrence   bool
 	Labels          []string
 	SetLabels       bool
 }
@@ -283,6 +363,13 @@ func (s *TaskService) UpdateTask(ctx context.Context, input UpdateTaskInput) (do
 		task.DueDate = &due
 	} else {
 		task.DueDate = nil
+	}
+	if input.SetRecurrence {
+		recur, err := domain.ParseRecurrence(input.Recurrence)
+		if err != nil {
+			return domain.Task{}, err
+		}
+		task.Recurrence = recur
 	}
 	task.UpdatedAt = s.now().UTC()
 	updated, err := s.tasks.UpdateTask(ctx, task)
@@ -351,6 +438,115 @@ func (s *TaskService) DeleteTask(ctx context.Context, ref string) error {
 		return err
 	}
 	return s.tasks.DeleteTask(ctx, task.ID)
+}
+
+type BatchUpdateInput struct {
+	Refs       []string
+	Status     *domain.TaskStatus
+	Priority   *domain.Priority
+	CycleID    *int64
+	ClearCycle bool
+	AddLabels  []string
+}
+
+// BatchUpdate validates and applies status, priority, cycle, and/or label additions
+// across multiple task references, resolving all tasks before mutating any of them.
+func (s *TaskService) BatchUpdate(ctx context.Context, input BatchUpdateInput) ([]domain.Task, error) {
+	if len(input.Refs) == 0 {
+		return nil, fmt.Errorf("%w: at least one task reference is required", domain.ErrInvalidInput)
+	}
+	if input.Status != nil && !input.Status.Valid() {
+		return nil, fmt.Errorf("%w: invalid task status %q", domain.ErrInvalidInput, *input.Status)
+	}
+	if input.Priority != nil && !input.Priority.Valid() {
+		return nil, fmt.Errorf("%w: invalid priority %d", domain.ErrInvalidInput, *input.Priority)
+	}
+	if input.CycleID != nil && input.ClearCycle {
+		return nil, fmt.Errorf("%w: cannot both assign and clear cycle", domain.ErrInvalidInput)
+	}
+	addLabels := domain.NormalizeLabels(input.AddLabels)
+	if input.Status == nil && input.Priority == nil && input.CycleID == nil && !input.ClearCycle && len(addLabels) == 0 {
+		return nil, fmt.Errorf("%w: specify at least one update (status, priority, cycle, or labels)", domain.ErrInvalidInput)
+	}
+
+	resolved, err := s.resolveUniqueTaskRefs(ctx, input.Refs)
+	if err != nil {
+		return nil, err
+	}
+
+	updated := make([]domain.Task, 0, len(resolved))
+	for _, t := range resolved {
+		cur := t
+		if input.ClearCycle {
+			cur, err = s.tasks.AssignTaskToCycle(ctx, cur.ID, nil, s.now().UTC())
+			if err != nil {
+				return nil, err
+			}
+		} else if input.CycleID != nil {
+			cur, err = s.tasks.AssignTaskToCycle(ctx, cur.ID, input.CycleID, s.now().UTC())
+			if err != nil {
+				return nil, err
+			}
+		}
+		if input.Status != nil {
+			cur, err = s.UpdateTaskStatus(ctx, cur.Code, *input.Status)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if input.Priority != nil {
+			cur, err = s.UpdateTaskPriority(ctx, cur.Code, *input.Priority)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if len(addLabels) > 0 && s.labels != nil {
+			merged := domain.NormalizeLabels(append(append([]string(nil), cur.Labels...), addLabels...))
+			if err := s.labels.SetTaskLabels(ctx, cur.ID, merged); err != nil {
+				return nil, err
+			}
+			cur, err = s.tasks.GetTaskByID(ctx, cur.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		updated = append(updated, cur)
+	}
+	return updated, nil
+}
+
+// BatchDelete resolves all task references upfront and deletes each matching task.
+func (s *TaskService) BatchDelete(ctx context.Context, refs []string) ([]domain.Task, error) {
+	if len(refs) == 0 {
+		return nil, fmt.Errorf("%w: at least one task reference is required", domain.ErrInvalidInput)
+	}
+	resolved, err := s.resolveUniqueTaskRefs(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range resolved {
+		if err := s.tasks.DeleteTask(ctx, t.ID); err != nil {
+			return nil, err
+		}
+	}
+	return resolved, nil
+}
+
+func (s *TaskService) resolveUniqueTaskRefs(ctx context.Context, refs []string) ([]domain.Task, error) {
+	seen := make(map[int64]bool, len(refs))
+	resolved := make([]domain.Task, 0, len(refs))
+	for _, ref := range refs {
+		t, err := resolveTaskRef(ctx, s.tasks, ref)
+		if err != nil {
+			return nil, err
+		}
+		if seen[t.ID] {
+			continue
+		}
+		seen[t.ID] = true
+		resolved = append(resolved, t)
+	}
+	return resolved, nil
 }
 
 func resolveTaskRef(ctx context.Context, tasks domain.TaskRepository, ref string) (domain.Task, error) {

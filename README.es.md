@@ -79,12 +79,24 @@ t3 add "Inbox zero" --due tomorrow
 t3 label list
 t3 label delete rfc
 
-# Editar, mover, completar o eliminar tareas (acepta código CORE-1 o ID numérico)
+# Editar, mover, completar o eliminar una o varias tareas (acepta código CORE-1 o ID numérico)
 t3 edit CORE-1 --title "Implementar servidor MCP" --estimate 90m --priority urgent
 t3 edit CORE-1 --due none --label backend
-t3 move CORE-1 --status in_progress --cycle active
-t3 done CORE-1
+t3 move CORE-1 CORE-2 --status in_progress --priority high --cycle active
+t3 done CORE-1 CORE-2
 t3 delete OPS-1
+
+# Gestionar checklists por tarea (pasos embebidos con progreso agregado)
+t3 checklist add CORE-1 "Verificar migraciones"
+t3 checklist list CORE-1
+t3 checklist toggle 1
+t3 checklist done 1
+t3 checklist delete 1
+
+# Tareas recurrentes y Agenda diaria (planificación "Hoy" / "Mañana")
+t3 add "Daily standup" --due today --recur daily -e 15m
+t3 agenda --date today
+t3 agenda plan CORE-2 --to tomorrow
 ```
 
 ### Ciclos / Sprints
@@ -170,10 +182,12 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `L` | Rotar filtro por label |
 | `Ctrl+K` | Abrir paleta de comandos (acciones, reportes, exportar/importar y vistas guardadas) |
 | `/` | Buscar por código, título o estado |
-| `n` | Crear tarea inline (acepta tokens `@PROJ`, `!prioridad`, `~estimación`, `#estado`, `due:FECHA`, `label:x` / `+tag`) |
+| `n` | Crear tarea inline (acepta tokens `@PROJ`, `!prioridad`, `~estimación`, `#estado`, `due:FECHA`, `recur:REGLA`, `label:x` / `+tag`) |
 | `C` | Crear un ciclo nuevo (nombre, fechas, activar y cerrar/migrar el ciclo activo) |
 | `N` | Crear un proyecto nuevo (clave de 2-8 caracteres y nombre) |
-| `x` / `Del` | Eliminar tarea seleccionada (con confirmación) |
+| `x` / `Del` | Eliminar tarea(s) seleccionada(s) (con confirmación) |
+| `v` / `V` | Marcar/desmarcar tarea en selección múltiple / seleccionar todas las visibles |
+| `M` / `A` | Asignar ciclo / agregar labels en lote (con selección múltiple activa) |
 | `Enter` / `e` | Abrir panel de detalle de la tarea |
 | `←` / `h`, `→` / `l` | Cambiar foco entre lista y detalle en vista dividida (*Split View*) |
 | `t` / `Space` | Iniciar o detener el cronómetro en la tarea seleccionada |
@@ -183,6 +197,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `d` | Marcar tarea como `done` (detiene su timer si estaba activo) |
 | `o` | Activar/desactivar modo Pomodoro (foco/descanso) |
 | `r` | Abrir modal de Resumen Diario |
+| `a` | Abrir vista de Agenda diaria y Timeline (`Hoy` / `Mañana` / `Ayer`) |
 | `T` | Abrir vista de Reportes de tiempo (`Hoy`, `Ayer`, `Semana`) |
 | `Esc` | Limpiar búsqueda activa o cerrar panel abierto |
 | `?` | Mostrar/ocultar ayuda completa |
@@ -192,17 +207,19 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 
 | Contexto | Atajo | Acción |
 | :--- | :--- | :--- |
-| Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación, fecha límite, labels, ciclo, estado y prioridad |
+| Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación, fecha límite, recurrencia, labels, ciclo, estado y prioridad |
+| Panel de detalle | `c` / `v` / `Tab` | Agregar paso a checklist / marcar paso / alternar entre Checklist y Time Entries |
 | Aviso de inactividad | `s` / `Enter` / `Esc` | Mantener el timer corriendo |
 | Aviso de inactividad | `t` | Recortar la sesión hasta la última actividad |
 | Paleta de comandos | `↑` / `↓`, `Enter`, `Esc` | Mover, ejecutar, cancelar |
 | Panel de detalle | `a` | Agregar registro manual de tiempo |
 | Panel de detalle | `e` | Editar registro de tiempo seleccionado |
-| Panel de detalle | `x` | Eliminar registro de tiempo seleccionado |
+| Panel de detalle | `x` | Eliminar paso de checklist o registro de tiempo seleccionado |
 | Panel de detalle | `Esc` | Volver a la lista principal |
 | Resumen Diario (`r`) | `Space` / `Enter` / `a` | Rotar acción de arrastre (`carry_over`, `backlog`, `done`, `keep`) |
 | Resumen Diario (`r`) | `d` / `b` | Marcar `done` / enviar a `backlog` |
 | Resumen Diario (`r`) | `c` | Cerrar jornada (detiene el timer activo y aplica decisiones) |
+| Agenda diaria (`a`) | `1` / `2` / `3`, `h` / `m` / `u` | Cambiar día (`Hoy`/`Mañana`/`Ayer`), planificar tarea (`Hoy`/`Mañana`/quitar), `t` timer, `d` done |
 | Reportes (`T`) | `1` / `2` / `3`, `←` / `→` | Cambiar período (`Hoy` / `Ayer` / `Semana`), `Esc` para volver |
 
 ---
@@ -232,9 +249,11 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | :--- | :--- | :--- |
 | `t3_list_projects` | Lista los proyectos disponibles (`key`, `name`) | *(ninguno)* |
 | `t3_list_tasks` | Lista tareas con filtros opcionales | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label` |
-| `t3_create_task` | Crea una nueva tarea (por defecto `CORE` / `todo`) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `labels` |
+| `t3_create_task` | Crea una nueva tarea (por defecto `CORE` / `todo`) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
 | `t3_list_labels` | Lista los labels reutilizables | *(ninguno)* |
 | `t3_update_task_status` | Cambia el estado de una tarea por su código | `code` *(requerido)*, `status` *(requerido: `backlog\|todo\|in_progress\|done\|canceled`)* |
+| `t3_checklist` | Gestiona pasos de checklist de una tarea | `action` *(requerido: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
+| `t3_agenda` | Consulta timeline/agenda diaria o planifica tareas | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_timer` | Controla el cronómetro activo | `action` *(requerido: `start\|resume\|stop\|status`)*, `code` *(requerido cuando `action == "start"`)* |
 
 ---

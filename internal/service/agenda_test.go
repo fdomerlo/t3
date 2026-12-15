@@ -1,0 +1,108 @@
+package service_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/tui-task-traker/internal/service"
+	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
+)
+
+func TestAgendaServiceTimelineAndPlanning(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	loc := time.FixedZone("ART", -3*3600)
+	// 2026-12-15 11:00 ART = 14:00 UTC
+	now := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithTaskLocation(loc))
+	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(clock))
+	agendaSvc := service.NewAgendaService(store, store, store, store, service.WithAgendaClock(clock), service.WithAgendaLocation(loc))
+
+	yesterday := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	today := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+
+	tOverdue, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:           "Overdue fix",
+		Priority:        domain.PriorityUrgent,
+		EstimateMinutes: 30,
+		DueDate:         &yesterday,
+	})
+	if err != nil {
+		t.Fatalf("create overdue: %v", err)
+	}
+	tToday, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:           "Today feature",
+		Priority:        domain.PriorityHigh,
+		EstimateMinutes: 60,
+		DueDate:         &today,
+	})
+	if err != nil {
+		t.Fatalf("create today task: %v", err)
+	}
+	tUnscheduled, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:           "Backlog candidate",
+		EstimateMinutes: 45,
+	})
+	if err != nil {
+		t.Fatalf("create unscheduled: %v", err)
+	}
+
+	// Log 45m manual block on Today feature and start an active timer for 15m.
+	if _, err := timerSvc.CreateManualTimeEntry(ctx, tToday.Code, 45*time.Minute, "deep work"); err != nil {
+		t.Fatalf("manual log: %v", err)
+	}
+	if _, err := timerSvc.StartTimer(ctx, tOverdue.Code, "hotfix"); err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
+	now = now.Add(15 * time.Minute)
+
+	agenda, err := agendaSvc.BuildAgenda(ctx, service.AgendaInput{Date: "today"})
+	if err != nil {
+		t.Fatalf("BuildAgenda today: %v", err)
+	}
+	if !agenda.IsToday || agenda.PlannedMinutes != 60 || agenda.OverdueMinutes != 30 {
+		t.Fatalf("unexpected agenda minutes: %+v", agenda)
+	}
+	if agenda.TrackedOnDay != 60*time.Minute {
+		t.Fatalf("expected 60m tracked today, got %v", agenda.TrackedOnDay)
+	}
+	if len(agenda.OverdueTasks) != 1 || agenda.OverdueTasks[0].Task.ID != tOverdue.ID {
+		t.Fatalf("expected 1 overdue task, got %+v", agenda.OverdueTasks)
+	}
+	if len(agenda.PlannedTasks) != 1 || agenda.PlannedTasks[0].Task.ID != tToday.ID {
+		t.Fatalf("expected 1 planned task, got %+v", agenda.PlannedTasks)
+	}
+	if len(agenda.UnscheduledTasks) != 1 || agenda.UnscheduledTasks[0].Task.ID != tUnscheduled.ID {
+		t.Fatalf("expected 1 unscheduled task, got %+v", agenda.UnscheduledTasks)
+	}
+	if len(agenda.Timeline) != 2 || !agenda.Timeline[1].Active {
+		t.Fatalf("expected 2 timeline blocks with active timer last, got %+v", agenda.Timeline)
+	}
+
+	// Move unscheduled task to tomorrow, verify tomorrow's agenda includes it and excludes today/overdue noise.
+	if _, err := agendaSvc.PlanTasks(ctx, []string{tUnscheduled.Code}, "tomorrow"); err != nil {
+		t.Fatalf("PlanTasks tomorrow: %v", err)
+	}
+	tomorrowAgenda, err := agendaSvc.BuildAgenda(ctx, service.AgendaInput{Date: "tomorrow"})
+	if err != nil {
+		t.Fatalf("BuildAgenda tomorrow: %v", err)
+	}
+	if tomorrowAgenda.IsToday || len(tomorrowAgenda.OverdueTasks) != 0 || len(tomorrowAgenda.PlannedTasks) != 1 || tomorrowAgenda.PlannedTasks[0].Task.Code != tUnscheduled.Code {
+		t.Fatalf("unexpected tomorrow agenda: %+v", tomorrowAgenda)
+	}
+
+	// Unschedule with "none".
+	unplanned, err := agendaSvc.PlanTasks(ctx, []string{tUnscheduled.Code}, "none")
+	if err != nil || len(unplanned) != 1 || unplanned[0].DueDate != nil {
+		t.Fatalf("expected cleared due date, got %+v err=%v", unplanned, err)
+	}
+}

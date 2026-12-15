@@ -79,12 +79,24 @@ t3 add "Inbox zero" --due tomorrow
 t3 label list
 t3 label delete rfc
 
-# Update, move, complete, or delete tasks (accepts code like CORE-1 or numeric id)
+# Update, move, complete, or delete one or multiple tasks (accepts code like CORE-1 or numeric id)
 t3 edit CORE-1 --title "Implement MCP server" --estimate 90m --priority urgent
 t3 edit CORE-1 --due none --label backend
-t3 move CORE-1 --status in_progress --cycle active
-t3 done CORE-1
+t3 move CORE-1 CORE-2 --status in_progress --priority high --cycle active
+t3 done CORE-1 CORE-2
 t3 delete OPS-1
+
+# Manage task checklists (embedded steps with roll-up progress)
+t3 checklist add CORE-1 "Verify migrations"
+t3 checklist list CORE-1
+t3 checklist toggle 1
+t3 checklist done 1
+t3 checklist delete 1
+
+# Recurring tasks and Daily Agenda ("Today" / "Tomorrow" planning)
+t3 add "Daily standup" --due today --recur daily -e 15m
+t3 agenda --date today
+t3 agenda plan CORE-2 --to tomorrow
 ```
 
 ### Cycles / Sprints
@@ -170,10 +182,12 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `L` | Cycle label filter |
 | `Ctrl+K` | Open the command palette (actions, reports, export/import, and saved views) |
 | `/` | Search by code, title, or status |
-| `n` | Create a new task inline (supports `@PROJ`, `!priority`, `~estimate`, `#status`, `due:DATE`, `label:x` / `+tag` tokens) |
+| `n` | Create a new task inline (supports `@PROJ`, `!priority`, `~estimate`, `#status`, `due:DATE`, `recur:RULE`, `label:x` / `+tag` tokens) |
 | `C` | Create a new cycle (name, dates, activate, and close/migrate the active cycle) |
 | `N` | Create a new project (2-8 character key and name) |
-| `x` / `Del` | Delete selected task (with confirmation) |
+| `x` / `Del` | Delete selected task(s) (with confirmation) |
+| `v` / `V` | Toggle multi-select on current task / select all filtered tasks |
+| `M` / `A` | Bulk-assign cycle / bulk-add labels (when tasks are multi-selected) |
 | `Enter` / `e` | Open task detail panel |
 | `←` / `h`, `→` / `l` | Switch focus between task list and detail pane in Split View |
 | `t` / `Space` | Start or stop timer on selected task |
@@ -183,6 +197,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `d` | Mark task as `done` (stops active timer if running) |
 | `o` | Toggle Pomodoro focus/break mode |
 | `r` | Open Daily Review modal |
+| `a` | Open Daily Agenda & Timeline view (`Hoy` / `Mañana` / `Ayer`) |
 | `T` | Open Time Reports view (`Hoy`, `Ayer`, `Semana`) |
 | `Esc` | Clear active search or close open panel |
 | `?` | Toggle full keybinding help |
@@ -192,17 +207,19 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 
 | Context | Key | Action |
 | :--- | :--- | :--- |
-| Detail Panel | `i` / `E` / `Enter` | Edit task title, description, estimate, due date, labels, cycle, status, and priority |
+| Detail Panel | `i` / `E` / `Enter` | Edit task title, description, estimate, due date, recurrence, labels, cycle, status, and priority |
+| Detail Panel | `c` / `v` / `Tab` | Add checklist item / toggle item done / switch between Checklist and Time Entries |
 | Idle prompt | `s` / `Enter` / `Esc` | Keep the timer running |
 | Idle prompt | `t` | Trim the session to the last activity timestamp |
 | Command palette | `↑` / `↓`, `Enter`, `Esc` | Move, execute, cancel |
 | Detail Panel | `a` | Add manual time entry |
 | Detail Panel | `e` | Edit selected time entry |
-| Detail Panel | `x` | Delete selected time entry |
+| Detail Panel | `x` | Delete selected checklist item or time entry |
 | Detail Panel | `Esc` | Return to main list |
 | Daily Review (`r`) | `Space` / `Enter` / `a` | Cycle carry-over action (`carry_over`, `backlog`, `done`, `keep`) |
 | Daily Review (`r`) | `d` / `b` | Mark `done` / defer to `backlog` |
 | Daily Review (`r`) | `c` | Close workday (stops timer unless configured, applies actions) |
+| Daily Agenda (`a`) | `1` / `2` / `3`, `h` / `m` / `u` | Switch day (`Hoy`/`Mañana`/`Ayer`), schedule selected task (`Hoy`/`Mañana`/clear), `t` timer, `d` done |
 | Reports (`T`) | `1` / `2` / `3`, `←` / `→` | Switch period (`Hoy` / `Ayer` / `Semana`), `Esc` to close |
 
 ---
@@ -232,9 +249,11 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | :--- | :--- | :--- |
 | `t3_list_projects` | List available projects (`key`, `name`) | *(none)* |
 | `t3_list_tasks` | List tasks with optional filters | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label` |
-| `t3_create_task` | Create a new task (defaults to `CORE` / `todo`) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `labels` |
+| `t3_create_task` | Create a new task (defaults to `CORE` / `todo`) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
 | `t3_list_labels` | List reusable labels | *(none)* |
 | `t3_update_task_status` | Update a task's status by code | `code` *(required)*, `status` *(required: `backlog\|todo\|in_progress\|done\|canceled`)* |
+| `t3_checklist` | Manage task checklist items | `action` *(required: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
+| `t3_agenda` | Inspect daily agenda timeline or plan tasks | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_timer` | Control the active timer | `action` *(required: `start\|resume\|stop\|status`)*, `code` *(required when `action == "start"`)* |
 
 ---

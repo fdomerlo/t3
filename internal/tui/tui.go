@@ -31,7 +31,9 @@ type Config struct {
 	CycleSvc         *service.CycleService
 	ReportSvc        *service.ReportService
 	ReviewSvc        *service.ReviewService
+	AgendaSvc        *service.AgendaService
 	LabelSvc         *service.LabelService
+	ChecklistSvc     *service.ChecklistService
 	TransferSvc      *service.TransferService
 	PomodoroDuration time.Duration
 	BreakDuration    time.Duration
