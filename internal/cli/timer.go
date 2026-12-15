@@ -105,6 +105,10 @@ type statusJSONPayload struct {
 	ElapsedSeconds   int64  `json:"elapsed_seconds"`
 	ElapsedFormatted string `json:"elapsed_formatted"`
 	Overdue          bool   `json:"overdue"`
+	BreakDue         bool   `json:"break_due,omitempty"`
+	DailyGoalMinutes int    `json:"daily_goal_minutes,omitempty"`
+	DailyTrackedSec  int64  `json:"daily_tracked_seconds,omitempty"`
+	DailyGoalMet     bool   `json:"daily_goal_met,omitempty"`
 	PendingCount     int    `json:"pending_count"`
 }
 
@@ -167,6 +171,16 @@ func newStatusCmd(rt *appRuntime) *cobra.Command {
 					payload.ElapsedSeconds = int64(elapsed / time.Second)
 					payload.ElapsedFormatted = FormatDurationHMS(elapsed)
 					payload.Overdue = warnAfter > 0 && elapsed >= warnAfter
+				}
+				if prog, err := svcs.goal.Progress(cmd.Context(), rt.location); err == nil {
+					if prog.Settings.DailyGoalMinutes > 0 {
+						payload.DailyGoalMinutes = prog.Settings.DailyGoalMinutes
+						payload.DailyTrackedSec = int64(prog.TodayTracked / time.Second)
+						payload.DailyGoalMet = prog.DailyMet
+					}
+					if prog.Settings.BreakEveryMinutes > 0 && status.Active && status.Elapsed >= time.Duration(prog.Settings.BreakEveryMinutes)*time.Minute {
+						payload.BreakDue = true
+					}
 				}
 
 				enc := json.NewEncoder(cmd.OutOrStdout())

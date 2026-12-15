@@ -199,6 +199,19 @@ func (m Model) renderReportsContent(innerW int) string {
 		fmt.Sprintf("Tiempo total: %s  ·  Completadas: %d  ·  Proyectos: %d", formatHMS(rep.TotalDuration), len(rep.CompletedTasks), len(rep.ByProject)),
 		innerW,
 	))
+	if s := m.focusProgress.Settings; s.DailyGoalMinutes > 0 || s.WeeklyGoalMinutes > 0 || s.BreakEveryMinutes > 0 {
+		goalSummary := fmt.Sprintf(
+			"Metas: hoy %s/%s (%.0f%%) · semana %s/%s (%.0f%%) · pausa %s",
+			formatHMS(m.liveTodayFocusDuration()),
+			goalOrOff(s.DailyGoalMinutes),
+			m.focusProgress.DailyPercent,
+			formatHMS(m.focusProgress.WeekTracked),
+			goalOrOff(s.WeeklyGoalMinutes),
+			m.focusProgress.WeeklyPercent,
+			goalOrOff(s.BreakEveryMinutes),
+		)
+		lines = append(lines, m.styles.Muted.Render(truncateText(goalSummary, innerW)))
+	}
 
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 	lines = append(lines, m.styles.SectionTitle.Render("Desglose por proyecto"))

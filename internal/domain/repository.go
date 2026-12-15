@@ -77,3 +77,8 @@ type ChecklistRepository interface {
 	DeleteChecklistItem(ctx context.Context, id int64) error
 	ChecklistProgressForTasks(ctx context.Context, taskIDs []int64) (map[int64]ChecklistProgress, error)
 }
+
+type FocusGoalRepository interface {
+	GetFocusSettings(ctx context.Context) (FocusSettings, error)
+	SaveFocusSettings(ctx context.Context, settings FocusSettings) (FocusSettings, error)
+}

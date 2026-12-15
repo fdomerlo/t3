@@ -299,6 +299,39 @@ func (s *Server) registerTools() {
 		})
 		s.toolHandlers["t3_agenda"] = s.handleAgenda
 	}
+	if s.goals != nil {
+		s.toolDefs = append(s.toolDefs, toolDefinition{
+			Name:        "t3_goal",
+			Description: "Inspect daily/weekly focus time goals & progress, or configure daily_minutes, weekly_minutes, and break_every_minutes.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"status", "set"},
+						"description": "Goal action (status or set; defaults to status)",
+					},
+					"daily_minutes": map[string]any{
+						"type":        "integer",
+						"minimum":     0,
+						"description": "Daily focus target in minutes (0 disables)",
+					},
+					"weekly_minutes": map[string]any{
+						"type":        "integer",
+						"minimum":     0,
+						"description": "Weekly focus target in minutes (0 disables)",
+					},
+					"break_every_minutes": map[string]any{
+						"type":        "integer",
+						"minimum":     0,
+						"description": "Break reminder interval in minutes (0 disables)",
+					},
+				},
+				"additionalProperties": false,
+			},
+		})
+		s.toolHandlers["t3_goal"] = s.handleGoal
+	}
 }
 
 type projectItem struct {
@@ -1045,6 +1078,62 @@ func (s *Server) handleAgenda(ctx context.Context, rawArgs json.RawMessage) (any
 	default:
 		return nil, fmt.Errorf("%w: invalid agenda action %q (must be view or plan)", domain.ErrInvalidInput, args.Action)
 	}
+}
+
+func (s *Server) handleGoal(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Action            string `json:"action"`
+		DailyMinutes      *int   `json:"daily_minutes"`
+		WeeklyMinutes     *int   `json:"weekly_minutes"`
+		BreakEveryMinutes *int   `json:"break_every_minutes"`
+	}
+	if err := decodeToolArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+
+	action := strings.ToLower(strings.TrimSpace(args.Action))
+	if action == "" {
+		action = "status"
+	}
+
+	switch action {
+	case "set":
+		if args.DailyMinutes == nil && args.WeeklyMinutes == nil && args.BreakEveryMinutes == nil {
+			return nil, fmt.Errorf("%w: specify daily_minutes, weekly_minutes, or break_every_minutes", domain.ErrInvalidInput)
+		}
+		if _, err := s.goals.SetGoals(ctx, service.SetGoalsInput{
+			DailyGoalMinutes:  args.DailyMinutes,
+			WeeklyGoalMinutes: args.WeeklyMinutes,
+			BreakEveryMinutes: args.BreakEveryMinutes,
+		}); err != nil {
+			return nil, err
+		}
+		return s.goalProgressPayload(ctx)
+
+	case "status":
+		return s.goalProgressPayload(ctx)
+
+	default:
+		return nil, fmt.Errorf("%w: invalid goal action %q (must be status or set)", domain.ErrInvalidInput, args.Action)
+	}
+}
+
+func (s *Server) goalProgressPayload(ctx context.Context) (map[string]any, error) {
+	prog, err := s.goals.Progress(ctx, s.location)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"daily_goal_minutes":   prog.Settings.DailyGoalMinutes,
+		"daily_tracked_sec":    int64(prog.TodayTracked / time.Second),
+		"daily_percent":        prog.DailyPercent,
+		"daily_met":            prog.DailyMet,
+		"weekly_goal_minutes":  prog.Settings.WeeklyGoalMinutes,
+		"weekly_tracked_sec":   int64(prog.WeekTracked / time.Second),
+		"weekly_percent":       prog.WeeklyPercent,
+		"weekly_met":           prog.WeeklyMet,
+		"break_every_minutes":  prog.Settings.BreakEveryMinutes,
+	}, nil
 }
 
 func duePtr(due *time.Time) *string {

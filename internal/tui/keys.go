@@ -31,6 +31,7 @@ type KeyMap struct {
 	OpenDetail     key.Binding
 	ToggleTimer    key.Binding
 	TogglePomodoro key.Binding
+	FocusGoals     key.Binding
 	DailyReview    key.Binding
 	Reports        key.Binding
 	Agenda         key.Binding
@@ -162,6 +163,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("o"),
 			key.WithHelp("o", "pomodoro"),
 		),
+		FocusGoals: key.NewBinding(
+			key.WithKeys("O"),
+			key.WithHelp("O", "metas/pausas"),
+		),
 		DailyReview: key.NewBinding(
 			key.WithKeys("r"),
 			key.WithHelp("r", "resumen"),
@@ -292,7 +297,7 @@ func (k KeyMap) ShortHelp() []key.Binding {
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail},
-		{k.ToggleTimer, k.TogglePomodoro, k.DailyReview, k.Agenda, k.Reports, k.NewTask, k.DeleteTask, k.MoveProject, k.CycleStatus, k.CyclePriority, k.MarkDone},
+		{k.ToggleTimer, k.TogglePomodoro, k.FocusGoals, k.DailyReview, k.Agenda, k.Reports, k.NewTask, k.DeleteTask, k.MoveProject, k.CycleStatus, k.CyclePriority, k.MarkDone},
 		{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.Search, k.Clear},
 		{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Help, k.Quit},
 	}
@@ -387,7 +392,7 @@ func (m Model) activeHelpMap() help.KeyMap {
 			short: short,
 			full: [][]key.Binding{
 				row1,
-				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.DailyReview, k.Agenda, k.Reports, k.SelectToggle, k.SelectAll, k.NewTask, k.NewCycle, k.NewProject, k.MoveProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.FocusGoals, k.DailyReview, k.Agenda, k.Reports, k.SelectToggle, k.SelectAll, k.NewTask, k.NewCycle, k.NewProject, k.MoveProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
 				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.DueFilter, k.LabelFilter, k.Palette, k.Search, k.Clear},
 				{k.Help, k.Quit},
 			},

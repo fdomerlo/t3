@@ -1229,3 +1229,41 @@ func TestCLIMoveAndEditProjectReassignment(t *testing.T) {
 		t.Fatalf("unexpected edit -p output: %q", editOut)
 	}
 }
+
+func TestCLIGoalSetStatusAndStatusJSON(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "goals.db")
+	now := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	opts := cli.Options{Clock: func() time.Time { return now }, Location: time.UTC}
+
+	out, err := execCLI(t, opts, "--db", dbPath, "goal", "set", "--daily", "1h", "--weekly", "5h", "--break-every", "30m")
+	if err != nil {
+		t.Fatalf("goal set: %v", err)
+	}
+	if !strings.Contains(out, "daily=1h weekly=5h break=30m") {
+		t.Fatalf("unexpected goal set output: %q", out)
+	}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Deep work block"); err != nil {
+		t.Fatalf("add task: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "start", "CORE-1"); err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
+	now = now.Add(45 * time.Minute)
+
+	goalJSON, err := execCLI(t, opts, "--db", dbPath, "goal", "--json")
+	if err != nil {
+		t.Fatalf("goal --json: %v", err)
+	}
+	if !strings.Contains(goalJSON, `"daily_goal_minutes": 60`) || !strings.Contains(goalJSON, `"daily_tracked_seconds": 2700`) || !strings.Contains(goalJSON, `"break_every_minutes": 30`) {
+		t.Fatalf("unexpected goal json:\n%s", goalJSON)
+	}
+
+	statusJSON, err := execCLI(t, opts, "--db", dbPath, "status", "--json")
+	if err != nil {
+		t.Fatalf("status --json: %v", err)
+	}
+	if !strings.Contains(statusJSON, `"break_due":true`) || !strings.Contains(statusJSON, `"daily_goal_minutes":60`) {
+		t.Fatalf("expected break_due and daily_goal_minutes in status json: %s", statusJSON)
+	}
+}

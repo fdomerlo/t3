@@ -33,14 +33,16 @@ func newTestMCPServices(t *testing.T, now *time.Time) mcp.Dependencies {
 	t.Cleanup(func() { _ = store.Close() })
 
 	clock := func() time.Time { return *now }
+	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(time.UTC))
 	return mcp.Dependencies{
-		Projects: service.NewProjectService(store, service.WithProjectClock(clock)),
-		Cycles:   service.NewCycleService(store, store, service.WithCycleClock(clock)),
+		Projects:   service.NewProjectService(store, service.WithProjectClock(clock)),
+		Cycles:     service.NewCycleService(store, store, service.WithCycleClock(clock)),
 		Tasks:      service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store), service.WithLabelRepository(store), service.WithTaskChecklistRepository(store), service.WithTaskLocation(time.UTC)),
 		Timers:     service.NewTimerService(store, store, service.WithTimerClock(clock)),
 		Labels:     service.NewLabelService(store),
 		Checklists: service.NewChecklistService(store, store, service.WithChecklistClock(clock)),
 		Agenda:     service.NewAgendaService(store, store, store, store, service.WithAgendaClock(clock), service.WithAgendaLocation(time.UTC)),
+		Goals:      service.NewGoalService(store, reportSvc, service.WithGoalClock(clock), service.WithGoalLocation(time.UTC)),
 		Version:    "v0.1.0",
 		Clock:    clock,
 		Location: time.UTC,
@@ -138,8 +140,8 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 	if err := json.Unmarshal(resps[1].Result, &listToolsRes); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listToolsRes.Tools) != 9 {
-		t.Fatalf("got %d tools, want 9", len(listToolsRes.Tools))
+	if len(listToolsRes.Tools) != 10 {
+		t.Fatalf("got %d tools, want 10", len(listToolsRes.Tools))
 	}
 
 	// Helper to unwrap tools/call text content.
@@ -524,5 +526,31 @@ func TestMCPMoveTaskBetweenProjects(t *testing.T) {
 	txt := callRes.Content[0].Text
 	if !strings.Contains(txt, `"code":"OPS-1"`) || !strings.Contains(txt, `"code":"OPS-2"`) || !strings.Contains(txt, `"project_key":"OPS"`) {
 		t.Fatalf("expected tasks moved to OPS-1 and OPS-2, got: %s", txt)
+	}
+}
+
+func TestMCPGoalToolSetAndStatus(t *testing.T) {
+	now := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_goal","arguments":{"action":"set","daily_minutes":120,"weekly_minutes":600,"break_every_minutes":45}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_goal","arguments":{"action":"status"}}}`,
+	)
+	if errOut != "" || len(resps) != 2 || resps[0].Error != nil || resps[1].Error != nil {
+		t.Fatalf("unexpected goal MCP outcome: errOut=%q resps=%+v", errOut, resps)
+	}
+	var callRes struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(resps[1].Result, &callRes); err != nil || callRes.IsError {
+		t.Fatalf("goal status error: %v", err)
+	}
+	txt := callRes.Content[0].Text
+	if !strings.Contains(txt, `"daily_goal_minutes":120`) || !strings.Contains(txt, `"weekly_goal_minutes":600`) || !strings.Contains(txt, `"break_every_minutes":45`) {
+		t.Fatalf("unexpected goal MCP status: %s", txt)
 	}
 }

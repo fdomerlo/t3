@@ -86,6 +86,9 @@ func (m Model) renderTopChrome(w int) []string {
 	if m.mode == modeBatchProject {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderBatchProjectModal(maxInt(w-6, 16))))
 	}
+	if m.mode == modeFocusGoals {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderFocusGoalsForm(maxInt(w-6, 16))))
+	}
 
 	sections = append(sections, m.styles.Divider.Render(strings.Repeat("─", w)))
 	return sections
@@ -247,7 +250,17 @@ func (m Model) renderContextBar(w int) string {
 		}
 		totalDuration += m.TaskDuration(t.ID)
 	}
-	summary := m.styles.HeaderMeta.Render(fmt.Sprintf("✓ %d/%d · ⏱ %s", doneContext, totalContext, formatHMS(totalDuration)))
+	summaryText := fmt.Sprintf("✓ %d/%d · ⏱ %s", doneContext, totalContext, formatHMS(totalDuration))
+	if m.focusProgress.Settings.DailyGoalMinutes > 0 {
+		todayDur := m.liveTodayFocusDuration()
+		pct := (todayDur.Seconds() / (time.Duration(m.focusProgress.Settings.DailyGoalMinutes) * time.Minute).Seconds()) * 100.0
+		goalPart := fmt.Sprintf("🎯 %s/%s (%.0f%%)", formatEstimate(int(todayDur/time.Minute)), formatEstimate(m.focusProgress.Settings.DailyGoalMinutes), pct)
+		if pct >= 100 {
+			goalPart += " ✓"
+		}
+		summaryText = goalPart + " · " + summaryText
+	}
+	summary := m.styles.HeaderMeta.Render(summaryText)
 	gap := w - lipgloss.Width(left) - lipgloss.Width(summary)
 	if gap < 2 {
 		return lipgloss.NewStyle().MaxWidth(w).Render(left)

@@ -25,6 +25,7 @@ type testTUIEnv struct {
 	cycleSvc   *service.CycleService
 	reportSvc    *service.ReportService
 	agendaSvc    *service.AgendaService
+	goalSvc      *service.GoalService
 	labelSvc     *service.LabelService
 	checklistSvc *service.ChecklistService
 	transferSvc  *service.TransferService
@@ -55,6 +56,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock))
 	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(loc))
 	agendaSvc := service.NewAgendaService(store, store, store, store, service.WithAgendaClock(clock), service.WithAgendaLocation(loc))
+	goalSvc := service.NewGoalService(store, reportSvc, service.WithGoalClock(clock), service.WithGoalLocation(loc))
 	labelSvc := service.NewLabelService(store)
 	checklistSvc := service.NewChecklistService(store, store, service.WithChecklistClock(clock))
 	transferSvc := service.NewTransferService(store, store, store, store, service.WithTransferClock(clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store))
@@ -68,6 +70,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		ReportSvc:        reportSvc,
 		ReviewSvc:        reviewSvc,
 		AgendaSvc:        agendaSvc,
+		GoalSvc:          goalSvc,
 		LabelSvc:         labelSvc,
 		ChecklistSvc:     checklistSvc,
 		TransferSvc:      transferSvc,
@@ -89,6 +92,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		cycleSvc:   cycleSvc,
 		reportSvc:    reportSvc,
 		agendaSvc:    agendaSvc,
+		goalSvc:      goalSvc,
 		labelSvc:     labelSvc,
 		checklistSvc: checklistSvc,
 		transferSvc:  transferSvc,
@@ -2018,5 +2022,55 @@ func TestTUIMouseClickMultiSelectDoubleClickAndWheel(t *testing.T) {
 	m = runModelCmd(t, nxt.(Model), cmd)
 	if !m.detailOpen || m.detailTaskID != t2.ID {
 		t.Fatalf("expected detail opened on CORE-2 via double-click, got open=%v id=%d", m.detailOpen, m.detailTaskID)
+	}
+}
+
+func TestTUIGoalsModalProgressAndBreakReminder(t *testing.T) {
+	now := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Deep work session"}); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 28})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Open Goals & Breaks modal with 'O'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'O')
+	if m.mode != modeFocusGoals {
+		t.Fatalf("expected modeFocusGoals, got %v", m.mode)
+	}
+	m = sendRunesAndExec(t, m, "1h")
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m = sendRunesAndExec(t, m, "5h")
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m = sendRunesAndExec(t, m, "30m")
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	if m.focusProgress.Settings.DailyGoalMinutes != 60 || m.focusProgress.Settings.WeeklyGoalMinutes != 300 || m.focusProgress.Settings.BreakEveryMinutes != 30 {
+		t.Fatalf("unexpected saved focus settings: %+v", m.focusProgress.Settings)
+	}
+	if !strings.Contains(m.View(), "🎯") {
+		t.Fatalf("expected focus goal progress badge in context bar:\n%s", m.View())
+	}
+
+	// Start timer ('t') and advance 31 minutes via tickMsg -> break reminder triggers!
+	m, cmd = sendKey(t, m, tea.KeyRunes, 't')
+	m = runModelCmd(t, m, cmd)
+	now = now.Add(31 * time.Minute)
+	nxt, breakCmd := m.Update(tickMsg(now))
+	m = runModelCmd(t, nxt.(Model), breakCmd)
+
+	if !strings.Contains(m.pomodoroAlert, "Pausa sugerida") {
+		t.Fatalf("expected break reminder alert in pomodoroAlert, got %q", m.pomodoroAlert)
+	}
+	if *env.bellCount == 0 || len(*env.notifies) == 0 {
+		t.Fatalf("expected bell and desktop notification on break reminder, bell=%d notifies=%v", *env.bellCount, *env.notifies)
 	}
 }

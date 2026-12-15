@@ -130,9 +130,11 @@ t3 resume   # reanuda el timer en la última tarea usada
 # Registrar tiempo manualmente
 t3 log add CORE-1 --duration 45m -n "Revisión de diseño"
 
-# Reportes de tiempo y resumen diario
+# Reportes de tiempo, metas de foco y resumen diario
 t3 report --period week --project CORE
 t3 report --from 2026-12-01 --to 2026-12-14 --json
+t3 goal set --daily 4h --weekly 20h --break-every 50m
+t3 goal --json
 t3 review
 t3 review close --carry-all --json
 ```
@@ -198,6 +200,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `p` | Cambiar prioridad de la tarea |
 | `d` | Marcar tarea como `done` (detiene su timer si estaba activo) |
 | `o` | Activar/desactivar modo Pomodoro (foco/descanso) |
+| `O` | Configurar metas diarias/semanales de foco y recordatorios de pausa |
 | `r` | Abrir modal de Resumen Diario |
 | `a` | Abrir vista de Agenda diaria y Timeline (`Hoy` / `Mañana` / `Ayer`) |
 | `T` | Abrir vista de Reportes de tiempo (`Hoy`, `Ayer`, `Semana`) |
@@ -257,6 +260,7 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | `t3_move_task` | Mueve una o varias tareas de proyecto, estado, prioridad o ciclo | `code` o `codes`, `project`, `status`, `priority`, `cycle` |
 | `t3_checklist` | Gestiona pasos de checklist de una tarea | `action` *(requerido: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
 | `t3_agenda` | Consulta timeline/agenda diaria o planifica tareas | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
+| `t3_goal` | Consulta progreso de metas o configura objetivos y pausas | `action` (`status\|set`), `daily_minutes`, `weekly_minutes`, `break_every_minutes` |
 | `t3_timer` | Controla el cronómetro activo | `action` *(requerido: `start\|resume\|stop\|status`)*, `code` *(requerido cuando `action == "start"`)* |
 
 ---

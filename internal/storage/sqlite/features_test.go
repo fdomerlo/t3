@@ -284,3 +284,30 @@ func TestStoreTaskRecurrencePersistence(t *testing.T) {
 		t.Fatalf("expected moved to OPS-1, got %+v", moved)
 	}
 }
+
+func TestStoreFocusSettingsPersistence(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	initial, err := store.GetFocusSettings(ctx)
+	if err != nil {
+		t.Fatalf("initial get focus settings: %v", err)
+	}
+	if initial.DailyGoalMinutes != 0 || initial.WeeklyGoalMinutes != 0 || initial.BreakEveryMinutes != 0 {
+		t.Fatalf("expected zero defaults, got %+v", initial)
+	}
+
+	now := time.Date(2026, 12, 15, 15, 0, 0, 0, time.UTC)
+	saved, err := store.SaveFocusSettings(ctx, domain.FocusSettings{
+		DailyGoalMinutes:  240,
+		WeeklyGoalMinutes: 1200,
+		BreakEveryMinutes: 50,
+		UpdatedAt:         now,
+	})
+	if err != nil {
+		t.Fatalf("save focus settings: %v", err)
+	}
+	if saved.DailyGoalMinutes != 240 || saved.WeeklyGoalMinutes != 1200 || saved.BreakEveryMinutes != 50 {
+		t.Fatalf("unexpected saved settings: %+v", saved)
+	}
+}

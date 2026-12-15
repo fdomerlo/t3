@@ -35,6 +35,7 @@ const (
 	paletteActionExport      = "export-tasks"
 	paletteActionImport      = "import-tasks"
 	paletteActionPomodoro    = "pomodoro"
+	paletteActionGoals       = "focus-goals"
 	paletteActionNewCycle    = "new-cycle"
 	paletteActionNewProject  = "new-project"
 	paletteActionSaveView    = "save-view"
@@ -103,6 +104,7 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Exportar tareas (JSON / MD)", Hint: "export", Action: paletteActionExport},
 		{Title: "Importar tareas (JSON / MD)", Hint: "import", Action: paletteActionImport},
 		{Title: "Pomodoro", Hint: "o", Action: paletteActionPomodoro},
+		{Title: "Metas de foco y pausas", Hint: "O", Action: paletteActionGoals},
 		{Title: "Nuevo ciclo", Hint: "C", Action: paletteActionNewCycle},
 		{Title: "Nuevo proyecto", Hint: "N", Action: paletteActionNewProject},
 		{Title: "Guardar vista actual", Hint: "saved", Action: paletteActionSaveView},
@@ -281,6 +283,10 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		return m, nil
 	case paletteActionPomodoro:
 		m.togglePomodoro()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionGoals:
+		m.startFocusGoalsForm()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionDue:

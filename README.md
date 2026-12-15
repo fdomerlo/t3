@@ -130,9 +130,11 @@ t3 resume   # restart the timer on the most recently used task
 # Log past time manually
 t3 log add CORE-1 --duration 45m -n "Design review"
 
-# Time reports and daily review
+# Time reports, focus goals & daily review
 t3 report --period week --project CORE
 t3 report --from 2026-12-01 --to 2026-12-14 --json
+t3 goal set --daily 4h --weekly 20h --break-every 50m
+t3 goal --json
 t3 review
 t3 review close --carry-all --json
 ```
@@ -198,6 +200,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `p` | Cycle task priority |
 | `d` | Mark task as `done` (stops active timer if running) |
 | `o` | Toggle Pomodoro focus/break mode |
+| `O` | Configure daily/weekly focus goals and break reminders |
 | `r` | Open Daily Review modal |
 | `a` | Open Daily Agenda & Timeline view (`Hoy` / `Mañana` / `Ayer`) |
 | `T` | Open Time Reports view (`Hoy`, `Ayer`, `Semana`) |
@@ -257,6 +260,7 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | `t3_move_task` | Move task(s) between projects, status, priority, or cycle | `code` or `codes`, `project`, `status`, `priority`, `cycle` |
 | `t3_checklist` | Manage task checklist items | `action` *(required: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
 | `t3_agenda` | Inspect daily agenda timeline or plan tasks | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
+| `t3_goal` | Inspect focus goal progress or configure targets/breaks | `action` (`status\|set`), `daily_minutes`, `weekly_minutes`, `break_every_minutes` |
 | `t3_timer` | Control the active timer | `action` *(required: `start\|resume\|stop\|status`)*, `code` *(required when `action == "start"`)* |
 
 ---

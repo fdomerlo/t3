@@ -32,6 +32,7 @@ type Config struct {
 	ReportSvc        *service.ReportService
 	ReviewSvc        *service.ReviewService
 	AgendaSvc        *service.AgendaService
+	GoalSvc          *service.GoalService
 	LabelSvc         *service.LabelService
 	ChecklistSvc     *service.ChecklistService
 	TransferSvc      *service.TransferService

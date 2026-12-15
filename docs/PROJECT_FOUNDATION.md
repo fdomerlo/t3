@@ -8,7 +8,7 @@
 - **Local-First:** toda operación de lectura/escritura ocurre contra una base de datos SQLite local (`$XDG_DATA_HOME/tui-task-traker/data.db` o ruta configurable vía `--db` / `T3_DB_PATH`), con snapshots consistentes y sincronización opcional vía `rclone`.
 - **Dualidad TUI + CLI + MCP:**
   - Ejecutar `t3` sin argumentos abre la interfaz interactiva (**TUI**).
-  - Los subcomandos (`t3 add`, `t3 start`, `t3 stop`, `t3 status`, `t3 done`, `t3 report`, `t3 cycle`, `t3 project`) permiten automatización desde scripts, hooks o barras de estado (Waybar, tmux, etc.).
+  - Los subcomandos (`t3 add`, `t3 list`, `t3 move`, `t3 edit`, `t3 start`, `t3 stop`, `t3 status`, `t3 done`, `t3 checklist`, `t3 agenda`, `t3 goal`, `t3 report`, `t3 review`, `t3 cycle`, `t3 project`, `t3 label`, `t3 export`, `t3 import`, `t3 snapshot`, `t3 sync`) permiten automatización desde scripts, hooks o barras de estado (Waybar, tmux, etc.).
   - `t3 mcp` expone proyectos, tareas, estados y timers a asistentes de IA mediante JSON-RPC 2.0 sobre stdio.
 - **Separación estricta de capas:** la lógica de dominio y persistencia no importa paquetes de Bubble Tea ni Lip Gloss.
 - **Distribución reproducible:** releases publicadas automáticamente al pushear un tag `v*`, con binarios compilados mediante `make dist` y checksums.
@@ -60,6 +60,13 @@
    - `name` (TEXT UNIQUE, minúsculas, `[a-z0-9][a-z0-9._/-]{0,31}`)
    - Relación `task_labels(task_id, label_id)` con `ON DELETE CASCADE`.
 
+5. **`TimeEntry`**
+   - `id` (INTEGER PK)
+   - `task_id` (FK -> `tasks.id`)
+   - `started_at` (DATETIME NOT NULL)
+   - `ended_at` (DATETIME NULL) — si es `NULL`, es el timer activo.
+   - `note` (TEXT)
+
 6. **`ChecklistItem`**
    - `id` (INTEGER PK)
    - `task_id` (FK -> `tasks.id` con `ON DELETE CASCADE`)
@@ -68,17 +75,18 @@
    - `position` (INTEGER NOT NULL)
    - `created_at` (DATETIME)
 
-5. **`TimeEntry`**
-   - `id` (INTEGER PK)
-   - `task_id` (FK -> `tasks.id`)
-   - `started_at` (DATETIME NOT NULL)
-   - `ended_at` (DATETIME NULL) — si es `NULL`, es el timer activo.
-   - `note` (TEXT)
+7. **`FocusSettings`**
+   - Fila singleton (`id = 1`) en `focus_settings`
+   - `daily_goal_minutes`, `weekly_goal_minutes`, `break_every_minutes` (INTEGER >= 0, `0` desactiva la regla)
+   - `updated_at` (DATETIME)
 
 ### Reglas de Negocio Invariantes
 - **Checklists embebidas:** cada tarea puede tener pasos en `task_checklists` (sin contaminar la vista principal como subtareas sueltas), con progreso roll-up `done/total` calculado en consulta y preservado al exportar/importar JSON o Markdown.
 - **Recurrencia automática:** al completar (`done`) una tarea recurrente por primera vez, se genera automáticamente la siguiente ocurrencia (`todo`) preservando proyecto, ciclo, labels, checklists (reiniciados) y calculando su próximo `due_date`.
 - **Agenda diaria:** `AgendaService` combina tareas vencidas, planificadas para el día, abiertas sin fecha y el timeline cronológico real del día trabajado en zona horaria local.
+- **Reasignación entre proyectos:** mover una o varias tareas a otro proyecto recalcula su `code` correlativo en el proyecto destino dentro de una transacción preservando `id`, sesiones de tiempo, labels y checklists.
+- **Metas de foco y pausas:** objetivos diario y semanal evaluados contra los reportes locales en la zona horaria del usuario y recordatorio periódico cuando una sesión continua supera `break_every_minutes`.
+- **Soporte TUI keyboard-first + mouse:** toda la operativa sigue siendo 100% utilizable por teclado, complementada con selección por click, doble-click para detalle, `Ctrl`/`Shift+Click` para multiselección y scroll con rueda.
 - **Un solo timer activo:** solo puede existir un registro en `time_entries` con `ended_at IS NULL` a la vez. Iniciar un timer nuevo cierra automáticamente el anterior en la misma transacción.
 - **Un solo ciclo activo:** solo puede existir un ciclo con estado `active` a la vez (índice único parcial en SQLite).
 - **Transición automática:** iniciar el timer en una tarea `backlog` o `todo` la pasa automáticamente a `in_progress`.

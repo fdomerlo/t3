@@ -76,6 +76,7 @@ const (
 	modeBatchCycle
 	modeBatchLabel
 	modeBatchProject
+	modeFocusGoals
 )
 
 type pomodoroPhase string
@@ -161,6 +162,7 @@ type Model struct {
 	reportSvc  *service.ReportService
 	reviewSvc    *service.ReviewService
 	agendaSvc    *service.AgendaService
+	goalSvc      *service.GoalService
 	labelSvc     *service.LabelService
 	checklistSvc *service.ChecklistService
 	transferSvc  *service.TransferService
@@ -221,6 +223,14 @@ type Model struct {
 	pomodoroRemaining time.Duration
 	pomodoroLastTick  time.Time
 	pomodoroAlert     string
+
+	focusProgress     service.FocusProgress
+	lastBreakEntryID  int64
+	nextBreakAt       time.Duration
+	goalDailyInput    textinput.Model
+	goalWeeklyInput   textinput.Model
+	goalBreakInput    textinput.Model
+	goalFieldIdx      int
 
 	detailViewport viewport.Model
 	reviewViewport viewport.Model
@@ -445,6 +455,24 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	checklistIn.CharLimit = 200
 	checklistIn.Width = 44
 
+	goalDailyIn := textinput.New()
+	goalDailyIn.Placeholder = "4h, 240m, o 0"
+	goalDailyIn.Prompt = ""
+	goalDailyIn.CharLimit = 20
+	goalDailyIn.Width = 24
+
+	goalWeeklyIn := textinput.New()
+	goalWeeklyIn.Placeholder = "20h, 1200m, o 0"
+	goalWeeklyIn.Prompt = ""
+	goalWeeklyIn.CharLimit = 20
+	goalWeeklyIn.Width = 24
+
+	goalBreakIn := textinput.New()
+	goalBreakIn.Placeholder = "50m, 1h, o 0"
+	goalBreakIn.Prompt = ""
+	goalBreakIn.CharLimit = 20
+	goalBreakIn.Width = 24
+
 	styles := DefaultStyles()
 
 	h := help.New()
@@ -498,6 +526,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		reportSvc:         cfg.ReportSvc,
 		reviewSvc:         cfg.ReviewSvc,
 		agendaSvc:         cfg.AgendaSvc,
+		goalSvc:           cfg.GoalSvc,
 		labelSvc:          cfg.LabelSvc,
 		checklistSvc:      cfg.ChecklistSvc,
 		transferSvc:       cfg.TransferSvc,
@@ -548,6 +577,9 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		exportPathInput:   exportPathIn,
 		importPathInput:   importPathIn,
 		batchLabelInput:   batchLabelIn,
+		goalDailyInput:    goalDailyIn,
+		goalWeeklyInput:   goalWeeklyIn,
+		goalBreakInput:    goalBreakIn,
 		help:              h,
 		keys:              DefaultKeyMap(),
 		styles:            styles,
@@ -814,6 +846,10 @@ func (m Model) visibleTaskRows() int {
 	if m.mode == modeImport {
 		// Modal box: 4 content lines + 2 border lines.
 		reserved += 6
+	}
+	if m.mode == modeFocusGoals {
+		// Modal box: 5 content lines + 2 border lines.
+		reserved += 7
 	}
 	if m.mode == modeBatchStatus || m.mode == modeBatchPriority || m.mode == modeBatchCycle || m.mode == modeBatchLabel || m.mode == modeBatchProject {
 		// Modal box: 3 content lines + 2 border lines.

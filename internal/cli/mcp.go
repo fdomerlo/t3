@@ -26,6 +26,7 @@ func newMCPCmd(rt *appRuntime) *cobra.Command {
 				Labels:     svcs.label,
 				Checklists: svcs.checklist,
 				Agenda:     svcs.agenda,
+				Goals:      svcs.goal,
 				Version:    rt.version,
 				In:       cmd.InOrStdin(),
 				Out:      cmd.OutOrStdout(),

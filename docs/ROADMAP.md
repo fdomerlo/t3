@@ -19,6 +19,11 @@ Completado en P1:
 - **Subtareas y checklists:** checklists embebidas en `task_checklists` (migración `005_task_checklists.sql`), progreso roll-up `done/total` en la tarea padre (lista TUI, `--json`, `t3_list_tasks`), CRUD completo en panel de detalle TUI (`c`, `v`, `Tab`, `x`), CLI (`t3 checklist`), MCP (`t3_checklist`) e import/export JSON y Markdown.
 - **Agenda diaria y planificación “para hoy”:** `AgendaService` con timeline cronológico real (`TimeEntry`) + tareas vencidas/planificadas/sin fecha, movimientos directos a Hoy/Mañana/sin fecha en TUI (`a`, `h`, `m`, `u`, `Ctrl+K`), CLI (`t3 agenda`, `t3 agenda plan`) y MCP (`t3_agenda`).
 - **Tareas recurrentes y hábitos:** columna `recurrence` (migración `006_task_recurrence.sql`), soporte para `daily`/`weekdays`/`weekly`/`monthly`/`Nd`/`Nw`/`Nm`, generación automática de la próxima ocurrencia al completar (`done`) clonando labels y checklist, paridad en `n` (`recur:daily`), editor TUI (`i`), `--recur` en CLI, `t3_create_task` y JSON/Markdown import/export.
+- **Mejoras de flujo y usabilidad (`v0.7.1`–`v0.7.2`):** reasignación individual y en lote entre proyectos (`m`, `Proy` en `i`, `t3 move -p`, `t3 edit -p`, `t3_move_task`), estabilización de foco/scroll ante cargas asíncronas y ticks, selección/multiselección con mouse y versión visible en header TUI.
+
+Completado en P2:
+
+- **7. Metas de tiempo y pausas:** configuración singleton en SQLite (`focus_settings`, migración `007_focus_goals.sql`), `GoalService`, configuración y seguimiento en TUI (`O`, `Ctrl+K`, barra de contexto, vista de reportes y alertas de pausa continua), CLI (`t3 goal`, `t3 goal set`, campos opcionales en `t3 status --json`) y MCP (`t3_goal`).
 
 Todo lo que sigue son capacidades **pendientes**, ordenadas por valor esperado y esfuerzo.
 
@@ -33,11 +38,6 @@ Todo lo que sigue son capacidades **pendientes**, ordenadas por valor esperado y
 - Objetivo de tiempo por proyecto/ciclo y reporte estimado vs. real acumulado.
 - Valor: salud del ciclo y planificación de capacidad (Linear + SuperProductivity).
 - Esfuerzo: medio.
-
-### 7. Metas de tiempo y pausas
-- Objetivos diarios/semanales de foco y recordatorios de descanso configurables.
-- Valor: sostenibilidad del trabajo (SuperProductivity).
-- Esfuerzo: bajo.
 
 ### 8. Integración con calendario (CalDAV)
 - Importar eventos y bloquear tiempo de foco.

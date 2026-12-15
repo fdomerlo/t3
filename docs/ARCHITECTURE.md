@@ -20,6 +20,10 @@ cmd/t3/main.go (entrypoint)
         ├── CycleService
         ├── ReportService
         ├── ReviewService
+        ├── AgendaService
+        ├── LabelService
+        ├── ChecklistService
+        ├── GoalService
         └── TransferService
             └── internal/storage/sqlite (SQLite repositories, migrations, snapshots)
                 └── internal/domain (entities, invariants, sentinel errors, repository interfaces)
@@ -27,12 +31,12 @@ cmd/t3/main.go (entrypoint)
 
 ### Package Responsibilities
 
-- **`internal/domain`**: Pure Go entities (`Project`, `Cycle`, `Task`, `TimeEntry`), status/priority enums, validation rules, sentinel errors (`ErrNotFound`, `ErrNoActiveTimer`, `ErrActiveCycleExists`, `ErrInvalidInput`, `ErrDuplicateKey`), and repository interfaces.
-- **`internal/storage/sqlite`**: Concrete SQLite implementation of all repository interfaces, XDG database path resolution (`--db` > `T3_DB_PATH` > `$XDG_DATA_HOME` > `~/.local/share`), embedded SQL migrations, and snapshot/restore primitives.
-- **`internal/service`**: Application services coordinating business logic, clock injection (`service.Clock` for deterministic UTC testing), local-timezone report slicing, daily review carry-over workflows, and JSON/Markdown export/import.
+- **`internal/domain`**: Pure Go entities (`Project`, `Cycle`, `Task`, `Label`, `ChecklistItem`, `TimeEntry`, `FocusSettings`), due-date and recurrence rules, status/priority enums, validation rules, sentinel errors (`ErrNotFound`, `ErrNoActiveTimer`, `ErrActiveCycleExists`, `ErrInvalidInput`, `ErrDuplicateKey`), and repository interfaces.
+- **`internal/storage/sqlite`**: Concrete SQLite implementation of all repository interfaces, XDG database path resolution (`--db` > `T3_DB_PATH` > `$XDG_DATA_HOME` > `~/.local/share`), 7 embedded SQL migrations (`001_init.sql` through `007_focus_goals.sql`), and snapshot/restore primitives.
+- **`internal/service`**: Application services coordinating business logic, clock injection (`service.Clock` for deterministic UTC testing), local-timezone report slicing, daily review & agenda planning, recurring occurrence spawning, focus goals & progress calculation, and JSON/Markdown export/import.
 - **`internal/cli`**: Thin Cobra adapters translating flags and arguments into service calls, formatting tables or clean JSON payloads (`--json`).
-- **`internal/tui`**: Interactive Elm-architecture terminal UI using `bubbletea`, `bubbles` (`viewport`, `textinput`, `help`), and `lipgloss`, with a custom semantic-colored task table renderer, split-view pane focus, inline quick-capture token parsing, and Pomodoro notifications. Leaving the TUI does not stop active timers in SQLite.
-- **`internal/mcp`**: Stdlib-only Model Context Protocol server over `stdin`/`stdout` (`encoding/json` + `bufio.Scanner`), exposing tool calls backed directly by `ProjectService`, `CycleService`, `TaskService`, and `TimerService`.
+- **`internal/tui`**: Interactive Elm-architecture terminal UI using `bubbletea`, `bubbles` (`viewport`, `textinput`, `help`), and `lipgloss`, with a custom semantic-colored task table renderer, split-view pane focus, mouse row selection/wheel scrolling, inline quick-capture token parsing, Pomodoro/break notifications, and adaptive tick scheduling. Leaving the TUI does not stop active timers in SQLite.
+- **`internal/mcp`**: Stdlib-only Model Context Protocol server over `stdin`/`stdout` (`encoding/json` + `bufio.Scanner`), exposing 10 tool adapters (`t3_list_projects`, `t3_list_tasks`, `t3_create_task`, `t3_update_task_status`, `t3_move_task`, `t3_list_labels`, `t3_checklist`, `t3_agenda`, `t3_goal`, `t3_timer`) backed directly by the application services.
 
 ## Key Design Decisions
 

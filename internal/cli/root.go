@@ -42,6 +42,7 @@ type runtimeServices struct {
 	report   *service.ReportService
 	review    *service.ReviewService
 	agenda    *service.AgendaService
+	goal      *service.GoalService
 	transfer  *service.TransferService
 	label     *service.LabelService
 	checklist *service.ChecklistService
@@ -75,6 +76,12 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		service.WithAgendaClock(r.clock),
 		service.WithAgendaLocation(r.location),
 	)
+	goalSvc := service.NewGoalService(
+		store,
+		reportSvc,
+		service.WithGoalClock(r.clock),
+		service.WithGoalLocation(r.location),
+	)
 
 	svcs := runtimeServices{
 		task: service.NewTaskService(
@@ -91,6 +98,7 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		report:   reportSvc,
 		review:   reviewSvc,
 		agenda:   agendaSvc,
+		goal:     goalSvc,
 		transfer:  service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store)),
 		label:     service.NewLabelService(store),
 		checklist: service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
@@ -147,6 +155,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 				ReportSvc:        svcs.report,
 				ReviewSvc:        svcs.review,
 				AgendaSvc:        svcs.agenda,
+				GoalSvc:          svcs.goal,
 				LabelSvc:         svcs.label,
 				ChecklistSvc:     svcs.checklist,
 				TransferSvc:      svcs.transfer,
@@ -200,6 +209,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newReportCmd(rt),
 		newReviewCmd(rt),
 		newAgendaCmd(rt),
+		newGoalCmd(rt),
 		newExportCmd(rt),
 		newImportCmd(rt),
 		newSnapshotCmd(rt),

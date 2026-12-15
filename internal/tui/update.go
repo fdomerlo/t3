@@ -29,6 +29,7 @@ type dataLoadedMsg struct {
 	tasks           []domain.Task
 	active          service.TimerStatus
 	totals          map[int64]time.Duration
+	focusProgress   service.FocusProgress
 	detailTaskID    int64
 	detailEntries   []domain.TimeEntry
 	detailChecklist []domain.ChecklistItem
@@ -263,6 +264,14 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 			return dataLoadedMsg{err: err}
 		}
 
+		var focusProg service.FocusProgress
+		if m.goalSvc != nil {
+			focusProg, err = m.goalSvc.Progress(m.ctx, m.location)
+			if err != nil {
+				return dataLoadedMsg{err: err}
+			}
+		}
+
 		var entries []domain.TimeEntry
 		var checklist []domain.ChecklistItem
 		if detailID > 0 {
@@ -286,6 +295,7 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 			tasks:           tasks,
 			active:          active,
 			totals:          totals,
+			focusProgress:   focusProg,
 			detailTaskID:    detailID,
 			detailEntries:   entries,
 			detailChecklist: checklist,
@@ -598,6 +608,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.activeCycle = msg.activeCycle
 		m.allTasks = msg.tasks
 		m.activeTimer = msg.active
+		m.focusProgress = msg.focusProgress
 		m.now = msg.loadedAt
 		m.lastActivity = msg.loadedAt
 		if m.pomodoroLastTick.IsZero() {
@@ -729,6 +740,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateBatchLabelMode(msg)
 		case modeBatchProject:
 			return m.updateBatchProjectMode(msg)
+		case modeFocusGoals:
+			return m.updateFocusGoalsMode(msg)
 		default:
 			if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
 				return m.updateDetailBrowseMode(msg)
@@ -1765,6 +1778,11 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 
+	case key.Matches(msg, m.keys.FocusGoals):
+		m.startFocusGoalsForm()
+		m.syncWidgets()
+		return m, nil
+
 	case key.Matches(msg, m.keys.DailyReview):
 		m.reviewOpen = true
 		m.reviewViewport.GotoTop()
@@ -1855,6 +1873,11 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.TogglePomodoro):
 		m.togglePomodoro()
+		m.syncWidgets()
+		return m, nil
+
+	case key.Matches(msg, m.keys.FocusGoals):
+		m.startFocusGoalsForm()
 		m.syncWidgets()
 		return m, nil
 
@@ -2309,6 +2332,8 @@ func (m Model) handleTick(t time.Time) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	breakAlert := m.checkBreakReminder()
+
 	if m.detailOpen && (feedbackCleared || (m.activeTimer.Active && m.activeTimer.Task != nil && m.activeTimer.Task.ID == m.detailTaskID)) {
 		m.syncDetailViewport(false)
 	}
@@ -2323,8 +2348,21 @@ func (m Model) handleTick(t time.Time) (tea.Model, tea.Cmd) {
 	}
 
 	nextTick := m.scheduleTickCmd()
-	if alert != nil {
-		return m, tea.Batch(nextTick, alert)
+	var cmds []tea.Cmd
+	if nextTick != nil {
+		cmds = append(cmds, nextTick)
 	}
-	return m, nextTick
+	if alert != nil {
+		cmds = append(cmds, alert)
+	}
+	if breakAlert != nil {
+		cmds = append(cmds, breakAlert)
+	}
+	if len(cmds) == 0 {
+		return m, nil
+	}
+	if len(cmds) == 1 {
+		return m, cmds[0]
+	}
+	return m, tea.Batch(cmds...)
 }
