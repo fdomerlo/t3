@@ -67,12 +67,20 @@ func (m Model) View() string {
 		msg := fmt.Sprintf("¿Eliminar tarea %s? (y/Enter confirmar, n/Esc cancelar)", m.deletingTaskCode)
 		sections = append(sections, m.styles.FeedbackErr.Render(truncateText(msg, w)))
 	}
+	if m.mode == modeExport {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderExportForm(maxInt(w-6, 16))))
+	}
+	if m.mode == modeImport {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderImportForm(maxInt(w-6, 16))))
+	}
 
 	sections = append(sections, m.styles.Divider.Render(strings.Repeat("─", w)))
 
 	switch {
 	case m.reviewOpen:
 		sections = append(sections, m.renderDailyReview(w))
+	case m.reportOpen:
+		sections = append(sections, m.renderReportsView(w))
 	case m.isSplitView():
 		leftW, rightW := m.splitWidths()
 		leftPane := lipgloss.NewStyle().Width(leftW).MaxWidth(leftW).Render(m.renderTable(leftW))

@@ -349,7 +349,7 @@ func (s *Server) handleCreateTask(ctx context.Context, rawArgs json.RawMessage) 
 		projectKey = domain.DefaultProjectKey
 	}
 
-	due, err := domain.ParseDueDate(args.Due, time.Now().UTC(), time.Local)
+	due, err := domain.ParseDueDate(args.Due, s.clock().UTC(), s.location)
 	if err != nil {
 		return nil, err
 	}

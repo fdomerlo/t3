@@ -24,9 +24,9 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 
 	srcProjSvc := service.NewProjectService(srcStore, service.WithProjectClock(clock))
 	srcCycleSvc := service.NewCycleService(srcStore, srcStore, service.WithCycleClock(clock))
-	srcTaskSvc := service.NewTaskService(srcStore, srcStore, srcStore, service.WithTaskClock(clock), service.WithCycleRepository(srcStore))
+	srcTaskSvc := service.NewTaskService(srcStore, srcStore, srcStore, service.WithTaskClock(clock), service.WithCycleRepository(srcStore), service.WithLabelRepository(srcStore))
 	srcTimerSvc := service.NewTimerService(srcStore, srcStore, service.WithTimerClock(clock))
-	srcTransfer := service.NewTransferService(srcStore, srcStore, srcStore, srcStore, service.WithTransferClock(clock))
+	srcTransfer := service.NewTransferService(srcStore, srcStore, srcStore, srcStore, service.WithTransferClock(clock), service.WithTransferLabelRepository(srcStore))
 
 	if _, err := srcProjSvc.Create(ctx, "OPS", "Operations"); err != nil {
 		t.Fatalf("create OPS: %v", err)
@@ -40,6 +40,7 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create Sprint 1: %v", err)
 	}
+	dueOPS1 := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	ops1, err := srcTaskSvc.CreateTask(ctx, service.CreateTaskInput{
 		ProjectKey:      "OPS",
 		Title:           "Configure backups",
@@ -48,6 +49,8 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 		Priority:        domain.PriorityHigh,
 		EstimateMinutes: 90,
 		CycleID:         &sprint1.ID,
+		DueDate:         &dueOPS1,
+		Labels:          []string{"infra", "backup"},
 	})
 	if err != nil {
 		t.Fatalf("create OPS-1: %v", err)
@@ -78,6 +81,8 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 	if !strings.Contains(mdStr, "## Project: OPS — Operations") ||
 		!strings.Contains(mdStr, "**OPS-1** Configure backups") ||
 		!strings.Contains(mdStr, "`[priority:high]`") ||
+		!strings.Contains(mdStr, "`[due:2026-12-20]`") ||
+		!strings.Contains(mdStr, "`[labels:backup,infra]`") ||
 		!strings.Contains(mdStr, "- [x] **CORE-1** Write docs") {
 		t.Fatalf("unexpected exported markdown:\n%s", mdStr)
 	}
@@ -105,7 +110,8 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get imported OPS-1: %v", err)
 	}
-	if gotOPS1.Title != "Configure backups" || !strings.Contains(gotOPS1.Description, "off-site sync") || gotOPS1.EstimateMinutes != 90 || gotOPS1.Priority != domain.PriorityHigh {
+	if gotOPS1.Title != "Configure backups" || !strings.Contains(gotOPS1.Description, "off-site sync") || gotOPS1.EstimateMinutes != 90 || gotOPS1.Priority != domain.PriorityHigh ||
+		domain.FormatDueDate(gotOPS1.DueDate) != "2026-12-20" || len(gotOPS1.Labels) != 2 || gotOPS1.Labels[0] != "backup" || gotOPS1.Labels[1] != "infra" {
 		t.Fatalf("unexpected imported OPS-1 fields: %+v", gotOPS1)
 	}
 	entries, err := dstStore.ListTimeEntriesByTask(ctx, gotOPS1.ID)
@@ -130,7 +136,7 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 	freehandMD := `
 ## Project: OPS — Operations
 
-- [ ] **OPS-1** Configure backups v2 ` + "`[status:done]` `[priority:urgent]` `[estimate:2h]`" + `
+- [ ] **OPS-1** Configure backups v2 ` + "`[status:done]` `[priority:urgent]` `[estimate:2h]` `[due:2026-12-25]` `[labels:ops,critical]`" + `
   Updated via Markdown
 - [ ] New checklist item from meeting notes
 - [x] Finished checklist item
@@ -147,7 +153,8 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 		t.Fatalf("unexpected freehand MD outcome: %+v", res3)
 	}
 	updatedOPS1, _ := dstStore.GetTaskByCode(ctx, "OPS-1")
-	if updatedOPS1.Title != "Configure backups v2" || updatedOPS1.Status != domain.StatusDone || updatedOPS1.Priority != domain.PriorityUrgent || updatedOPS1.EstimateMinutes != 120 {
+	if updatedOPS1.Title != "Configure backups v2" || updatedOPS1.Status != domain.StatusDone || updatedOPS1.Priority != domain.PriorityUrgent || updatedOPS1.EstimateMinutes != 120 ||
+		domain.FormatDueDate(updatedOPS1.DueDate) != "2026-12-25" || len(updatedOPS1.Labels) != 2 || updatedOPS1.Labels[0] != "critical" || updatedOPS1.Labels[1] != "ops" {
 		t.Fatalf("unexpected OPS-1 after update conflict: %+v", updatedOPS1)
 	}
 

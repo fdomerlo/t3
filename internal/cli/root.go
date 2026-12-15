@@ -73,7 +73,7 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		cycle:    service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
 		report:   reportSvc,
 		review:   reviewSvc,
-		transfer: service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock)),
+		transfer: service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store)),
 		label:    service.NewLabelService(store),
 	}
 	return svcs, store.Close, nil
@@ -128,6 +128,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 				ReportSvc:        svcs.report,
 				ReviewSvc:        svcs.review,
 				LabelSvc:         svcs.label,
+				TransferSvc:      svcs.transfer,
 				PomodoroDuration: rt.pomodoroDur,
 				BreakDuration:    rt.breakDur,
 				Clock:            rt.clock,

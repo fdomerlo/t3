@@ -412,6 +412,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.entryNoteInput.Width = detailInputW
 		m.cycleNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.projectNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
+		m.exportPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
+		m.importPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.adjustScroll()
 		m.syncWidgets()
 		if m.detailOpen {
@@ -500,6 +502,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncReviewViewport(false)
 		return m, nil
 
+	case reportLoadedMsg:
+		if msg.err != nil {
+			m.reportOpen = false
+			m.setFeedback(msg.err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.reportData = msg.report
+		if msg.period != "" {
+			m.reportPeriod = msg.period
+		}
+		m.reportViewport.GotoTop()
+		m.syncReportViewport()
+		return m, nil
+
+	case transferDoneMsg:
+		if msg.err != nil {
+			m.setFeedback(msg.err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		if msg.reload {
+			return m, m.loadDataCmd(0, msg.feedback)
+		}
+		if msg.feedback != "" {
+			m.setFeedback(msg.feedback, false)
+		}
+		m.syncWidgets()
+		return m, nil
+
 	case pomodoroAlertMsg:
 		return m, nil
 
@@ -578,6 +610,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.reviewOpen {
 			return m.updateDailyReviewMode(msg)
 		}
+		if m.reportOpen {
+			return m.updateReportsMode(msg)
+		}
 
 		switch m.mode {
 		case modeNewTask:
@@ -602,6 +637,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateSaveViewMode(msg)
 		case modeIdlePrompt:
 			return m.updateIdlePromptMode(msg)
+		case modeExport:
+			return m.updateExportMode(msg)
+		case modeImport:
+			return m.updateImportMode(msg)
 		default:
 			if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
 				return m.updateDetailBrowseMode(msg)
@@ -1465,6 +1504,9 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.syncReviewViewport(false)
 		return m, m.loadDailyReviewCmd()
 
+	case key.Matches(msg, m.keys.Reports):
+		return m, m.openReports("")
+
 	case key.Matches(msg, m.keys.CycleStatus):
 		return m, m.cycleStatusCmd(task)
 
@@ -1541,6 +1583,9 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.reviewViewport.GotoTop()
 		m.syncReviewViewport(false)
 		return m, m.loadDailyReviewCmd()
+
+	case key.Matches(msg, m.keys.Reports):
+		return m, m.openReports("")
 
 	case key.Matches(msg, m.keys.OpenDetail):
 		task, ok := m.SelectedTask()

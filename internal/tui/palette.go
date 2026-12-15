@@ -26,6 +26,9 @@ const (
 	paletteActionProject     = "filter-project"
 	paletteActionCycle       = "filter-cycle"
 	paletteActionReview      = "daily-review"
+	paletteActionReports     = "reports"
+	paletteActionExport      = "export-tasks"
+	paletteActionImport      = "import-tasks"
 	paletteActionPomodoro    = "pomodoro"
 	paletteActionNewCycle    = "new-cycle"
 	paletteActionNewProject  = "new-project"
@@ -66,6 +69,9 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Filtrar por proyecto", Hint: "P", Action: paletteActionProject},
 		{Title: "Alternar ciclo activo", Hint: "c", Action: paletteActionCycle},
 		{Title: "Resumen diario", Hint: "r", Action: paletteActionReview},
+		{Title: "Reportes de tiempo", Hint: "T", Action: paletteActionReports},
+		{Title: "Exportar tareas (JSON / MD)", Hint: "export", Action: paletteActionExport},
+		{Title: "Importar tareas (JSON / MD)", Hint: "import", Action: paletteActionImport},
 		{Title: "Pomodoro", Hint: "o", Action: paletteActionPomodoro},
 		{Title: "Nuevo ciclo", Hint: "C", Action: paletteActionNewCycle},
 		{Title: "Nuevo proyecto", Hint: "N", Action: paletteActionNewProject},
@@ -168,6 +174,16 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.reviewViewport.GotoTop()
 		m.syncReviewViewport(false)
 		return m, m.loadDailyReviewCmd()
+	case paletteActionReports:
+		return m, m.openReports("")
+	case paletteActionExport:
+		m.startExportForm()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionImport:
+		m.startImportForm()
+		m.syncWidgets()
+		return m, nil
 	case paletteActionPomodoro:
 		m.togglePomodoro()
 		m.syncWidgets()

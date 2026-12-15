@@ -1,0 +1,536 @@
+package tui
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/key"
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/tui-task-traker/internal/service"
+)
+
+type reportLoadedMsg struct {
+	report *service.Report
+	period string
+	err    error
+}
+
+type transferDoneMsg struct {
+	feedback string
+	reload   bool
+	err      error
+}
+
+func (m Model) loadReportCmd(period string) tea.Cmd {
+	if period == "" {
+		period = service.PeriodToday
+	}
+	projectKey := m.selectedProjectKey
+	var cycleID *int64
+	if m.filterActiveCycle && m.activeCycle != nil {
+		id := m.activeCycle.ID
+		cycleID = &id
+	}
+	loc := m.location
+	return func() tea.Msg {
+		if m.reportSvc == nil {
+			return reportLoadedMsg{err: fmt.Errorf("report service not configured")}
+		}
+		rep, err := m.reportSvc.Generate(m.ctx, service.ReportInput{
+			Period:     period,
+			ProjectKey: projectKey,
+			CycleID:    cycleID,
+			Location:   loc,
+		})
+		if err != nil {
+			return reportLoadedMsg{err: err}
+		}
+		return reportLoadedMsg{report: &rep, period: period}
+	}
+}
+
+func (m *Model) openReports(period string) tea.Cmd {
+	if period == "" {
+		period = m.reportPeriod
+	}
+	if period == "" {
+		period = service.PeriodToday
+	}
+	m.reportOpen = true
+	m.reportPeriod = period
+	m.reportViewport.GotoTop()
+	m.syncReportViewport()
+	return m.loadReportCmd(period)
+}
+
+func (m *Model) syncReportViewport() {
+	boxW := maxInt(m.effectiveWidth()-2, 24)
+	innerW := maxInt(boxW-2, 20)
+	m.reportViewport.Width = innerW
+	m.reportViewport.Height = m.viewportBodyHeight()
+	m.reportViewport.SetContent(m.renderReportsContent(innerW))
+}
+
+func (m Model) updateReportsMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case key.Matches(msg, m.keys.Quit):
+		return m, tea.Quit
+	case key.Matches(msg, m.keys.Help):
+		m.showFullHelp = !m.showFullHelp
+		m.help.ShowAll = m.showFullHelp
+		m.syncReportViewport()
+		return m, nil
+	case key.Matches(msg, m.keys.Clear), key.Matches(msg, m.keys.Reports):
+		m.reportOpen = false
+		m.reportData = nil
+		m.syncWidgets()
+		return m, nil
+	case key.Matches(msg, m.keys.Down):
+		m.reportViewport.LineDown(1)
+		return m, nil
+	case key.Matches(msg, m.keys.Up):
+		m.reportViewport.LineUp(1)
+		return m, nil
+	case key.Matches(msg, m.keys.PageDown):
+		m.reportViewport.HalfViewDown()
+		return m, nil
+	case key.Matches(msg, m.keys.PageUp):
+		m.reportViewport.HalfViewUp()
+		return m, nil
+	case key.Matches(msg, m.keys.Top):
+		m.reportViewport.GotoTop()
+		return m, nil
+	case key.Matches(msg, m.keys.Bottom):
+		m.reportViewport.GotoBottom()
+		return m, nil
+	}
+
+	switch msg.String() {
+	case "1":
+		return m, m.openReports(service.PeriodToday)
+	case "2":
+		return m, m.openReports(service.PeriodYesterday)
+	case "3":
+		return m, m.openReports(service.PeriodWeek)
+	case "left", "h":
+		return m, m.openReports(stepReportPeriod(m.reportPeriod, -1))
+	case "right", "l", "tab":
+		return m, m.openReports(stepReportPeriod(m.reportPeriod, 1))
+	}
+	return m, nil
+}
+
+func stepReportPeriod(cur string, step int) string {
+	periods := []string{service.PeriodToday, service.PeriodYesterday, service.PeriodWeek}
+	idx := 0
+	for i, p := range periods {
+		if p == cur {
+			idx = i
+			break
+		}
+	}
+	next := (idx + step + len(periods)) % len(periods)
+	return periods[next]
+}
+
+func (m Model) renderReportsView(w int) string {
+	boxW := maxInt(w-2, 24)
+	innerW := maxInt(boxW-2, 20)
+
+	hint := "1 Hoy · 2 Ayer · 3 Semana · ←/→ cambiar período · ↑↓ scroll · Esc volver"
+	if m.reportViewport.TotalLineCount() > m.reportViewport.VisibleLineCount() {
+		hint = fmt.Sprintf("%3.0f%% · %s", m.reportViewport.ScrollPercent()*100, hint)
+	}
+
+	body := m.reportViewport.View() + "\n" +
+		m.styles.Divider.Render(strings.Repeat("─", innerW)) + "\n" +
+		m.styles.ModalHint.Render(truncateText(hint, innerW))
+
+	return m.styles.DetailBox.BorderForeground(m.styles.ModalTitle.GetForeground()).Width(boxW).Render(body)
+}
+
+func (m Model) renderReportsContent(innerW int) string {
+	var lines []string
+
+	periodTab := func(keyLabel, period, title string) string {
+		label := fmt.Sprintf("[%s] %s", keyLabel, title)
+		if m.reportPeriod == period {
+			return m.styles.TabActive.Render(label)
+		}
+		return m.styles.TabInactive.Render(label)
+	}
+	tabsLine := strings.Join([]string{
+		periodTab("1", service.PeriodToday, "Hoy"),
+		periodTab("2", service.PeriodYesterday, "Ayer"),
+		periodTab("3", service.PeriodWeek, "Semana"),
+	}, " ")
+	lines = append(lines, tabsLine)
+
+	if m.reportData == nil {
+		lines = append(lines, m.styles.EmptyState.Render("Generando reporte..."))
+		return strings.Join(lines, "\n")
+	}
+
+	rep := m.reportData
+	loc := rep.Location
+	if loc == nil {
+		loc = m.location
+	}
+	fromLabel := rep.From.In(loc).Format(time.DateOnly)
+	toLabel := rep.To.AddDate(0, 0, -1).In(loc).Format(time.DateOnly)
+
+	scope := "Todos los proyectos"
+	if m.selectedProjectKey != "" {
+		scope = "Proyecto: " + m.selectedProjectKey
+	}
+	if m.filterActiveCycle && m.activeCycle != nil {
+		scope += " · Ciclo: " + m.activeCycle.Name
+	}
+
+	lines = append(lines, m.styles.SectionTitle.Render(truncateText(fmt.Sprintf("Reporte (%s): %s .. %s", rep.Period, fromLabel, toLabel), innerW)))
+	lines = append(lines, m.styles.Muted.Render(truncateText(fmt.Sprintf("%s · Zona: %s", scope, loc.String()), innerW)))
+	lines = append(lines, truncateText(
+		fmt.Sprintf("Tiempo total: %s  ·  Completadas: %d  ·  Proyectos: %d", formatHMS(rep.TotalDuration), len(rep.CompletedTasks), len(rep.ByProject)),
+		innerW,
+	))
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+	lines = append(lines, m.styles.SectionTitle.Render("Desglose por proyecto"))
+	if len(rep.ByProject) == 0 {
+		lines = append(lines, m.styles.EmptyState.Render("Sin registros de tiempo en este período."))
+	} else {
+		for _, p := range rep.ByProject {
+			row := fmt.Sprintf("  %s (%s): %s · %d tarea(s)", p.ProjectKey, p.ProjectName, formatHMS(p.Duration), p.TaskCount)
+			lines = append(lines, truncateText(row, innerW))
+		}
+	}
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+	lines = append(lines, m.styles.SectionTitle.Render("Tareas trabajadas (Estimado vs Real)"))
+	if len(rep.ByTask) == 0 {
+		lines = append(lines, m.styles.EmptyState.Render("Sin sesiones registradas en este período."))
+	} else {
+		for _, bt := range rep.ByTask {
+			est := formatEstimate(bt.EstimateMinutes)
+			comp := "-"
+			if bt.HasEstimate {
+				comp = fmt.Sprintf("%.0f%%", bt.CompliancePercent)
+			}
+			row := fmt.Sprintf("  %s  est:%s  real:%s (%s)  %s", bt.Task.Code, est, formatHMS(bt.Duration), comp, bt.Task.Title)
+			rendered := truncateText(row, innerW)
+			if bt.HasEstimate && bt.CompliancePercent > 100 {
+				rendered = m.styles.StatusOverEst.Render(rendered)
+			}
+			lines = append(lines, rendered)
+		}
+	}
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+	lines = append(lines, m.styles.SectionTitle.Render(fmt.Sprintf("Tareas completadas (%d)", len(rep.CompletedTasks))))
+	if len(rep.CompletedTasks) == 0 {
+		lines = append(lines, m.styles.EmptyState.Render("Ninguna tarea completada en este período."))
+	} else {
+		for _, t := range rep.CompletedTasks {
+			lines = append(lines, truncateText(fmt.Sprintf("  ✓ %s — %s", t.Code, t.Title), innerW))
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) startExportForm() {
+	m.mode = modeExport
+	m.exportFieldIdx = 0
+	if m.exportFormat == "" {
+		m.exportFormat = service.FormatJSON
+	}
+	if strings.TrimSpace(m.exportPathInput.Value()) == "" {
+		m.exportPathInput.SetValue(defaultExportPath(m.exportFormat))
+	}
+	m.exportPathInput.CursorEnd()
+	m.focusExportField(0)
+}
+
+func defaultExportPath(format service.TransferFormat) string {
+	if format == service.FormatMarkdown {
+		return "t3-export.md"
+	}
+	return "t3-export.json"
+}
+
+func (m *Model) focusExportField(idx int) {
+	m.exportFieldIdx = idx
+	if idx == 1 {
+		m.exportPathInput.Focus()
+	} else {
+		m.exportPathInput.Blur()
+	}
+}
+
+func (m Model) updateExportMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.focusExportField(-1)
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyTab, tea.KeyDown:
+		m.focusExportField((m.exportFieldIdx + 1) % 3)
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyShiftTab, tea.KeyUp:
+		m.focusExportField((m.exportFieldIdx + 2) % 3)
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyLeft, tea.KeyRight, tea.KeySpace:
+		switch m.exportFieldIdx {
+		case 0:
+			prevDefault := defaultExportPath(m.exportFormat)
+			if m.exportFormat == service.FormatJSON {
+				m.exportFormat = service.FormatMarkdown
+			} else {
+				m.exportFormat = service.FormatJSON
+			}
+			curPath := strings.TrimSpace(m.exportPathInput.Value())
+			if curPath == "" || curPath == prevDefault {
+				m.exportPathInput.SetValue(defaultExportPath(m.exportFormat))
+				m.exportPathInput.CursorEnd()
+			}
+			m.syncWidgets()
+			return m, nil
+		case 2:
+			m.exportOnlyFiltered = !m.exportOnlyFiltered
+			m.syncWidgets()
+			return m, nil
+		}
+	case tea.KeyEnter:
+		outPath := strings.TrimSpace(m.exportPathInput.Value())
+		if outPath == "" {
+			m.setFeedback("Indicá una ruta de destino", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		format := m.exportFormat
+		onlyFiltered := m.exportOnlyFiltered
+		m.mode = modeNormal
+		m.focusExportField(-1)
+		m.syncWidgets()
+		return m, m.exportTasksCmd(format, outPath, onlyFiltered)
+	}
+
+	if m.exportFieldIdx == 1 {
+		var cmd tea.Cmd
+		m.exportPathInput, cmd = m.exportPathInput.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m Model) renderExportForm(innerW int) string {
+	field := func(idx int, label, val string) string {
+		prefix := "  "
+		if m.exportFieldIdx == idx {
+			prefix = "▶ "
+		}
+		return truncateText(fmt.Sprintf("%s%s: %s", prefix, label, val), innerW)
+	}
+	scopeLabel := "Todas las tareas"
+	if m.exportOnlyFiltered {
+		scopeLabel = "Contexto actual (proyecto/ciclo)"
+	}
+	lines := []string{
+		m.styles.ModalTitle.Render("Exportar tareas"),
+		field(0, "Formato", string(m.exportFormat)+"  (←/→ cambiar)"),
+		field(1, "Archivo", m.exportPathInput.View()),
+		field(2, "Alcance", scopeLabel+"  (←/→)"),
+		m.styles.ModalHint.Render(truncateText("Tab/↑↓ mover · Enter exportar · Esc cancelar", innerW)),
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) exportTasksCmd(format service.TransferFormat, outPath string, onlyFiltered bool) tea.Cmd {
+	input := service.ExportInput{Format: format}
+	if onlyFiltered {
+		input.ProjectKey = m.selectedProjectKey
+		if m.filterActiveCycle && m.activeCycle != nil {
+			id := m.activeCycle.ID
+			input.CycleID = &id
+		}
+		if m.filterMode == FilterBacklog {
+			st := domain.StatusBacklog
+			input.Status = &st
+		}
+	}
+	return func() tea.Msg {
+		if m.transferSvc == nil {
+			return transferDoneMsg{err: fmt.Errorf("transfer service not configured")}
+		}
+		bundle, payload, err := m.transferSvc.Export(m.ctx, input)
+		if err != nil {
+			return transferDoneMsg{err: err}
+		}
+		if parent := filepath.Dir(outPath); parent != "" && parent != "." {
+			if err := os.MkdirAll(parent, 0o755); err != nil {
+				return transferDoneMsg{err: fmt.Errorf("create export directory: %w", err)}
+			}
+		}
+		if err := os.WriteFile(outPath, payload, 0o644); err != nil {
+			return transferDoneMsg{err: fmt.Errorf("write export file: %w", err)}
+		}
+		return transferDoneMsg{
+			feedback: fmt.Sprintf("Exportadas %d tareas (%s) → %s", len(bundle.Tasks), format, outPath),
+		}
+	}
+}
+
+func (m *Model) startImportForm() {
+	m.mode = modeImport
+	m.importFieldIdx = 0
+	if m.importConflict == "" {
+		m.importConflict = service.ConflictSkip
+	}
+	m.importPathInput.CursorEnd()
+	m.focusImportField(0)
+}
+
+func (m *Model) focusImportField(idx int) {
+	m.importFieldIdx = idx
+	if idx == 0 {
+		m.importPathInput.Focus()
+	} else {
+		m.importPathInput.Blur()
+	}
+}
+
+func stepConflictStrategy(cur service.ConflictStrategy, step int) service.ConflictStrategy {
+	all := []service.ConflictStrategy{service.ConflictSkip, service.ConflictUpdate, service.ConflictNew}
+	idx := 0
+	for i, s := range all {
+		if s == cur {
+			idx = i
+			break
+		}
+	}
+	next := (idx + step + len(all)) % len(all)
+	return all[next]
+}
+
+func (m Model) updateImportMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.focusImportField(-1)
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyTab, tea.KeyDown:
+		m.focusImportField((m.importFieldIdx + 1) % 2)
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyShiftTab, tea.KeyUp:
+		m.focusImportField((m.importFieldIdx + 1) % 2)
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyLeft:
+		if m.importFieldIdx == 1 {
+			m.importConflict = stepConflictStrategy(m.importConflict, -1)
+			m.syncWidgets()
+			return m, nil
+		}
+	case tea.KeyRight, tea.KeySpace:
+		if m.importFieldIdx == 1 {
+			m.importConflict = stepConflictStrategy(m.importConflict, 1)
+			m.syncWidgets()
+			return m, nil
+		}
+	case tea.KeyEnter:
+		srcPath := strings.TrimSpace(m.importPathInput.Value())
+		if srcPath == "" {
+			m.setFeedback("Indicá la ruta del archivo a importar", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		strategy := m.importConflict
+		m.mode = modeNormal
+		m.focusImportField(-1)
+		m.syncWidgets()
+		return m, m.importTasksCmd(srcPath, strategy)
+	}
+
+	if m.importFieldIdx == 0 {
+		var cmd tea.Cmd
+		m.importPathInput, cmd = m.importPathInput.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m Model) renderImportForm(innerW int) string {
+	field := func(idx int, label, val string) string {
+		prefix := "  "
+		if m.importFieldIdx == idx {
+			prefix = "▶ "
+		}
+		return truncateText(fmt.Sprintf("%s%s: %s", prefix, label, val), innerW)
+	}
+	lines := []string{
+		m.styles.ModalTitle.Render("Importar tareas (JSON / Markdown)"),
+		field(0, "Archivo   ", m.importPathInput.View()),
+		field(1, "Conflictos", string(m.importConflict)+"  (←/→ skip|update|new)"),
+		m.styles.ModalHint.Render(truncateText("Tab/↑↓ mover · Enter importar · Esc cancelar", innerW)),
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) importTasksCmd(srcPath string, strategy service.ConflictStrategy) tea.Cmd {
+	defaultProj := m.selectedProjectKey
+	return func() tea.Msg {
+		if m.transferSvc == nil {
+			return transferDoneMsg{err: fmt.Errorf("transfer service not configured")}
+		}
+		data, err := os.ReadFile(srcPath)
+		if err != nil {
+			return transferDoneMsg{err: fmt.Errorf("read import file %q: %w", srcPath, err)}
+		}
+		format := detectTransferFormat(srcPath, data)
+		out, err := m.transferSvc.Import(m.ctx, service.ImportInput{
+			Format:            format,
+			Data:              data,
+			DefaultProjectKey: defaultProj,
+			OnConflict:        strategy,
+		})
+		if err != nil {
+			return transferDoneMsg{err: err}
+		}
+		return transferDoneMsg{
+			reload: true,
+			feedback: fmt.Sprintf(
+				"Importado (%s): +%d tareas, %d act., %d omit., +%d logs",
+				out.Format,
+				out.TasksCreated,
+				out.TasksUpdated,
+				out.TasksSkipped,
+				out.TimeEntriesCreated,
+			),
+		}
+	}
+}
+
+func detectTransferFormat(srcPath string, data []byte) service.TransferFormat {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(srcPath))) {
+	case ".md", ".markdown":
+		return service.FormatMarkdown
+	case ".json":
+		return service.FormatJSON
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+		return service.FormatJSON
+	}
+	return service.FormatMarkdown
+}

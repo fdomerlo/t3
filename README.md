@@ -168,7 +168,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `c` | Toggle active cycle filter |
 | `f` | Cycle due filter (`Todas` → `Hoy` → `Próximas` → `Vencidas`) |
 | `L` | Cycle label filter |
-| `Ctrl+K` | Open the command palette (actions + saved views) |
+| `Ctrl+K` | Open the command palette (actions, reports, export/import, and saved views) |
 | `/` | Search by code, title, or status |
 | `n` | Create a new task inline (supports `@PROJ`, `!priority`, `~estimate`, `#status`, `due:DATE`, `label:x` / `+tag` tokens) |
 | `C` | Create a new cycle (name, dates, activate, and close/migrate the active cycle) |
@@ -183,6 +183,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `d` | Mark task as `done` (stops active timer if running) |
 | `o` | Toggle Pomodoro focus/break mode |
 | `r` | Open Daily Review modal |
+| `T` | Open Time Reports view (`Hoy`, `Ayer`, `Semana`) |
 | `Esc` | Clear active search or close open panel |
 | `?` | Toggle full keybinding help |
 | `q` / `Ctrl+C` | Quit TUI (active timer keeps running in SQLite) |
@@ -202,6 +203,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | Daily Review (`r`) | `Space` / `Enter` / `a` | Cycle carry-over action (`carry_over`, `backlog`, `done`, `keep`) |
 | Daily Review (`r`) | `d` / `b` | Mark `done` / defer to `backlog` |
 | Daily Review (`r`) | `c` | Close workday (stops timer unless configured, applies actions) |
+| Reports (`T`) | `1` / `2` / `3`, `←` / `→` | Switch period (`Hoy` / `Ayer` / `Semana`), `Esc` to close |
 
 ---
 

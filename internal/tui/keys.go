@@ -32,6 +32,7 @@ type KeyMap struct {
 	ToggleTimer    key.Binding
 	TogglePomodoro key.Binding
 	DailyReview    key.Binding
+	Reports        key.Binding
 	NewTask        key.Binding
 	NewCycle       key.Binding
 	NewProject     key.Binding
@@ -156,6 +157,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("r"),
 			key.WithHelp("r", "resumen"),
 		),
+		Reports: key.NewBinding(
+			key.WithKeys("T"),
+			key.WithHelp("T", "reportes"),
+		),
 		NewTask: key.NewBinding(
 			key.WithKeys("n"),
 			key.WithHelp("n", "nueva tarea"),
@@ -274,6 +279,14 @@ func (m Model) activeHelpMap() help.KeyMap {
 			short: []key.Binding{k.Up, k.Down, k.OpenDetail, k.Clear},
 			full:  [][]key.Binding{{k.Up, k.Down, k.OpenDetail, k.Clear}},
 		}
+	case m.reportOpen:
+		return contextualHelpMap{
+			short: []key.Binding{k.Up, k.Down, k.FocusList, k.FocusDetail, k.Clear, k.Quit},
+			full: [][]key.Binding{
+				{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown},
+				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.FocusList, k.FocusDetail, k.Clear, k.Quit},
+			},
+		}
 	case m.reviewOpen:
 		return contextualHelpMap{
 			short: []key.Binding{k.Up, k.Down, k.ReviewCycle, k.MarkDone, k.ReviewBacklog, k.ReviewClose, k.Clear},
@@ -312,7 +325,7 @@ func (m Model) activeHelpMap() help.KeyMap {
 			short: short,
 			full: [][]key.Binding{
 				row1,
-				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.DailyReview, k.NewTask, k.NewCycle, k.NewProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.DailyReview, k.Reports, k.NewTask, k.NewCycle, k.NewProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
 				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.DueFilter, k.LabelFilter, k.Palette, k.Search, k.Clear},
 				{k.Help, k.Quit},
 			},

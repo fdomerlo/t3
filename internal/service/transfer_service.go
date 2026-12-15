@@ -75,6 +75,8 @@ type ExportTask struct {
 	Status          domain.TaskStatus `json:"status"`
 	Priority        domain.Priority   `json:"priority"`
 	EstimateMinutes int               `json:"estimate_minutes"`
+	DueDate         *string           `json:"due_date,omitempty"`
+	Labels          []string          `json:"labels,omitempty"`
 	CreatedAt       time.Time         `json:"created_at"`
 	UpdatedAt       time.Time         `json:"updated_at"`
 	CompletedAt     *time.Time        `json:"completed_at,omitempty"`
@@ -128,6 +130,7 @@ type TransferService struct {
 	cycles   domain.CycleRepository
 	tasks    domain.TaskRepository
 	timers   domain.TimeEntryRepository
+	labels   domain.LabelRepository
 	now      Clock
 }
 
@@ -137,6 +140,14 @@ func WithTransferClock(clock Clock) TransferOption {
 	return func(s *TransferService) {
 		if clock != nil {
 			s.now = clock
+		}
+	}
+}
+
+func WithTransferLabelRepository(labels domain.LabelRepository) TransferOption {
+	return func(s *TransferService) {
+		if labels != nil {
+			s.labels = labels
 		}
 	}
 }
@@ -158,6 +169,11 @@ func NewTransferService(
 	for _, opt := range opts {
 		if opt != nil {
 			opt(svc)
+		}
+	}
+	if svc.labels == nil {
+		if lr, ok := tasks.(domain.LabelRepository); ok {
+			svc.labels = lr
 		}
 	}
 	return svc
@@ -267,6 +283,15 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 			ct := t.CompletedAt.UTC()
 			completedPtr = &ct
 		}
+		var duePtr *string
+		if t.DueDate != nil {
+			ds := domain.FormatDueDate(t.DueDate)
+			duePtr = &ds
+		}
+		var labelsCopy []string
+		if len(t.Labels) > 0 {
+			labelsCopy = append([]string(nil), t.Labels...)
+		}
 		bundle.Tasks = append(bundle.Tasks, ExportTask{
 			Code:            t.Code,
 			ProjectKey:      projKey,
@@ -276,6 +301,8 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 			Status:          t.Status,
 			Priority:        t.Priority,
 			EstimateMinutes: t.EstimateMinutes,
+			DueDate:         duePtr,
+			Labels:          labelsCopy,
 			CreatedAt:       t.CreatedAt.UTC(),
 			UpdatedAt:       t.UpdatedAt.UTC(),
 			CompletedAt:     completedPtr,
@@ -514,6 +541,16 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 			return outcome, fmt.Errorf("%w: negative estimate %d for %q", domain.ErrInvalidInput, et.EstimateMinutes, et.Title)
 		}
 
+		var dueDate *time.Time
+		if et.DueDate != nil && strings.TrimSpace(*et.DueDate) != "" {
+			parsedDue, err := domain.ParseDueDate(*et.DueDate, now, time.UTC)
+			if err != nil {
+				return outcome, fmt.Errorf("%w: invalid due_date %q for %q", domain.ErrInvalidInput, *et.DueDate, et.Title)
+			}
+			dueDate = parsedDue
+		}
+		normLabels := domain.NormalizeLabels(et.Labels)
+
 		origCode := strings.ToUpper(strings.TrimSpace(et.Code))
 		var existing domain.Task
 		var exists bool
@@ -539,6 +576,7 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 				existing.Description = strings.TrimSpace(et.Description)
 				existing.EstimateMinutes = et.EstimateMinutes
 				existing.CycleID = cycleID
+				existing.DueDate = dueDate
 				existing.UpdatedAt = now
 				updated, err := s.tasks.UpdateTask(ctx, existing)
 				if err != nil {
@@ -561,6 +599,15 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 				updated, err = s.tasks.UpdateTaskPriority(ctx, updated.ID, et.Priority, now)
 				if err != nil {
 					return outcome, err
+				}
+				if s.labels != nil && (et.Labels != nil || len(normLabels) > 0) {
+					if err := s.labels.SetTaskLabels(ctx, updated.ID, normLabels); err != nil {
+						return outcome, err
+					}
+					updated, err = s.tasks.GetTaskByID(ctx, updated.ID)
+					if err != nil {
+						return outcome, err
+					}
 				}
 				outcome.TasksUpdated++
 				importedTasksByCode[origCode] = updated
@@ -606,12 +653,22 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 			Status:          status,
 			Priority:        et.Priority,
 			EstimateMinutes: et.EstimateMinutes,
+			DueDate:         dueDate,
 			CreatedAt:       createdAt.UTC(),
 			UpdatedAt:       updatedAt.UTC(),
 			CompletedAt:     completedAt,
 		})
 		if err != nil {
 			return outcome, err
+		}
+		if s.labels != nil && len(normLabels) > 0 {
+			if err := s.labels.SetTaskLabels(ctx, created.ID, normLabels); err != nil {
+				return outcome, err
+			}
+			created, err = s.tasks.GetTaskByID(ctx, created.ID)
+			if err != nil {
+				return outcome, err
+			}
 		}
 		outcome.TasksCreated++
 		if et.Code != "" {
@@ -781,14 +838,22 @@ func FormatExportMarkdown(bundle ExportBundle) string {
 				} else if t.EstimateMinutes > 60 {
 					est = fmt.Sprintf("%dh%dm", t.EstimateMinutes/60, t.EstimateMinutes%60)
 				}
+				extraTags := ""
+				if t.DueDate != nil && strings.TrimSpace(*t.DueDate) != "" {
+					extraTags += fmt.Sprintf(" `[due:%s]`", strings.TrimSpace(*t.DueDate))
+				}
+				if len(t.Labels) > 0 {
+					extraTags += fmt.Sprintf(" `[labels:%s]`", strings.Join(t.Labels, ","))
+				}
 				b.WriteString(fmt.Sprintf(
-					"- [%s] **%s** %s `[status:%s]` `[priority:%s]` `[estimate:%s]`\n",
+					"- [%s] **%s** %s `[status:%s]` `[priority:%s]` `[estimate:%s]`%s\n",
 					check,
 					t.Code,
 					t.Title,
 					t.Status,
 					t.Priority.String(),
 					est,
+					extraTags,
 				))
 				if strings.TrimSpace(t.Description) != "" {
 					for _, dl := range strings.Split(strings.TrimSpace(t.Description), "\n") {
@@ -822,7 +887,7 @@ var (
 	mdCycleHeaderRe   = regexp.MustCompile(`^###\s+Cycle:\s+(.+?)(?:\s+\((\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})(?:,\s*(upcoming|active|closed))?\))?$`)
 	mdTaskLineRe      = regexp.MustCompile(`^\s*[-*]\s+\[([ xX])\]\s+(.+)$`)
 	mdCodePrefixRe    = regexp.MustCompile(`^\*\*([A-Za-z0-9]{2,8}-\d+)\*\*\s+(.+)$`)
-	mdTagRe           = regexp.MustCompile("`?\\[(status|priority|estimate):([^\\]]+)\\]`?")
+	mdTagRe           = regexp.MustCompile("`?\\[(status|priority|estimate|due|labels):([^\\]]+)\\]`?")
 	mdLogLineRe       = regexp.MustCompile(`^\s+-\s+log:\s+(\S+)\s+\.\.\s+(\S+)(?:\s+\([^)]*\))?(?:\s+[—-]\s+(.+))?$`)
 )
 
@@ -943,6 +1008,8 @@ func ParseExportMarkdown(raw string, defaultProjectKey string) (ExportBundle, er
 			}
 			priority := domain.PriorityNone
 			estimateMins := 0
+			var duePtr *string
+			var labels []string
 
 			tags := mdTagRe.FindAllStringSubmatch(rest, -1)
 			for _, tag := range tags {
@@ -965,6 +1032,23 @@ func ParseExportMarkdown(raw string, defaultProjectKey string) (ExportBundle, er
 						return ExportBundle{}, err
 					}
 					estimateMins = mins
+				case "due":
+					parsed, err := domain.ParseDueDate(tag[2], time.Now().UTC(), time.UTC)
+					if err != nil {
+						return ExportBundle{}, err
+					}
+					if parsed != nil {
+						ds := domain.FormatDueDate(parsed)
+						duePtr = &ds
+					}
+				case "labels":
+					var rawLabels []string
+					for _, part := range strings.Split(tag[2], ",") {
+						if trimmed := strings.TrimSpace(part); trimmed != "" {
+							rawLabels = append(rawLabels, trimmed)
+						}
+					}
+					labels = domain.NormalizeLabels(rawLabels)
 				}
 			}
 			title := strings.TrimSpace(mdTagRe.ReplaceAllString(rest, ""))
@@ -985,6 +1069,8 @@ func ParseExportMarkdown(raw string, defaultProjectKey string) (ExportBundle, er
 				Status:          status,
 				Priority:        priority,
 				EstimateMinutes: estimateMins,
+				DueDate:         duePtr,
+				Labels:          labels,
 			})
 			curTaskIdx = len(bundle.Tasks) - 1
 			continue

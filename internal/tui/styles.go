@@ -59,22 +59,26 @@ type Styles struct {
 }
 
 func DefaultStyles() Styles {
-	accent := lipgloss.AdaptiveColor{Light: "#4338CA", Dark: "#818CF8"}
-	onAccent := lipgloss.AdaptiveColor{Light: "#FFFFFF", Dark: "#0B1020"}
-	text := lipgloss.AdaptiveColor{Light: "#111827", Dark: "#F8FAFC"}
-	textSecondary := lipgloss.AdaptiveColor{Light: "#374151", Dark: "#CBD5E1"}
-	subtle := lipgloss.AdaptiveColor{Light: "#4B5563", Dark: "#94A3B8"}
-	surface := lipgloss.AdaptiveColor{Light: "#E5E7EB", Dark: "#1E293B"}
-	border := lipgloss.AdaptiveColor{Light: "#9CA3AF", Dark: "#475569"}
-	selBg := lipgloss.AdaptiveColor{Light: "#DBEAFE", Dark: "#1E3A8A"}
-	cyan := lipgloss.AdaptiveColor{Light: "#0369A1", Dark: "#38BDF8"}
-	green := lipgloss.AdaptiveColor{Light: "#047857", Dark: "#34D399"}
-	amber := lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#FBBF24"}
-	blue := lipgloss.AdaptiveColor{Light: "#1D4ED8", Dark: "#60A5FA"}
-	red := lipgloss.AdaptiveColor{Light: "#B91C1C", Dark: "#F87171"}
-	badgeBlue := lipgloss.AdaptiveColor{Light: "#1D4ED8", Dark: "#2563EB"}
-	badgeGreen := lipgloss.AdaptiveColor{Light: "#047857", Dark: "#059669"}
-	badgeRed := lipgloss.AdaptiveColor{Light: "#B91C1C", Dark: "#DC2626"}
+	// Calibrated to the init-hud (dark) and init-hud-light (light) palettes.
+	accent := lipgloss.AdaptiveColor{Light: "#005f70", Dark: "#2de2e6"}
+	onAccent := lipgloss.AdaptiveColor{Light: "#f3f7f9", Dark: "#071017"}
+	text := lipgloss.AdaptiveColor{Light: "#0f212b", Dark: "#d8f3f8"}
+	textSecondary := lipgloss.AdaptiveColor{Light: "#2c4957", Dark: "#a8ccd6"}
+	subtle := lipgloss.AdaptiveColor{Light: "#4f6f7e", Dark: "#6f96a6"}
+	surface := lipgloss.AdaptiveColor{Light: "#dde6ec", Dark: "#0d1e2a"}
+	border := lipgloss.AdaptiveColor{Light: "#8db2bf", Dark: "#1b4254"}
+	selBg := lipgloss.AdaptiveColor{Light: "#c7e4ec", Dark: "#123847"}
+	cyan := lipgloss.AdaptiveColor{Light: "#00768a", Dark: "#2de2e6"}
+	green := lipgloss.AdaptiveColor{Light: "#0b8057", Dark: "#2ceaa3"}
+	onGreen := lipgloss.AdaptiveColor{Light: "#f3f7f9", Dark: "#071017"}
+	amber := lipgloss.AdaptiveColor{Light: "#b85600", Dark: "#ff9e2c"}
+	onAmber := lipgloss.AdaptiveColor{Light: "#f3f7f9", Dark: "#071017"}
+	blue := lipgloss.AdaptiveColor{Light: "#4356b8", Dark: "#7aa2f7"}
+	orange := lipgloss.AdaptiveColor{Light: "#9c4700", Dark: "#ffb85c"}
+	red := lipgloss.AdaptiveColor{Light: "#cc193b", Dark: "#ff2a4b"}
+	badgeTeal := lipgloss.AdaptiveColor{Light: "#00768a", Dark: "#168794"}
+	onTeal := lipgloss.AdaptiveColor{Light: "#f3f7f9", Dark: "#d8f3f8"}
+	badgeRed := lipgloss.AdaptiveColor{Light: "#cc193b", Dark: "#b81d38"}
 
 	return Styles{
 		AppTitle: lipgloss.NewStyle().
@@ -99,8 +103,8 @@ func DefaultStyles() Styles {
 			Padding(0, 1),
 		ContextActive: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#FFFFFF")).
-			Background(badgeBlue).
+			Foreground(onTeal).
+			Background(badgeTeal).
 			Padding(0, 1),
 		SearchBox: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
@@ -150,8 +154,8 @@ func DefaultStyles() Styles {
 			Foreground(red),
 		FooterActive: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.AdaptiveColor{Light: "#065F46", Dark: "#052E16"}).
-			Background(lipgloss.AdaptiveColor{Light: "#A7F3D0", Dark: "#34D399"}).
+			Foreground(onGreen).
+			Background(green).
 			Padding(0, 1),
 		FooterIdle: lipgloss.NewStyle().
 			Foreground(textSecondary).
@@ -173,17 +177,17 @@ func DefaultStyles() Styles {
 			Foreground(border),
 		PomodoroFocus: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#FFFFFF")).
+			Foreground(lipgloss.Color("#ffffff")).
 			Background(badgeRed).
 			Padding(0, 1),
 		PomodoroBreak: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#FFFFFF")).
-			Background(badgeGreen).
+			Foreground(onGreen).
+			Background(green).
 			Padding(0, 1),
 		PomodoroAlert: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#111827")).
+			Foreground(onAmber).
 			Background(amber).
 			Padding(0, 1),
 		Divider: lipgloss.NewStyle().
@@ -198,7 +202,7 @@ func DefaultStyles() Styles {
 		PriorityNone:   lipgloss.NewStyle().Foreground(subtle),
 		PriorityLow:    lipgloss.NewStyle().Foreground(blue),
 		PriorityMedium: lipgloss.NewStyle().Foreground(amber),
-		PriorityHigh:   lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#C2410C", Dark: "#FB923C"}),
+		PriorityHigh:   lipgloss.NewStyle().Bold(true).Foreground(orange),
 		PriorityUrgent: lipgloss.NewStyle().Bold(true).Foreground(red),
 	}
 }

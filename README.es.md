@@ -168,7 +168,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `c` | Activar/desactivar filtro por ciclo activo |
 | `f` | Rotar filtro de fechas (`Todas` → `Hoy` → `Próximas` → `Vencidas`) |
 | `L` | Rotar filtro por label |
-| `Ctrl+K` | Abrir paleta de comandos (acciones + vistas guardadas) |
+| `Ctrl+K` | Abrir paleta de comandos (acciones, reportes, exportar/importar y vistas guardadas) |
 | `/` | Buscar por código, título o estado |
 | `n` | Crear tarea inline (acepta tokens `@PROJ`, `!prioridad`, `~estimación`, `#estado`, `due:FECHA`, `label:x` / `+tag`) |
 | `C` | Crear un ciclo nuevo (nombre, fechas, activar y cerrar/migrar el ciclo activo) |
@@ -183,6 +183,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `d` | Marcar tarea como `done` (detiene su timer si estaba activo) |
 | `o` | Activar/desactivar modo Pomodoro (foco/descanso) |
 | `r` | Abrir modal de Resumen Diario |
+| `T` | Abrir vista de Reportes de tiempo (`Hoy`, `Ayer`, `Semana`) |
 | `Esc` | Limpiar búsqueda activa o cerrar panel abierto |
 | `?` | Mostrar/ocultar ayuda completa |
 | `q` / `Ctrl+C` | Salir de la TUI (el cronómetro activo sigue corriendo en SQLite) |
@@ -202,6 +203,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | Resumen Diario (`r`) | `Space` / `Enter` / `a` | Rotar acción de arrastre (`carry_over`, `backlog`, `done`, `keep`) |
 | Resumen Diario (`r`) | `d` / `b` | Marcar `done` / enviar a `backlog` |
 | Resumen Diario (`r`) | `c` | Cerrar jornada (detiene el timer activo y aplica decisiones) |
+| Reportes (`T`) | `1` / `2` / `3`, `←` / `→` | Cambiar período (`Hoy` / `Ayer` / `Semana`), `Esc` para volver |
 
 ---
 

@@ -65,6 +65,8 @@ const (
 	modePalette
 	modeSaveView
 	modeIdlePrompt
+	modeExport
+	modeImport
 )
 
 type pomodoroPhase string
@@ -142,9 +144,10 @@ type Model struct {
 	projectSvc *service.ProjectService
 	cycleSvc   *service.CycleService
 	reportSvc  *service.ReportService
-	reviewSvc  *service.ReviewService
-	labelSvc   *service.LabelService
-	clock      service.Clock
+	reviewSvc   *service.ReviewService
+	labelSvc    *service.LabelService
+	transferSvc *service.TransferService
+	clock       service.Clock
 	location   *time.Location
 	notifier   Notifier
 	bell       BellFunc
@@ -181,6 +184,10 @@ type Model struct {
 	reviewActions map[int64]service.CarryOverAction
 	reviewCursor  int
 
+	reportOpen   bool
+	reportPeriod string
+	reportData   *service.Report
+
 	pomodoroEnabled   bool
 	pomodoroPhase     pomodoroPhase
 	pomodoroDur       time.Duration
@@ -191,6 +198,7 @@ type Model struct {
 
 	detailViewport viewport.Model
 	reviewViewport viewport.Model
+	reportViewport viewport.Model
 
 	newTaskInput textinput.Model
 	searchInput  textinput.Model
@@ -234,6 +242,15 @@ type Model struct {
 	paletteCursor int
 
 	saveViewInput textinput.Model
+
+	exportPathInput    textinput.Model
+	exportFormat       service.TransferFormat
+	exportOnlyFiltered bool
+	exportFieldIdx     int
+
+	importPathInput textinput.Model
+	importConflict  service.ConflictStrategy
+	importFieldIdx  int
 
 	viewStore  ViewStore
 	savedViews []SavedView
@@ -353,6 +370,18 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	saveViewIn.CharLimit = 40
 	saveViewIn.Width = 40
 
+	exportPathIn := textinput.New()
+	exportPathIn.Placeholder = "t3-export.json"
+	exportPathIn.Prompt = ""
+	exportPathIn.CharLimit = 200
+	exportPathIn.Width = 44
+
+	importPathIn := textinput.New()
+	importPathIn.Placeholder = "ruta/al/archivo.json o .md"
+	importPathIn.Prompt = ""
+	importPathIn.CharLimit = 200
+	importPathIn.Width = 44
+
 	styles := DefaultStyles()
 
 	h := help.New()
@@ -372,6 +401,9 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 
 	reviewVP := viewport.New(96, 18)
 	reviewVP.MouseWheelEnabled = true
+
+	reportVP := viewport.New(96, 18)
+	reportVP.MouseWheelEnabled = true
 
 	pomoDur := cfg.PomodoroDuration
 	if pomoDur <= 0 {
@@ -395,6 +427,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		reportSvc:         cfg.ReportSvc,
 		reviewSvc:         cfg.ReviewSvc,
 		labelSvc:          cfg.LabelSvc,
+		transferSvc:       cfg.TransferSvc,
 		clock:             cfg.Clock,
 		location:          loc,
 		notifier:          cfg.Notifier,
@@ -411,6 +444,10 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		idleThreshold:     DefaultIdleThreshold,
 		detailViewport:    detailVP,
 		reviewViewport:    reviewVP,
+		reportViewport:    reportVP,
+		reportPeriod:      service.PeriodToday,
+		exportFormat:      service.FormatJSON,
+		importConflict:    service.ConflictSkip,
 		newTaskInput:      newTaskIn,
 		searchInput:       searchIn,
 		editTitleInput:    editTitleIn,
@@ -427,6 +464,8 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		projectNameInput:  projectNameIn,
 		paletteInput:      paletteIn,
 		saveViewInput:     saveViewIn,
+		exportPathInput:   exportPathIn,
+		importPathInput:   importPathIn,
 		help:              h,
 		keys:              DefaultKeyMap(),
 		styles:            styles,
@@ -683,6 +722,14 @@ func (m Model) visibleTaskRows() int {
 		// Modal box: title + question + hint + 2 border lines.
 		reserved += 5
 	}
+	if m.mode == modeExport {
+		// Modal box: 5 content lines + 2 border lines.
+		reserved += 7
+	}
+	if m.mode == modeImport {
+		// Modal box: 4 content lines + 2 border lines.
+		reserved += 6
+	}
 	if m.feedback != "" {
 		reserved++
 	}
@@ -731,6 +778,9 @@ func (m *Model) syncWidgets() {
 	}
 	if m.reviewOpen {
 		m.syncReviewViewport(false)
+	}
+	if m.reportOpen {
+		m.syncReportViewport()
 	}
 }
 

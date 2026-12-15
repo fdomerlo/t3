@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +24,7 @@ type testTUIEnv struct {
 	cycleSvc   *service.CycleService
 	reportSvc  *service.ReportService
 	labelSvc   *service.LabelService
+	transferSvc *service.TransferService
 	now        *time.Time
 	bellCount  *int
 	notifies   *[]string
@@ -49,6 +52,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock))
 	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(loc))
 	labelSvc := service.NewLabelService(store)
+	transferSvc := service.NewTransferService(store, store, store, store, service.WithTransferClock(clock), service.WithTransferLabelRepository(store))
 	reviewSvc := service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(loc))
 
 	m := NewModel(context.Background(), Config{
@@ -59,6 +63,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		ReportSvc:        reportSvc,
 		ReviewSvc:        reviewSvc,
 		LabelSvc:         labelSvc,
+		TransferSvc:      transferSvc,
 		PomodoroDuration: 25 * time.Minute,
 		BreakDuration:    5 * time.Minute,
 		Clock:            clock,
@@ -74,9 +79,10 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		timerSvc:   timerSvc,
 		projectSvc: projectSvc,
 		cycleSvc:   cycleSvc,
-		reportSvc:  reportSvc,
-		labelSvc:   labelSvc,
-		now:        &now,
+		reportSvc:   reportSvc,
+		labelSvc:    labelSvc,
+		transferSvc: transferSvc,
+		now:         &now,
 		bellCount:  &bells,
 		notifies:   &notifies,
 	}
@@ -1442,5 +1448,105 @@ func TestTUIPaletteJumpsToTaskAndProject(t *testing.T) {
 	}
 	if len(m.filteredTasks) != 1 || m.filteredTasks[0].ID != task.ID {
 		t.Fatalf("expected only the OPS task, got %+v", m.filteredTasks)
+	}
+}
+
+func TestTUIReportsViewAndExportImportModals(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	m := env.model
+
+	due := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	task, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey:      "CORE",
+		Title:           "Sprint report task",
+		EstimateMinutes: 60,
+		DueDate:         &due,
+		Labels:          []string{"tui", "report"},
+	})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, task.Code, 30*time.Minute, "focus"); err != nil {
+		t.Fatalf("log time: %v", err)
+	}
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// 1. Open Reports view with 'T', verify today view, switch to '3' (week), then Esc.
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'T')
+	m = runModelCmd(t, m, cmd)
+	if !m.reportOpen || m.reportPeriod != service.PeriodToday || m.reportData == nil {
+		t.Fatalf("expected reportOpen on today, got open=%v period=%q data=%v", m.reportOpen, m.reportPeriod, m.reportData)
+	}
+	repView := m.View()
+	if !strings.Contains(repView, "Reporte (today)") || !strings.Contains(repView, "CORE-1") || !strings.Contains(repView, "00:30:00") {
+		t.Fatalf("unexpected today report view:\n%s", repView)
+	}
+
+	m, cmd = sendKey(t, m, tea.KeyRunes, '3')
+	m = runModelCmd(t, m, cmd)
+	if m.reportPeriod != service.PeriodWeek || !strings.Contains(m.View(), "Reporte (week)") {
+		t.Fatalf("expected week report period, got %q", m.reportPeriod)
+	}
+
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.reportOpen {
+		t.Fatal("expected Esc to close reports view")
+	}
+
+	// 2. Open Export modal from Ctrl+K palette, switch to Markdown, export to temp path.
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	m = sendRunesAndExec(t, m, "Exportar")
+	if len(m.paletteItems) == 0 || m.paletteItems[0].Action != paletteActionExport {
+		t.Fatalf("expected export palette action, got %+v", m.paletteItems)
+	}
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeExport {
+		t.Fatalf("expected modeExport, got %v", m.mode)
+	}
+	m, _ = sendKey(t, m, tea.KeyRight) // json -> md
+	if m.exportFormat != service.FormatMarkdown {
+		t.Fatalf("expected md format, got %q", m.exportFormat)
+	}
+
+	exportPath := filepath.Join(t.TempDir(), "export.md")
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m, _ = sendKey(t, m, tea.KeyCtrlU)
+	m = sendRunesAndExec(t, m, exportPath)
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	exportedBytes, err := os.ReadFile(exportPath)
+	if err != nil {
+		t.Fatalf("read exported file: %v", err)
+	}
+	if !strings.Contains(string(exportedBytes), "[due:2026-12-20]") || !strings.Contains(string(exportedBytes), "[labels:report,tui]") {
+		t.Fatalf("expected due and labels in exported markdown:\n%s", string(exportedBytes))
+	}
+
+	// 3. Import the Markdown file into a fresh TUI instance via Ctrl+K -> Importar.
+	env2 := setupTestTUI(t, start)
+	m2 := runModelCmd(t, env2.model, env2.model.RefreshCmd())
+	m2, _ = sendKey(t, m2, tea.KeyCtrlK)
+	m2 = sendRunesAndExec(t, m2, "Importar")
+	if len(m2.paletteItems) == 0 || m2.paletteItems[0].Action != paletteActionImport {
+		t.Fatalf("expected import palette action, got %+v", m2.paletteItems)
+	}
+	m2, _ = sendKey(t, m2, tea.KeyEnter)
+	if m2.mode != modeImport {
+		t.Fatalf("expected modeImport, got %v", m2.mode)
+	}
+	m2 = sendRunesAndExec(t, m2, exportPath)
+	m2, cmd = sendKey(t, m2, tea.KeyEnter)
+	m2 = runModelCmd(t, m2, cmd)
+
+	imported, err := env2.taskSvc.GetTask(ctx, "CORE-1")
+	if err != nil {
+		t.Fatalf("GetTask CORE-1 in env2: %v", err)
+	}
+	if domain.FormatDueDate(imported.DueDate) != "2026-12-20" || len(imported.Labels) != 2 {
+		t.Fatalf("expected imported due_date and labels preserved, got %+v", imported)
 	}
 }
