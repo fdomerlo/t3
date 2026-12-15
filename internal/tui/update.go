@@ -534,6 +534,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			for _, pt := range m.reviewPending {
 				m.reviewActions[pt.Task.ID] = service.ActionCarryOver
 			}
+			clearIDSet(m.reviewSelectedIDs)
 			m.reviewCursor = 0
 		}
 		m.reviewViewport.GotoTop()
@@ -572,6 +573,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if m.agendaCursor >= len(rows) {
 			m.agendaCursor = len(rows) - 1
 		}
+		pruneIDSet(m.agendaSelectedIDs, agendaRowIDs(rows))
 		if msg.feedback != "" {
 			m.setFeedback(msg.feedback, false)
 		}
@@ -753,11 +755,57 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) reviewPendingIDs() []int64 {
+	ids := make([]int64, len(m.reviewPending))
+	for i, item := range m.reviewPending {
+		ids[i] = item.Task.ID
+	}
+	return ids
+}
+
+func (m Model) reviewTargetIDs() []int64 {
+	if len(m.reviewPending) == 0 {
+		return nil
+	}
+	if len(m.reviewSelectedIDs) > 0 {
+		ids := make([]int64, 0, len(m.reviewSelectedIDs))
+		for _, item := range m.reviewPending {
+			if m.reviewSelectedIDs[item.Task.ID] {
+				ids = append(ids, item.Task.ID)
+			}
+		}
+		if len(ids) > 0 {
+			return ids
+		}
+	}
+	idx := m.reviewCursor
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(m.reviewPending) {
+		idx = len(m.reviewPending) - 1
+	}
+	return []int64{m.reviewPending[idx].Task.ID}
+}
+
 func (m Model) updateDailyReviewMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
-	case key.Matches(msg, m.keys.Clear), key.Matches(msg, m.keys.DailyReview):
+	case key.Matches(msg, m.keys.DailyReview):
+		m.reviewOpen = false
+		m.reviewReport = nil
+		m.reviewPending = nil
+		clearIDSet(m.reviewSelectedIDs)
+		m.reviewCursor = 0
+		m.syncWidgets()
+		return m, nil
+	case key.Matches(msg, m.keys.Clear):
+		if len(m.reviewSelectedIDs) > 0 {
+			clearIDSet(m.reviewSelectedIDs)
+			m.syncReviewViewport(false)
+			return m, nil
+		}
 		m.reviewOpen = false
 		m.reviewReport = nil
 		m.reviewPending = nil
@@ -796,35 +844,53 @@ func (m Model) updateDailyReviewMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Bottom):
 		m.reviewViewport.GotoBottom()
 		return m, nil
+	case key.Matches(msg, m.keys.SelectToggle):
+		if len(m.reviewPending) > 0 && m.reviewCursor < len(m.reviewPending) {
+			toggleIDInSet(&m.reviewSelectedIDs, m.reviewPending[m.reviewCursor].Task.ID)
+			m.syncReviewViewport(false)
+		}
+		return m, nil
+	case key.Matches(msg, m.keys.SelectAll):
+		toggleAllIDsInSet(&m.reviewSelectedIDs, m.reviewPendingIDs())
+		m.syncReviewViewport(false)
+		return m, nil
 	}
 
 	switch msg.String() {
 	case " ", "enter", "a":
-		if len(m.reviewPending) > 0 && m.reviewCursor < len(m.reviewPending) {
-			id := m.reviewPending[m.reviewCursor].Task.ID
+		for _, id := range m.reviewTargetIDs() {
 			m.reviewActions[id] = m.ReviewAction(id).Next()
-			m.syncReviewViewport(true)
 		}
+		m.syncReviewViewport(true)
 		return m, nil
 	case "d":
-		if len(m.reviewPending) > 0 && m.reviewCursor < len(m.reviewPending) {
-			id := m.reviewPending[m.reviewCursor].Task.ID
+		ids := m.reviewTargetIDs()
+		for _, id := range ids {
 			m.reviewActions[id] = service.ActionDone
-			m.syncReviewViewport(true)
 		}
+		if len(m.reviewSelectedIDs) > 0 {
+			clearIDSet(m.reviewSelectedIDs)
+			m.setFeedback(fmt.Sprintf("%d tarea(s) → done", len(ids)), false)
+		}
+		m.syncReviewViewport(true)
 		return m, nil
 	case "b":
-		if len(m.reviewPending) > 0 && m.reviewCursor < len(m.reviewPending) {
-			id := m.reviewPending[m.reviewCursor].Task.ID
+		ids := m.reviewTargetIDs()
+		for _, id := range ids {
 			m.reviewActions[id] = service.ActionBacklog
-			m.syncReviewViewport(true)
 		}
+		if len(m.reviewSelectedIDs) > 0 {
+			clearIDSet(m.reviewSelectedIDs)
+			m.setFeedback(fmt.Sprintf("%d tarea(s) → backlog", len(ids)), false)
+		}
+		m.syncReviewViewport(true)
 		return m, nil
 	case "c", "C":
 		cmd := m.closeDayCmd()
 		m.reviewOpen = false
 		m.reviewReport = nil
 		m.reviewPending = nil
+		clearIDSet(m.reviewSelectedIDs)
 		m.reviewCursor = 0
 		m.syncWidgets()
 		return m, cmd
@@ -1882,16 +1948,13 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.DailyReview):
-		m.reviewOpen = true
-		m.reviewViewport.GotoTop()
-		m.syncReviewViewport(false)
-		return m, m.loadDailyReviewCmd()
+		return m, m.toggleDailyReviewView()
 
 	case key.Matches(msg, m.keys.Reports):
-		return m, m.openReports("")
+		return m, m.toggleReportsView()
 
 	case key.Matches(msg, m.keys.Agenda):
-		return m, m.openAgenda("")
+		return m, m.toggleAgendaView()
 
 	case key.Matches(msg, m.keys.OpenDetail):
 		task, ok := m.SelectedTask()
@@ -1905,20 +1968,7 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.FilterCycle):
-		if m.activeCycle == nil {
-			m.filterActiveCycle = false
-			m.setFeedback("No hay ciclo activo", true)
-			m.syncWidgets()
-			return m, nil
-		}
-		m.filterActiveCycle = !m.filterActiveCycle
-		m.applyFilter(0)
-		if m.filterActiveCycle {
-			m.setFeedback("Filtro ciclo activo: "+m.activeCycle.Name, false)
-		} else {
-			m.setFeedback("Mostrando todos los ciclos", false)
-		}
-		m.syncWidgets()
+		m.toggleCycleFilter()
 		return m, nil
 
 	case key.Matches(msg, m.keys.Down):
@@ -1996,14 +2046,7 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.DueFilter):
-		m.dueFilter = m.dueFilter.Next()
-		m.applyFilter(0)
-		if m.dueFilter == domain.DueAny {
-			m.setFeedback("Filtro de fechas: todas", false)
-		} else {
-			m.setFeedback("Filtro de fechas: "+m.dueFilter.String(), false)
-		}
-		m.syncWidgets()
+		m.cycleDueFilter()
 		return m, nil
 
 	case key.Matches(msg, m.keys.LabelFilter):
@@ -2176,28 +2219,120 @@ func (m *Model) cycleLabelFilter() {
 	}
 }
 
+func (m *Model) closeViewOverlays() {
+	m.reviewOpen = false
+	m.reportOpen = false
+	m.agendaOpen = false
+	clearIDSet(m.reviewSelectedIDs)
+	clearIDSet(m.agendaSelectedIDs)
+}
+
+func (m *Model) toggleAgendaView() tea.Cmd {
+	if m.agendaOpen {
+		m.agendaOpen = false
+		clearIDSet(m.agendaSelectedIDs)
+		m.syncWidgets()
+		return nil
+	}
+	m.closeViewOverlays()
+	return m.openAgenda("")
+}
+
+func (m *Model) toggleDailyReviewView() tea.Cmd {
+	if m.reviewOpen {
+		m.reviewOpen = false
+		clearIDSet(m.reviewSelectedIDs)
+		m.syncWidgets()
+		return nil
+	}
+	m.closeViewOverlays()
+	m.reviewOpen = true
+	m.reviewViewport.GotoTop()
+	m.syncReviewViewport(false)
+	return m.loadDailyReviewCmd()
+}
+
+func (m *Model) toggleReportsView() tea.Cmd {
+	if m.reportOpen {
+		m.reportOpen = false
+		m.syncWidgets()
+		return nil
+	}
+	m.closeViewOverlays()
+	return m.openReports("")
+}
+
+func (m *Model) toggleCycleFilter() {
+	if m.activeCycle == nil {
+		m.filterActiveCycle = false
+		m.setFeedback("No hay ciclo activo", true)
+		m.syncWidgets()
+		return
+	}
+	m.filterActiveCycle = !m.filterActiveCycle
+	m.applyFilter(0)
+	if m.filterActiveCycle {
+		m.setFeedback("Filtro ciclo activo: "+m.activeCycle.Name, false)
+	} else {
+		m.setFeedback("Mostrando todos los ciclos", false)
+	}
+	m.syncWidgets()
+}
+
+func (m *Model) cycleDueFilter() {
+	m.dueFilter = m.dueFilter.Next()
+	m.applyFilter(0)
+	if m.dueFilter == domain.DueAny {
+		m.setFeedback("Filtro de fechas: todas", false)
+	} else {
+		m.setFeedback("Filtro de fechas: "+m.dueFilter.String(), false)
+	}
+	m.syncWidgets()
+}
+
+func (m *Model) toggleOverdueFilter() {
+	if m.dueFilter == domain.DueOverdue {
+		m.dueFilter = domain.DueAny
+		m.setFeedback("Filtro de fechas: todas", false)
+	} else {
+		m.dueFilter = domain.DueOverdue
+		m.setFeedback("Filtro de fechas: "+m.dueFilter.String(), false)
+	}
+	m.applyFilter(0)
+	m.syncWidgets()
+}
+
 func (m *Model) cycleProjectFilter() {
+	m.cycleProjectFilterStep(1)
+}
+
+func (m *Model) cycleProjectFilterStep(step int) {
 	if len(m.projects) == 0 {
 		m.selectedProjectKey = ""
 		return
 	}
-	if m.selectedProjectKey == "" {
-		m.selectedProjectKey = m.projects[0].Key
+	curIdx := -1 // -1 represents ALL
+	for i, p := range m.projects {
+		if p.Key == m.selectedProjectKey {
+			curIdx = i
+			break
+		}
+	}
+	// Total states: len(m.projects) + 1 (ALL sits at index len(m.projects) / -1).
+	n := len(m.projects) + 1
+	pos := curIdx
+	if pos < 0 {
+		pos = n - 1
+	}
+	if step < 0 {
+		pos = (pos - 1 + n) % n
 	} else {
-		nextIdx := -1
-		for i, p := range m.projects {
-			if p.Key == m.selectedProjectKey {
-				if i+1 < len(m.projects) {
-					nextIdx = i + 1
-				}
-				break
-			}
-		}
-		if nextIdx >= 0 {
-			m.selectedProjectKey = m.projects[nextIdx].Key
-		} else {
-			m.selectedProjectKey = ""
-		}
+		pos = (pos + 1) % n
+	}
+	if pos == n-1 {
+		m.selectedProjectKey = ""
+	} else {
+		m.selectedProjectKey = m.projects[pos].Key
 	}
 	m.applyFilter(0)
 	label := "ALL"

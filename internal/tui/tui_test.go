@@ -186,22 +186,22 @@ func TestTUIFiltersNavigationAndSearch(t *testing.T) {
 		t.Fatalf("expected 2 active tasks, got %d", got)
 	}
 
-	// Navigation with j/k and G/g.
+	// Navigation with j/k and G/g (in_progress CORE-2 sorts before todo CORE-1).
 	sel, ok := m.SelectedTask()
-	if !ok || sel.Code != "CORE-1" {
-		t.Fatalf("expected CORE-1 selected, got %+v", sel)
+	if !ok || sel.Code != "CORE-2" {
+		t.Fatalf("expected in_progress CORE-2 selected first, got %+v", sel)
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
-	if sel, _ = m.SelectedTask(); sel.Code != "CORE-2" {
-		t.Fatalf("after j expected CORE-2, got %s", sel.Code)
+	if sel, _ = m.SelectedTask(); sel.Code != "CORE-1" {
+		t.Fatalf("after j expected CORE-1, got %s", sel.Code)
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'k')
-	if sel, _ = m.SelectedTask(); sel.Code != "CORE-1" {
-		t.Fatalf("after k expected CORE-1, got %s", sel.Code)
+	if sel, _ = m.SelectedTask(); sel.Code != "CORE-2" {
+		t.Fatalf("after k expected CORE-2, got %s", sel.Code)
 	}
 	m, _ = sendKey(t, m, tea.KeyDown)
-	if sel, _ = m.SelectedTask(); sel.Code != "CORE-2" {
-		t.Fatalf("after down arrow expected CORE-2, got %s", sel.Code)
+	if sel, _ = m.SelectedTask(); sel.Code != "CORE-1" {
+		t.Fatalf("after down arrow expected CORE-1, got %s", sel.Code)
 	}
 
 	// Filter switching: 2 -> All (4), 3 -> Backlog (1), Tab -> Active (2).
@@ -214,8 +214,8 @@ func TestTUIFiltersNavigationAndSearch(t *testing.T) {
 		t.Fatalf("after G expected CORE-4, got %s", sel.Code)
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'g')
-	if sel, _ = m.SelectedTask(); sel.Code != "CORE-1" {
-		t.Fatalf("after g expected CORE-1, got %s", sel.Code)
+	if sel, _ = m.SelectedTask(); sel.Code != "CORE-2" {
+		t.Fatalf("after g expected CORE-2, got %s", sel.Code)
 	}
 
 	m, _ = sendKey(t, m, tea.KeyRunes, '3')
@@ -2072,5 +2072,523 @@ func TestTUIGoalsModalProgressAndBreakReminder(t *testing.T) {
 	}
 	if *env.bellCount == 0 || len(*env.notifies) == 0 {
 		t.Fatalf("expected bell and desktop notification on break reminder, bell=%d notifies=%v", *env.bellCount, *env.notifies)
+	}
+}
+
+func TestTUIHeaderViewButtonsAndResponsiveLayout(t *testing.T) {
+	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	_, _ = env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Header active"})
+	_, _ = env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Header backlog", Status: domain.StatusBacklog})
+
+	m := env.model
+	if m.styles.ViewTabInactive.GetForeground() == m.styles.TabInactive.GetForeground() ||
+		m.styles.ViewTabActive.GetBackground() == m.styles.TabActive.GetBackground() {
+		t.Fatal("expected view buttons in header to use a distinct tone from filter tabs")
+	}
+
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 24})
+	m = runModelCmd(t, next.(Model), next.(Model).RefreshCmd())
+
+	wideHeader := ansi.Strip(m.renderHeader(110))
+	for _, want := range []string{"Activas", "Todas", "Backlog", "a Agenda", "r Resumen", "T Reportes"} {
+		if !strings.Contains(wideHeader, want) {
+			t.Fatalf("expected %q in wide header: %q", want, wideHeader)
+		}
+	}
+
+	narrowHeader := ansi.Strip(m.renderHeader(80))
+	for _, want := range []string{"a Agd", "r Res", "T Rep"} {
+		if !strings.Contains(narrowHeader, want) {
+			t.Fatalf("expected compact label %q in 80-col header: %q", want, narrowHeader)
+		}
+	}
+
+	// Click "a Agenda" at Y=0 -> opens Agenda.
+	agendaX := strings.Index(wideHeader, "a Agenda")
+	if agendaX <= 0 {
+		t.Fatalf("could not locate Agenda button in header: %q", wideHeader)
+	}
+	nxt, cmd := m.Update(tea.MouseMsg{X: agendaX + 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if !m.agendaOpen || m.reviewOpen || m.reportOpen {
+		t.Fatalf("expected agendaOpen after clicking Agenda button, got agenda=%v review=%v report=%v", m.agendaOpen, m.reviewOpen, m.reportOpen)
+	}
+
+	// Switch directly to Reports from inside Agenda via header click.
+	reportsX := strings.Index(ansi.Strip(m.renderHeader(110)), "T Reportes")
+	nxt, cmd = m.Update(tea.MouseMsg{X: reportsX + 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if !m.reportOpen || m.agendaOpen || m.reviewOpen {
+		t.Fatalf("expected switch from Agenda to Reports, got report=%v agenda=%v review=%v", m.reportOpen, m.agendaOpen, m.reviewOpen)
+	}
+
+	// Clicking active "T Reportes" again toggles Reports closed.
+	nxt, cmd = m.Update(tea.MouseMsg{X: reportsX + 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if m.reportOpen || m.agendaOpen || m.reviewOpen {
+		t.Fatalf("expected Reports closed when clicking active Reports button again")
+	}
+
+	// Open Daily Review via header click, then switch back to Todas filter via header click.
+	reviewX := strings.Index(ansi.Strip(m.renderHeader(110)), "r Resumen")
+	nxt, cmd = m.Update(tea.MouseMsg{X: reviewX + 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if !m.reviewOpen {
+		t.Fatal("expected reviewOpen after clicking Resumen button")
+	}
+
+	todasX := strings.Index(ansi.Strip(m.renderHeader(110)), "Todas")
+	nxt, cmd = m.Update(tea.MouseMsg{X: todasX + 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if m.reviewOpen || m.filterMode != FilterAll || len(m.filteredTasks) != 2 {
+		t.Fatalf("expected Daily Review closed and FilterAll active, got review=%v mode=%v len=%d", m.reviewOpen, m.filterMode, len(m.filteredTasks))
+	}
+}
+
+func TestTUIContextBarInteractivePillsAndReportBars(t *testing.T) {
+	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	if _, err := env.projectSvc.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	overdueDate := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	doneOverdue := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	coreTask, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Overdue core task", ProjectKey: "CORE", DueDate: &overdueDate})
+	_, _ = env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Done old task", ProjectKey: "CORE", DueDate: &doneOverdue, Status: domain.StatusDone})
+	opsTask, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Ops normal task", ProjectKey: "OPS"})
+
+	_, _ = env.timerSvc.CreateManualTimeEntry(ctx, coreTask.Code, 30*time.Minute, "core work")
+	_, _ = env.timerSvc.CreateManualTimeEntry(ctx, opsTask.Code, 15*time.Minute, "ops work")
+	dailyGoal, weeklyGoal, breakEvery := 60, 300, 25
+	if _, err := env.goalSvc.SetGoals(ctx, service.SetGoalsInput{
+		DailyGoalMinutes:  &dailyGoal,
+		WeeklyGoalMinutes: &weeklyGoal,
+		BreakEveryMinutes: &breakEvery,
+	}); err != nil {
+		t.Fatalf("update focus goals: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 24})
+	m = runModelCmd(t, next.(Model), next.(Model).RefreshCmd())
+
+	// Context bar shows 1 overdue task (done task excluded) and active click targets.
+	ctxLine := ansi.Strip(m.renderContextBar(110))
+	if !strings.Contains(ctxLine, "⚠ 1 venc.") {
+		t.Fatalf("expected overdue warning badge in context bar, got %q", ctxLine)
+	}
+
+	// Click "Proyecto: ALL" (Y=2) -> cycles forward ALL -> CORE -> OPS; right click steps backward.
+	projX := strings.Index(ctxLine, "Proyecto:")
+	if projX < 0 {
+		t.Fatalf("could not locate Proyecto pill in context bar: %q", ctxLine)
+	}
+	nxt, _ := m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.selectedProjectKey != "CORE" {
+		t.Fatalf("expected CORE after first left click on Proyecto, got %q", m.selectedProjectKey)
+	}
+	nxt, _ = m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.selectedProjectKey != "OPS" {
+		t.Fatalf("expected OPS after second left click on Proyecto, got %q", m.selectedProjectKey)
+	}
+	nxt, _ = m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonRight})
+	m = nxt.(Model)
+	if m.selectedProjectKey != "CORE" {
+		t.Fatalf("expected CORE after right click on Proyecto, got %q", m.selectedProjectKey)
+	}
+	nxt, _ = m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonRight})
+	m = nxt.(Model)
+	if m.selectedProjectKey != "" {
+		t.Fatalf("expected ALL after second right click on Proyecto, got %q", m.selectedProjectKey)
+	}
+
+	// Click "Ciclo: Sin ciclo activo" -> shows feedback; create active cycle and toggle ON/OFF via click.
+	cycleX := strings.Index(ansi.Strip(m.renderContextBar(110)), "Ciclo:")
+	nxt, _ = m.Update(tea.MouseMsg{X: cycleX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.filterActiveCycle || !strings.Contains(m.feedback, "No hay ciclo activo") {
+		t.Fatalf("expected feedback when clicking Ciclo without active cycle, got filter=%v feedback=%q", m.filterActiveCycle, m.feedback)
+	}
+
+	if _, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{
+		Name:      "Sprint 9",
+		StartDate: now.AddDate(0, 0, -1),
+		EndDate:   now.AddDate(0, 0, 6),
+		Active:    true,
+	}); err != nil {
+		t.Fatalf("create cycle: %v", err)
+	}
+	m = runModelCmd(t, m, m.RefreshCmd())
+	cycleX = strings.Index(ansi.Strip(m.renderContextBar(110)), "Ciclo:")
+	nxt, _ = m.Update(tea.MouseMsg{X: cycleX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if !m.filterActiveCycle {
+		t.Fatal("expected filterActiveCycle toggled ON via click")
+	}
+	nxt, _ = m.Update(tea.MouseMsg{X: cycleX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.filterActiveCycle {
+		t.Fatal("expected filterActiveCycle toggled OFF via second click")
+	}
+
+	// Click "⚠ 1 venc." -> filters to DueOverdue; clicking "⚠ 1 venc." again toggles back to DueAny.
+	ctxLine = ansi.Strip(m.renderContextBar(110))
+	warnX := strings.Index(ctxLine, "⚠ 1 venc.")
+	if warnX < 0 {
+		t.Fatalf("could not locate overdue badge in %q", ctxLine)
+	}
+	nxt, _ = m.Update(tea.MouseMsg{X: warnX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.dueFilter != domain.DueOverdue || len(m.filteredTasks) != 1 || m.filteredTasks[0].ID != coreTask.ID {
+		t.Fatalf("expected DueOverdue filter with 1 task after clicking warning, got filter=%v len=%d", m.dueFilter, len(m.filteredTasks))
+	}
+	warnX = strings.Index(ansi.Strip(m.renderContextBar(110)), "⚠ 1 venc.")
+	nxt, _ = m.Update(tea.MouseMsg{X: warnX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.dueFilter != domain.DueAny {
+		t.Fatalf("expected DueAny after second click on overdue warning, got %v", m.dueFilter)
+	}
+
+	// Open Reports ('T') with enough vertical viewport height to render all sections without scrolling.
+	nxt, _ = m.Update(tea.WindowSizeMsg{Width: 110, Height: 36})
+	m = nxt.(Model)
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'T')
+	m = runModelCmd(t, m, cmd)
+	reportOut := ansi.Strip(m.renderReportsView(110))
+	for _, want := range []string{"Metas de foco", "Diaria", "Semanal", "75%", "67%", "33%", "█", "░"} {
+		if !strings.Contains(reportOut, want) {
+			t.Fatalf("expected %q in reports view with progress bars:\n%s", want, reportOut)
+		}
+	}
+}
+
+func findScreenLineY(view, needle string) int {
+	for y, line := range strings.Split(ansi.Strip(view), "\n") {
+		if strings.Contains(line, needle) {
+			return y
+		}
+	}
+	return -1
+}
+
+func TestTUIAgendaMouseSelectionMultiAndBatchActions(t *testing.T) {
+	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	overdue := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	t1, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Overdue item", DueDate: &overdue})
+	t2, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Unsched alpha"})
+	t3, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Unsched beta"})
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 34})
+	m = runModelCmd(t, next.(Model), next.(Model).RefreshCmd())
+
+	// Keep a main-table selection to verify Agenda selection remains isolated.
+	m.toggleTaskSelection(t1.ID)
+
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'a')
+	m = runModelCmd(t, m, cmd)
+	if !m.agendaOpen {
+		t.Fatal("expected agenda view open")
+	}
+
+	view := m.View()
+	y1 := findScreenLineY(view, "CORE-1")
+	y2 := findScreenLineY(view, "CORE-2")
+	y3 := findScreenLineY(view, "CORE-3")
+	if y1 < 0 || y2 < 0 || y3 < 0 {
+		t.Fatalf("failed to locate agenda task lines in view:\n%s", ansi.Strip(view))
+	}
+
+	// Left click CORE-2 -> moves agendaCursor to row 1.
+	nxt, _ := m.Update(tea.MouseMsg{X: 8, Y: y2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.agendaCursor != 1 {
+		t.Fatalf("expected agendaCursor=1 on click CORE-2, got %d", m.agendaCursor)
+	}
+
+	// Ctrl+Click CORE-3 -> toggles multi-select on CORE-3.
+	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y3, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
+	m = nxt.(Model)
+	if !m.agendaSelectedIDs[t3.ID] || len(m.agendaSelectedIDs) != 1 {
+		t.Fatalf("expected only t3 selected in agenda via Ctrl+Click, got %+v", m.agendaSelectedIDs)
+	}
+
+	// Shift+Click CORE-1 -> range-selects rows 0..2 cleanly.
+	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Shift: true})
+	m = nxt.(Model)
+	if !m.agendaSelectedIDs[t1.ID] || !m.agendaSelectedIDs[t2.ID] || !m.agendaSelectedIDs[t3.ID] {
+		t.Fatalf("expected all 3 selected via Shift+Click in agenda, got %+v", m.agendaSelectedIDs)
+	}
+
+	// Esc clears agenda multi-select first without closing Agenda.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if !m.agendaOpen || len(m.agendaSelectedIDs) != 0 {
+		t.Fatalf("expected Esc to clear agenda selection keeping agendaOpen=true, got open=%v sel=%+v", m.agendaOpen, m.agendaSelectedIDs)
+	}
+
+	// Select CORE-2 and CORE-3 and batch-plan them for Today ('h').
+	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
+	m = nxt.(Model)
+	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y3, Action: tea.MouseActionPress, Button: tea.MouseButtonRight})
+	m = nxt.(Model)
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'h')
+	m = runModelCmd(t, m, cmd)
+	if len(m.agendaSelectedIDs) != 0 || m.agendaData == nil || len(m.agendaData.PlannedTasks) != 2 {
+		t.Fatalf("expected 2 planned tasks after batch 'h', got sel=%d planned=%d", len(m.agendaSelectedIDs), len(m.agendaData.PlannedTasks))
+	}
+
+	// Switch to Mañana via clicking the "[2] Mañana" tab inside Agenda, then back to "[1] Hoy".
+	agendaView := m.View()
+	tabsY := findScreenLineY(agendaView, "[2] Mañana")
+	tabsLine := strings.Split(ansi.Strip(agendaView), "\n")[tabsY]
+	mananaX := strings.Index(tabsLine, "[2] Mañana")
+	nxt, cmd = m.Update(tea.MouseMsg{X: mananaX + 2, Y: tabsY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if m.agendaDate != "tomorrow" {
+		t.Fatalf("expected agendaDate=tomorrow after clicking tab, got %q", m.agendaDate)
+	}
+	hoyX := strings.Index(tabsLine, "[1] Hoy")
+	nxt, cmd = m.Update(tea.MouseMsg{X: hoyX + 2, Y: tabsY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+
+	// Mark CORE-2 and CORE-3 done in batch ('Ctrl+Click' on planned rows then 'd'), staying in Agenda.
+	y2 = findScreenLineY(m.View(), "CORE-2")
+	y3 = findScreenLineY(m.View(), "CORE-3")
+	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
+	m = nxt.(Model)
+	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y3, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
+	m = nxt.(Model)
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'd')
+	m = runModelCmd(t, m, cmd)
+	if !m.agendaOpen || len(m.agendaData.CompletedTasks) != 2 || len(m.agendaSelectableRows()) != 1 {
+		t.Fatalf("expected 2 completed and 1 remaining row in Agenda, got open=%v comp=%d rows=%d", m.agendaOpen, len(m.agendaData.CompletedTasks), len(m.agendaSelectableRows()))
+	}
+
+	// Double-click CORE-1 -> closes Agenda and opens detail panel on CORE-1; main selection remains untouched.
+	y1 = findScreenLineY(m.View(), "CORE-1")
+	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	now = now.Add(120 * time.Millisecond)
+	nxt, cmd = m.Update(tea.MouseMsg{X: 8, Y: y1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if m.agendaOpen || !m.detailOpen || m.detailTaskID != t1.ID {
+		t.Fatalf("expected detail opened for CORE-1 on double-click, got agenda=%v detail=%v id=%d", m.agendaOpen, m.detailOpen, m.detailTaskID)
+	}
+	if !m.selectedTaskIDs[t1.ID] {
+		t.Fatal("expected main table selection to remain isolated from agenda operations")
+	}
+}
+
+func TestTUIDailyReviewMouseSelectionAndBatchActions(t *testing.T) {
+	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	t1, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Review alpha"})
+	t2, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Review beta"})
+	t3, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Review gamma"})
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 34})
+	m = runModelCmd(t, next.(Model), next.(Model).RefreshCmd())
+
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'r')
+	m = runModelCmd(t, m, cmd)
+	if !m.reviewOpen || len(m.reviewPending) != 3 {
+		t.Fatalf("expected reviewOpen with 3 pending items, got open=%v len=%d", m.reviewOpen, len(m.reviewPending))
+	}
+
+	view := m.View()
+	y1 := findScreenLineY(view, t1.Code)
+	y2 := findScreenLineY(view, t2.Code)
+	y3 := findScreenLineY(view, t3.Code)
+	if y1 < 0 || y2 < 0 || y3 < 0 {
+		t.Fatalf("failed to locate pending review rows in view:\n%s", ansi.Strip(view))
+	}
+
+	// Single click moves cursor; double-click cycles carry-over action on that task.
+	nxt, _ := m.Update(tea.MouseMsg{X: 8, Y: y2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.reviewCursor != 1 {
+		t.Fatalf("expected reviewCursor=1 on click, got %d", m.reviewCursor)
+	}
+	initialAction := m.ReviewAction(t2.ID)
+	now = now.Add(100 * time.Millisecond)
+	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.ReviewAction(t2.ID) != initialAction.Next() {
+		t.Fatalf("expected double-click to cycle review action from %v to %v, got %v", initialAction, initialAction.Next(), m.ReviewAction(t2.ID))
+	}
+
+	// Ctrl+Click t1, Shift+Click t3 -> range-selects all 3 pending items; batch 'd' marks all Done.
+	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
+	m = nxt.(Model)
+	if len(m.reviewSelectedIDs) != 1 || !m.reviewSelectedIDs[t1.ID] {
+		t.Fatalf("expected t1 selected via Ctrl+Click, got %+v", m.reviewSelectedIDs)
+	}
+	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y3, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Shift: true})
+	m = nxt.(Model)
+	if len(m.reviewSelectedIDs) != 3 {
+		t.Fatalf("expected 3 items selected via Shift+Click range, got %+v", m.reviewSelectedIDs)
+	}
+
+	m, _ = sendKey(t, m, tea.KeyRunes, 'd')
+	if len(m.reviewSelectedIDs) != 0 {
+		t.Fatalf("expected review selection cleared after batch 'd', got %+v", m.reviewSelectedIDs)
+	}
+	for _, id := range []int64{t1.ID, t2.ID, t3.ID} {
+		if m.ReviewAction(id) != service.ActionDone {
+			t.Fatalf("expected task %d marked ActionDone, got %v", id, m.ReviewAction(id))
+		}
+	}
+
+	// 'V' selects all pending items, 'b' marks them ActionBacklog; 'v' + Esc clears selection first before closing.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'V')
+	if len(m.reviewSelectedIDs) != 3 {
+		t.Fatalf("expected 3 items selected with 'V', got %+v", m.reviewSelectedIDs)
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'b')
+	for _, id := range []int64{t1.ID, t2.ID, t3.ID} {
+		if m.ReviewAction(id) != service.ActionBacklog {
+			t.Fatalf("expected task %d marked ActionBacklog, got %v", id, m.ReviewAction(id))
+		}
+	}
+
+	m, _ = sendKey(t, m, tea.KeyRunes, 'v')
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if !m.reviewOpen || len(m.reviewSelectedIDs) != 0 {
+		t.Fatalf("expected first Esc to clear review selection keeping reviewOpen=true, got open=%v sel=%+v", m.reviewOpen, m.reviewSelectedIDs)
+	}
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.reviewOpen {
+		t.Fatal("expected second Esc to close Daily Review")
+	}
+}
+
+func TestTUITaskOrderingAndDetailMouseInteraction(t *testing.T) {
+	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	dueLater := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	dueSoon := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+
+	_, _ = env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Done first", Status: domain.StatusDone, Priority: domain.PriorityUrgent})
+	tLater, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Todo high later", Status: domain.StatusTodo, Priority: domain.PriorityHigh, DueDate: &dueLater})
+	tSoon, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Todo high soon", Status: domain.StatusTodo, Priority: domain.PriorityHigh, DueDate: &dueSoon})
+	tUrgent, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Todo urgent nodue", Status: domain.StatusTodo, Priority: domain.PriorityUrgent})
+	tIP, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "In progress low", Status: domain.StatusInProgress, Priority: domain.PriorityLow})
+	tBacklog, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Backlog item", Status: domain.StatusBacklog})
+	tCanceled, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Canceled item", Status: domain.StatusCanceled})
+
+	if _, err := env.checklistSvc.Add(ctx, tIP.Code, "Paso alpha"); err != nil {
+		t.Fatalf("add checklist 1: %v", err)
+	}
+	if _, err := env.checklistSvc.Add(ctx, tIP.Code, "Paso beta"); err != nil {
+		t.Fatalf("add checklist 2: %v", err)
+	}
+	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, tIP.Code, 20*time.Minute, "session work"); err != nil {
+		t.Fatalf("add time entry: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
+	m = runModelCmd(t, next.(Model), next.(Model).RefreshCmd())
+
+	// Switch to FilterAll to verify full ordering:
+	// in_progress -> todo (urgent -> high dueSoon -> high dueLater) -> backlog -> done -> canceled.
+	m, _ = sendKey(t, m, tea.KeyRunes, '2')
+	got := m.FilteredTasks()
+	wantCodes := []string{tIP.Code, tUrgent.Code, tSoon.Code, tLater.Code, tBacklog.Code, "CORE-1", tCanceled.Code}
+	if len(got) != len(wantCodes) {
+		t.Fatalf("expected %d tasks, got %d", len(wantCodes), len(got))
+	}
+	for i, want := range wantCodes {
+		if got[i].Code != want {
+			t.Fatalf("order mismatch at index %d: want %s, got %s", i, want, got[i].Code)
+		}
+	}
+
+	// Open Split View detail on first task (tIP).
+	m, _ = sendKey(t, m, tea.KeyRunes, 'g')
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if !m.detailOpen || !m.isSplitView() {
+		t.Fatalf("expected split view detail open")
+	}
+	view := ansi.Strip(m.View())
+	for _, wantHint := range []string{"c +paso", "v check", "Tab sección"} {
+		if !strings.Contains(view, wantHint) {
+			t.Fatalf("expected detail hint %q in view:\n%s", wantHint, view)
+		}
+	}
+
+	// Find exact coordinates of "Paso beta" in the right split pane.
+	lines := strings.Split(view, "\n")
+	betaY := findScreenLineY(view, "Paso beta")
+	if betaY < 0 {
+		t.Fatalf("could not locate Paso beta in split detail view:\n%s", view)
+	}
+	betaTitleX := strings.Index(lines[betaY], "Paso beta")
+	// Single click on title text -> focuses detail & selects Paso beta (index 1) without toggling.
+	nxt, cmd := m.Update(tea.MouseMsg{X: betaTitleX + 1, Y: betaY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if !m.detailFocused || m.detailSection != 0 || m.detailChecklistCursor != 1 || m.detailChecklist[1].Done {
+		t.Fatalf("expected Paso beta selected cleanly without toggling, focused=%v sec=%d cur=%d done=%v", m.detailFocused, m.detailSection, m.detailChecklistCursor, m.detailChecklist[1].Done)
+	}
+
+	// Single click directly on "[ ]" checkbox of Paso alpha -> toggles immediately!
+	alphaY := findScreenLineY(m.View(), "Paso alpha")
+	alphaLine := strings.Split(ansi.Strip(m.View()), "\n")[alphaY]
+	alphaBoxX := strings.Index(alphaLine, "[ ]")
+	nxt, cmd = m.Update(tea.MouseMsg{X: alphaBoxX + 1, Y: alphaY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if !m.detailChecklist[0].Done {
+		t.Fatal("expected single click on [ ] checkbox to toggle Paso alpha done")
+	}
+
+	// Double-click on Paso beta title -> toggles Paso beta done.
+	nxt, cmd = m.Update(tea.MouseMsg{X: betaTitleX + 1, Y: betaY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	now = now.Add(120 * time.Millisecond)
+	nxt, cmd = m.Update(tea.MouseMsg{X: betaTitleX + 1, Y: betaY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if !m.detailChecklist[1].Done {
+		t.Fatal("expected double-click on checklist item to toggle Paso beta done")
+	}
+
+	// Switch to narrow single-pane detail and double-click Time Entry -> opens modeEditEntry.
+	nxt, _ = m.Update(tea.WindowSizeMsg{Width: 90, Height: 34})
+	m = nxt.(Model)
+	narrowView := ansi.Strip(m.View())
+	entryY := findScreenLineY(narrowView, "session work")
+	if entryY < 0 {
+		t.Fatalf("could not locate time entry in narrow detail view:\n%s", narrowView)
+	}
+	entryX := strings.Index(strings.Split(narrowView, "\n")[entryY], "session work")
+	nxt, _ = m.Update(tea.MouseMsg{X: entryX + 1, Y: entryY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.detailSection != 1 || m.detailEntryCursor != 0 {
+		t.Fatalf("expected detailSection=1 after clicking entry, got sec=%d cur=%d", m.detailSection, m.detailEntryCursor)
+	}
+	now = now.Add(120 * time.Millisecond)
+	nxt, _ = m.Update(tea.MouseMsg{X: entryX + 1, Y: entryY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.mode != modeEditEntry {
+		t.Fatalf("expected modeEditEntry on double-click of time entry, got %v", m.mode)
 	}
 }

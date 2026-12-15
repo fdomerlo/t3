@@ -7,7 +7,9 @@ import (
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
 )
 
@@ -23,16 +25,33 @@ type agendaRow struct {
 	item    service.AgendaTaskItem
 }
 
+type agendaDateTabHit struct {
+	startX  int
+	endX    int
+	dateKey string
+}
+
+type agendaContentLayout struct {
+	content   string
+	focusLine int
+	rowLines  []int
+	dateTabs  []agendaDateTabHit
+}
+
+func (m Model) activeAgendaCycleID() *int64 {
+	if m.filterActiveCycle && m.activeCycle != nil {
+		id := m.activeCycle.ID
+		return &id
+	}
+	return nil
+}
+
 func (m Model) loadAgendaCmd(dateRaw, feedback string) tea.Cmd {
 	if strings.TrimSpace(dateRaw) == "" {
 		dateRaw = "today"
 	}
 	projectKey := m.selectedProjectKey
-	var cycleID *int64
-	if m.filterActiveCycle && m.activeCycle != nil {
-		id := m.activeCycle.ID
-		cycleID = &id
-	}
+	cycleID := m.activeAgendaCycleID()
 	loc := m.location
 	return func() tea.Msg {
 		if m.agendaSvc == nil {
@@ -61,6 +80,7 @@ func (m *Model) openAgenda(dateRaw string) tea.Cmd {
 	m.agendaOpen = true
 	m.agendaDate = dateRaw
 	m.agendaCursor = 0
+	clearIDSet(m.agendaSelectedIDs)
 	m.agendaViewport.GotoTop()
 	m.syncAgendaViewport()
 	return m.loadAgendaCmd(dateRaw, "")
@@ -83,20 +103,67 @@ func (m Model) agendaSelectableRows() []agendaRow {
 	return rows
 }
 
+func agendaRowIDs(rows []agendaRow) []int64 {
+	ids := make([]int64, len(rows))
+	for i, r := range rows {
+		ids[i] = r.item.Task.ID
+	}
+	return ids
+}
+
+func (m Model) agendaTargetRefs(rows []agendaRow) []string {
+	if len(rows) == 0 {
+		return nil
+	}
+	if len(m.agendaSelectedIDs) > 0 {
+		seen := make(map[int64]bool, len(m.agendaSelectedIDs))
+		refs := make([]string, 0, len(m.agendaSelectedIDs))
+		for _, r := range rows {
+			id := r.item.Task.ID
+			if m.agendaSelectedIDs[id] && !seen[id] {
+				seen[id] = true
+				refs = append(refs, r.item.Task.Code)
+			}
+		}
+		if len(refs) > 0 {
+			return refs
+		}
+	}
+	idx := m.agendaCursor
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(rows) {
+		idx = len(rows) - 1
+	}
+	return []string{rows[idx].item.Task.Code}
+}
+
 func (m *Model) syncAgendaViewport() {
 	boxW := maxInt(m.effectiveWidth()-2, 24)
 	innerW := maxInt(boxW-2, 20)
 	m.agendaViewport.Width = innerW
 	m.agendaViewport.Height = m.viewportBodyHeight()
-	content, focusLine := m.renderAgendaContent(innerW)
-	m.agendaViewport.SetContent(content)
-	if focusLine >= 0 {
-		if focusLine < m.agendaViewport.YOffset {
-			m.agendaViewport.SetYOffset(focusLine)
-		} else if focusLine >= m.agendaViewport.YOffset+m.agendaViewport.Height {
-			m.agendaViewport.SetYOffset(focusLine - m.agendaViewport.Height + 1)
+	layout := m.buildAgendaContent(innerW)
+	m.agendaViewport.SetContent(layout.content)
+	if layout.focusLine >= 0 {
+		m.ensureViewportLineVisible(&m.agendaViewport, layout.focusLine)
+	}
+}
+
+func (m Model) reloadAfterAgendaAction(agendaDate, feedback string, selectID int64) tea.Msg {
+	if agendaDate != "" && m.agendaSvc != nil {
+		ag, err := m.agendaSvc.BuildAgenda(m.ctx, service.AgendaInput{
+			Date:       agendaDate,
+			ProjectKey: m.selectedProjectKey,
+			CycleID:    m.activeAgendaCycleID(),
+			Location:   m.location,
+		})
+		if err == nil {
+			return agendaLoadedMsg{agenda: &ag, date: agendaDate, feedback: feedback}
 		}
 	}
+	return m.loadDataCmd(selectID, feedback)()
 }
 
 func (m Model) planTasksCmd(refs []string, target, agendaDate string) tea.Cmd {
@@ -121,21 +188,36 @@ func (m Model) planTasksCmd(refs []string, target, agendaDate string) tea.Cmd {
 		if len(updated) == 1 {
 			feedback = fmt.Sprintf("%s → %s", updated[0].Code, label)
 		}
-		if agendaDate != "" {
-			ag, err := m.agendaSvc.BuildAgenda(m.ctx, service.AgendaInput{
-				Date:       agendaDate,
-				ProjectKey: m.selectedProjectKey,
-				Location:   m.location,
-			})
-			if err == nil {
-				return agendaLoadedMsg{agenda: &ag, date: agendaDate, feedback: feedback}
-			}
+		var selectID int64
+		if len(updated) == 1 {
+			selectID = updated[0].ID
+		}
+		return m.reloadAfterAgendaAction(agendaDate, feedback, selectID)
+	}
+}
+
+func (m Model) completeAgendaTasksCmd(refs []string, agendaDate string) tea.Cmd {
+	return func() tea.Msg {
+		if m.taskSvc == nil {
+			return dataLoadedMsg{err: fmt.Errorf("task service not configured")}
+		}
+		done := domain.StatusDone
+		updated, err := m.taskSvc.BatchUpdate(m.ctx, service.BatchUpdateInput{
+			Refs:   refs,
+			Status: &done,
+		})
+		if err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		feedback := fmt.Sprintf("%d tarea(s) completada(s)", len(updated))
+		if len(updated) == 1 {
+			feedback = fmt.Sprintf("%s marcada como done", updated[0].Code)
 		}
 		var selectID int64
 		if len(updated) == 1 {
 			selectID = updated[0].ID
 		}
-		return m.loadDataCmd(selectID, feedback)()
+		return m.reloadAfterAgendaAction(agendaDate, feedback, selectID)
 	}
 }
 
@@ -148,7 +230,18 @@ func (m Model) updateAgendaMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.help.ShowAll = m.showFullHelp
 		m.syncAgendaViewport()
 		return m, nil
-	case key.Matches(msg, m.keys.Clear), key.Matches(msg, m.keys.Agenda):
+	case key.Matches(msg, m.keys.Agenda):
+		m.agendaOpen = false
+		m.agendaData = nil
+		clearIDSet(m.agendaSelectedIDs)
+		m.syncWidgets()
+		return m, m.loadDataCmd(0, "")
+	case key.Matches(msg, m.keys.Clear):
+		if len(m.agendaSelectedIDs) > 0 {
+			clearIDSet(m.agendaSelectedIDs)
+			m.syncAgendaViewport()
+			return m, nil
+		}
 		m.agendaOpen = false
 		m.agendaData = nil
 		m.syncWidgets()
@@ -217,22 +310,42 @@ func (m Model) updateAgendaMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	selected := rows[m.agendaCursor].item.Task
 
+	switch {
+	case key.Matches(msg, m.keys.SelectToggle):
+		toggleIDInSet(&m.agendaSelectedIDs, selected.ID)
+		m.syncAgendaViewport()
+		return m, nil
+	case key.Matches(msg, m.keys.SelectAll):
+		toggleAllIDsInSet(&m.agendaSelectedIDs, agendaRowIDs(rows))
+		m.syncAgendaViewport()
+		return m, nil
+	}
+
 	switch msg.String() {
 	case "h":
-		return m, m.planTasksCmd([]string{selected.Code}, "today", m.agendaDate)
+		refs := m.agendaTargetRefs(rows)
+		clearIDSet(m.agendaSelectedIDs)
+		return m, m.planTasksCmd(refs, "today", m.agendaDate)
 	case "m":
-		return m, m.planTasksCmd([]string{selected.Code}, "tomorrow", m.agendaDate)
+		refs := m.agendaTargetRefs(rows)
+		clearIDSet(m.agendaSelectedIDs)
+		return m, m.planTasksCmd(refs, "tomorrow", m.agendaDate)
 	case "u":
-		return m, m.planTasksCmd([]string{selected.Code}, "none", m.agendaDate)
+		refs := m.agendaTargetRefs(rows)
+		clearIDSet(m.agendaSelectedIDs)
+		return m, m.planTasksCmd(refs, "none", m.agendaDate)
 	case "t", " ":
 		m.agendaOpen = false
+		clearIDSet(m.agendaSelectedIDs)
 		return m, m.toggleTimerCmd(selected)
 	case "d":
-		m.agendaOpen = false
-		return m, m.markDoneCmd(selected)
+		refs := m.agendaTargetRefs(rows)
+		clearIDSet(m.agendaSelectedIDs)
+		return m, m.completeAgendaTasksCmd(refs, m.agendaDate)
 	case "enter":
 		m.agendaOpen = false
 		m.agendaData = nil
+		clearIDSet(m.agendaSelectedIDs)
 		return m, m.openDetail(selected)
 	}
 	return m, nil
@@ -254,7 +367,10 @@ func (m Model) renderAgendaView(w int) string {
 	boxW := maxInt(w-2, 24)
 	innerW := maxInt(boxW-2, 20)
 
-	hint := "1 Hoy · 2 Mañana · 3 Ayer · ↑↓ sel · h hoy · m mañana · u quitar · t timer · Enter detalle · Esc volver"
+	hint := "1 Hoy · 2 Mañana · 3 Ayer · ↑↓/click sel · v/V multi · h hoy · m mañana · u quitar · d done · Esc volver"
+	if len(m.agendaSelectedIDs) > 0 {
+		hint = fmt.Sprintf("☑ %d sel. · %s", len(m.agendaSelectedIDs), hint)
+	}
 	if m.agendaViewport.TotalLineCount() > m.agendaViewport.VisibleLineCount() {
 		hint = fmt.Sprintf("%3.0f%% · %s", m.agendaViewport.ScrollPercent()*100, hint)
 	}
@@ -266,26 +382,44 @@ func (m Model) renderAgendaView(w int) string {
 	return m.styles.DetailBox.BorderForeground(m.styles.ModalTitle.GetForeground()).Width(boxW).Render(body)
 }
 
-func (m Model) renderAgendaContent(innerW int) (string, int) {
+func (m Model) buildAgendaContent(innerW int) agendaContentLayout {
 	var lines []string
 	focusLine := -1
 
-	dayTab := func(keyLabel, dateKey, title string) string {
-		label := fmt.Sprintf("[%s] %s", keyLabel, title)
-		if m.agendaDate == dateKey {
-			return m.styles.TabActive.Render(label)
-		}
-		return m.styles.TabInactive.Render(label)
+	daySpecs := []struct {
+		keyLabel string
+		dateKey  string
+		title    string
+	}{
+		{"1", "today", "Hoy"},
+		{"2", "tomorrow", "Mañana"},
+		{"3", "yesterday", "Ayer"},
 	}
-	lines = append(lines, strings.Join([]string{
-		dayTab("1", "today", "Hoy"),
-		dayTab("2", "tomorrow", "Mañana"),
-		dayTab("3", "yesterday", "Ayer"),
-	}, " "))
+	var tabParts []string
+	var dateTabs []agendaDateTabHit
+	tabX := 0
+	for i, spec := range daySpecs {
+		if i > 0 {
+			tabParts = append(tabParts, " ")
+			tabX++
+		}
+		label := fmt.Sprintf("[%s] %s", spec.keyLabel, spec.title)
+		var rendered string
+		if m.agendaDate == spec.dateKey {
+			rendered = m.styles.TabActive.Render(label)
+		} else {
+			rendered = m.styles.TabInactive.Render(label)
+		}
+		rw := lipgloss.Width(rendered)
+		tabParts = append(tabParts, rendered)
+		dateTabs = append(dateTabs, agendaDateTabHit{startX: tabX, endX: tabX + rw, dateKey: spec.dateKey})
+		tabX += rw
+	}
+	lines = append(lines, strings.Join(tabParts, ""))
 
 	if m.agendaData == nil {
 		lines = append(lines, m.styles.EmptyState.Render("Cargando agenda diaria..."))
-		return strings.Join(lines, "\n"), -1
+		return agendaContentLayout{content: strings.Join(lines, "\n"), focusLine: -1, dateTabs: dateTabs}
 	}
 
 	ag := m.agendaData
@@ -303,6 +437,7 @@ func (m Model) renderAgendaContent(innerW int) (string, int) {
 	))
 
 	rowIdx := 0
+	var rowLines []int
 	renderGroup := func(title string, emptyMsg string, items []service.AgendaTaskItem, highlightOverdue bool) {
 		lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 		lines = append(lines, m.styles.SectionTitle.Render(fmt.Sprintf("%s (%d)", title, len(items))))
@@ -311,12 +446,13 @@ func (m Model) renderAgendaContent(innerW int) (string, int) {
 			return
 		}
 		for _, it := range items {
-			isSel := rowIdx == m.agendaCursor
-			prefix := "  "
-			if isSel {
-				prefix = "▶ "
+			isCursor := rowIdx == m.agendaCursor
+			isChecked := m.agendaSelectedIDs[it.Task.ID]
+			if isCursor {
 				focusLine = len(lines)
 			}
+			rowLines = append(rowLines, len(lines))
+			prefix := listSelectionMarker(isCursor, isChecked)
 			recurTag := ""
 			if it.Task.Recurrence != "" {
 				recurTag = " ↻" + it.Task.Recurrence
@@ -334,8 +470,10 @@ func (m Model) renderAgendaContent(innerW int) (string, int) {
 			)
 			row = truncateText(row, innerW)
 			switch {
-			case isSel:
+			case isCursor:
 				lines = append(lines, m.styles.RowSelected.Width(innerW).Render(row))
+			case isChecked:
+				lines = append(lines, m.styles.Code.Render(row))
 			case highlightOverdue:
 				lines = append(lines, m.styles.StatusCanceled.Render(row))
 			default:
@@ -393,5 +531,10 @@ func (m Model) renderAgendaContent(innerW int) (string, int) {
 		}
 	}
 
-	return strings.Join(lines, "\n"), focusLine
+	return agendaContentLayout{
+		content:   strings.Join(lines, "\n"),
+		focusLine: focusLine,
+		rowLines:  rowLines,
+		dateTabs:  dateTabs,
+	}
 }

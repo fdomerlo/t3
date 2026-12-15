@@ -622,13 +622,16 @@ func TestTaskServiceRecurrenceSpawnsNextOnComplete(t *testing.T) {
 
 	all, err := taskSvc.ListTasks(ctx, domain.TaskFilter{})
 	if err != nil || len(all) != 2 {
-		t.Fatalf("expected 2 tasks (completed + next occurrence), got %d err=%v", len(all), err)
+		t.Fatalf("expected 2 tasks (next occurrence + completed), got %d err=%v", len(all), err)
 	}
-	next := all[1]
+	next := all[0]
 	if next.Code != "CORE-2" || next.Status != domain.StatusTodo || next.Recurrence != "daily" ||
 		domain.FormatDueDate(next.DueDate) != "2026-12-16" || len(next.Labels) != 1 || next.Labels[0] != "routine" ||
 		next.Checklist.Total != 1 || next.Checklist.Done != 0 {
 		t.Fatalf("unexpected spawned recurrence task: %+v", next)
+	}
+	if all[1].Code != "CORE-1" || all[1].Status != domain.StatusDone {
+		t.Fatalf("expected completed CORE-1 ordered after todo CORE-2, got %+v", all[1])
 	}
 
 	// Re-completing an already done task must NOT spawn duplicates.

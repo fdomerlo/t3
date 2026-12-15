@@ -714,7 +714,19 @@ func (s *Store) ListTasks(ctx context.Context, filter domain.TaskFilter) ([]doma
 		)`
 		args = append(args, label)
 	}
-	query += ` ORDER BY t.id ASC`
+	query += ` ORDER BY
+		CASE t.status
+			WHEN 'in_progress' THEN 0
+			WHEN 'todo' THEN 1
+			WHEN 'backlog' THEN 2
+			WHEN 'done' THEN 3
+			WHEN 'canceled' THEN 4
+			ELSE 5
+		END ASC,
+		t.priority DESC,
+		CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END ASC,
+		t.due_date ASC,
+		t.id ASC`
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {

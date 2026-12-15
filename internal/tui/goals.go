@@ -165,15 +165,22 @@ func (m Model) renderFocusGoalsForm(innerW int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m Model) liveTodayFocusDuration() time.Duration {
-	d := m.focusProgress.TodayTracked
+func (m Model) liveActiveDelta() time.Duration {
 	if m.activeTimer.Active && m.activeTimer.Task != nil {
 		delta := m.ActiveElapsed() - m.activeTimer.Elapsed
 		if delta > 0 {
-			d += delta
+			return delta
 		}
 	}
-	return d
+	return 0
+}
+
+func (m Model) liveTodayFocusDuration() time.Duration {
+	return m.focusProgress.TodayTracked + m.liveActiveDelta()
+}
+
+func (m Model) liveWeekFocusDuration() time.Duration {
+	return m.focusProgress.WeekTracked + m.liveActiveDelta()
 }
 
 func (m *Model) checkBreakReminder() tea.Cmd {

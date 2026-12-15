@@ -315,6 +315,12 @@ func sortAgendaTasks(items []AgendaTaskItem) {
 		if a.Priority != b.Priority {
 			return a.Priority > b.Priority
 		}
+		if (a.DueDate != nil) != (b.DueDate != nil) {
+			return a.DueDate != nil
+		}
+		if a.DueDate != nil && b.DueDate != nil && !a.DueDate.Equal(*b.DueDate) {
+			return a.DueDate.Before(*b.DueDate)
+		}
 		return a.ID < b.ID
 	})
 }

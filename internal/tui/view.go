@@ -154,7 +154,39 @@ func (m Model) View() string {
 	return strings.Join(lines, "\n")
 }
 
-func (m Model) renderHeader(w int) string {
+type headerTargetKind int
+
+const (
+	headerTargetFilter headerTargetKind = iota
+	headerTargetAgenda
+	headerTargetReview
+	headerTargetReports
+)
+
+type headerHit struct {
+	startX     int
+	endX       int
+	kind       headerTargetKind
+	filterMode FilterMode
+}
+
+type contextTargetKind int
+
+const (
+	contextTargetProject contextTargetKind = iota
+	contextTargetCycle
+	contextTargetDue
+	contextTargetLabel
+	contextTargetOverdue
+)
+
+type contextHit struct {
+	startX int
+	endX   int
+	kind   contextTargetKind
+}
+
+func (m Model) buildHeader(w int) (string, []headerHit) {
 	activeCnt := m.countByFilter(FilterActive)
 	allCnt := m.countByFilter(FilterAll)
 	backlogCnt := m.countByFilter(FilterBacklog)
@@ -170,34 +202,120 @@ func (m Model) renderHeader(w int) string {
 	}
 
 	compact := w < 64
-	var renderedTabs []string
-	for _, tab := range tabs {
-		label := tab.full
-		if compact {
-			label = tab.short
-		}
-		if m.filterMode == tab.mode {
-			renderedTabs = append(renderedTabs, m.styles.TabActive.Render(label))
-		} else {
-			renderedTabs = append(renderedTabs, m.styles.TabInactive.Render(label))
-		}
-	}
-
 	leadSep := "  "
 	if compact {
 		leadSep = " "
 	}
-	line := m.styles.AppTitle.Render("t3") + leadSep + strings.Join(renderedTabs, " ")
+	overlayOpen := m.agendaOpen || m.reviewOpen || m.reportOpen
+
+	var parts []string
+	var hits []headerHit
+
+	prefix := m.styles.AppTitle.Render("t3") + leadSep
+	parts = append(parts, prefix)
+	curX := lipgloss.Width(prefix)
+
+	for i, tab := range tabs {
+		if i > 0 {
+			parts = append(parts, " ")
+			curX++
+		}
+		label := tab.full
+		if compact {
+			label = tab.short
+		}
+		var rendered string
+		if !overlayOpen && m.filterMode == tab.mode {
+			rendered = m.styles.TabActive.Render(label)
+		} else {
+			rendered = m.styles.TabInactive.Render(label)
+		}
+		tabW := lipgloss.Width(rendered)
+		parts = append(parts, rendered)
+		hits = append(hits, headerHit{
+			startX:     curX,
+			endX:       curX + tabW,
+			kind:       headerTargetFilter,
+			filterMode: tab.mode,
+		})
+		curX += tabW
+	}
+
+	viewButtons := []struct {
+		kind   headerTargetKind
+		full   string
+		short  string
+		active bool
+	}{
+		{headerTargetAgenda, "a Agenda", "a Agd", m.agendaOpen},
+		{headerTargetReview, "r Resumen", "r Res", m.reviewOpen},
+		{headerTargetReports, "T Reportes", "T Rep", m.reportOpen},
+	}
+
+	renderViewSet := func(useShort bool) (string, []headerHit, int) {
+		var vParts []string
+		var vHits []headerHit
+		vX := 0
+		for i, vb := range viewButtons {
+			if i > 0 {
+				vParts = append(vParts, " ")
+				vX++
+			}
+			label := vb.full
+			if useShort {
+				label = vb.short
+			}
+			var rendered string
+			if vb.active {
+				rendered = m.styles.ViewTabActive.Render(label)
+			} else {
+				rendered = m.styles.ViewTabInactive.Render(label)
+			}
+			vw := lipgloss.Width(rendered)
+			vParts = append(vParts, rendered)
+			vHits = append(vHits, headerHit{
+				startX: vX,
+				endX:   vX + vw,
+				kind:   vb.kind,
+			})
+			vX += vw
+		}
+		return strings.Join(vParts, ""), vHits, vX
+	}
+
+	sep := "   "
+	sepW := lipgloss.Width(sep)
+
+	viewStr, viewHits, viewW := renderViewSet(false)
+	if curX+sepW+viewW > w {
+		viewStr, viewHits, viewW = renderViewSet(true)
+	}
+	if curX+sepW+viewW <= w {
+		parts = append(parts, sep, viewStr)
+		viewOffset := curX + sepW
+		for _, vh := range viewHits {
+			vh.startX += viewOffset
+			vh.endX += viewOffset
+			hits = append(hits, vh)
+		}
+	}
+
+	line := strings.Join(parts, "")
 	if ver := strings.TrimSpace(m.version); ver != "" {
 		verBadge := m.styles.HeaderMeta.Render(ver)
 		if gap := w - lipgloss.Width(line) - lipgloss.Width(verBadge); gap >= 2 {
 			line += strings.Repeat(" ", gap) + verBadge
 		}
 	}
-	return lipgloss.NewStyle().MaxWidth(w).Render(line)
+	return lipgloss.NewStyle().MaxWidth(w).Render(line), hits
 }
 
-func (m Model) renderContextBar(w int) string {
+func (m Model) renderHeader(w int) string {
+	line, _ := m.buildHeader(w)
+	return line
+}
+
+func (m Model) buildContextBar(w int) (string, []contextHit) {
 	projLabel := "ALL"
 	if m.selectedProjectKey != "" {
 		projLabel = m.selectedProjectKey
@@ -221,24 +339,66 @@ func (m Model) renderContextBar(w int) string {
 		cyclePill = m.styles.ContextPill.Render("Ciclo: " + cycleLabel)
 	}
 
-	left := projPill + "   " + cyclePill
+	type pillSpec struct {
+		rendered string
+		kind     contextTargetKind
+		clickable bool
+	}
+	pills := []pillSpec{
+		{rendered: projPill, kind: contextTargetProject, clickable: true},
+		{rendered: cyclePill, kind: contextTargetCycle, clickable: true},
+	}
 	if m.dueFilter != domain.DueAny {
-		duePill := m.styles.ContextActive.Render("Vence: " + m.dueFilter.String())
-		left += "   " + duePill
+		pills = append(pills, pillSpec{
+			rendered:  m.styles.ContextActive.Render("Vence: " + m.dueFilter.String()),
+			kind:      contextTargetDue,
+			clickable: true,
+		})
 	}
 	if m.labelFilter != "" {
-		labelPill := m.styles.ContextActive.Render("Label: " + m.labelFilter)
-		left += "   " + labelPill
+		pills = append(pills, pillSpec{
+			rendered:  m.styles.ContextActive.Render("Label: " + m.labelFilter),
+			kind:      contextTargetLabel,
+			clickable: true,
+		})
 	}
 	if len(m.selectedTaskIDs) > 0 {
-		selPill := m.styles.ContextActive.Render(fmt.Sprintf("☑ %d sel.", len(m.selectedTaskIDs)))
-		left += "   " + selPill
-	}
-	if w < 72 {
-		return lipgloss.NewStyle().MaxWidth(w).Render(left)
+		pills = append(pills, pillSpec{
+			rendered:  m.styles.ContextActive.Render(fmt.Sprintf("☑ %d sel.", len(m.selectedTaskIDs))),
+			clickable: false,
+		})
 	}
 
-	var totalContext, doneContext int
+	var leftParts []string
+	var hits []contextHit
+	curX := 0
+	for i, p := range pills {
+		if i > 0 {
+			leftParts = append(leftParts, "   ")
+			curX += 3
+		}
+		pw := lipgloss.Width(p.rendered)
+		leftParts = append(leftParts, p.rendered)
+		if p.clickable && curX < w {
+			hits = append(hits, contextHit{
+				startX: curX,
+				endX:   minInt(curX+pw, w),
+				kind:   p.kind,
+			})
+		}
+		curX += pw
+	}
+	left := strings.Join(leftParts, "")
+	if w < 72 {
+		return lipgloss.NewStyle().MaxWidth(w).Render(left), hits
+	}
+
+	now := m.now
+	if now.IsZero() {
+		now = m.currentTime()
+	}
+
+	var totalContext, doneContext, overdueContext int
 	var totalDuration time.Duration
 	for _, t := range m.allTasks {
 		if !m.matchesContext(t) {
@@ -248,24 +408,78 @@ func (m Model) renderContextBar(w int) string {
 		if t.Status == domain.StatusDone {
 			doneContext++
 		}
+		if domain.DueOverdue.MatchesDue(t.DueDate, t.Status, now, m.location) {
+			overdueContext++
+		}
 		totalDuration += m.TaskDuration(t.ID)
 	}
+
+	overdueRendered := ""
+	if overdueContext > 0 {
+		overdueRendered = m.styles.ContextWarn.Render(fmt.Sprintf("⚠ %d venc.", overdueContext))
+	}
+
 	summaryText := fmt.Sprintf("✓ %d/%d · ⏱ %s", doneContext, totalContext, formatHMS(totalDuration))
+	goalPart := ""
 	if m.focusProgress.Settings.DailyGoalMinutes > 0 {
 		todayDur := m.liveTodayFocusDuration()
 		pct := (todayDur.Seconds() / (time.Duration(m.focusProgress.Settings.DailyGoalMinutes) * time.Minute).Seconds()) * 100.0
-		goalPart := fmt.Sprintf("🎯 %s/%s (%.0f%%)", formatEstimate(int(todayDur/time.Minute)), formatEstimate(m.focusProgress.Settings.DailyGoalMinutes), pct)
+		goalPart = fmt.Sprintf("🎯 %s/%s (%.0f%%)", formatEstimate(int(todayDur/time.Minute)), formatEstimate(m.focusProgress.Settings.DailyGoalMinutes), pct)
 		if pct >= 100 {
 			goalPart += " ✓"
 		}
-		summaryText = goalPart + " · " + summaryText
 	}
-	summary := m.styles.HeaderMeta.Render(summaryText)
-	gap := w - lipgloss.Width(left) - lipgloss.Width(summary)
-	if gap < 2 {
-		return lipgloss.NewStyle().MaxWidth(w).Render(left)
+
+	composeRight := func(withGoal, withSummary bool) string {
+		var segs []string
+		if overdueRendered != "" {
+			segs = append(segs, overdueRendered)
+		}
+		var metaSegs []string
+		if withGoal && goalPart != "" {
+			metaSegs = append(metaSegs, goalPart)
+		}
+		if withSummary {
+			metaSegs = append(metaSegs, summaryText)
+		}
+		if len(metaSegs) > 0 {
+			segs = append(segs, m.styles.HeaderMeta.Render(strings.Join(metaSegs, " · ")))
+		}
+		return strings.Join(segs, m.styles.HeaderMeta.Render(" · "))
 	}
-	return left + strings.Repeat(" ", gap) + summary
+
+	candidates := []string{
+		composeRight(true, true),
+		composeRight(false, true),
+	}
+	if overdueRendered != "" {
+		candidates = append(candidates, composeRight(false, false))
+	}
+
+	leftW := lipgloss.Width(left)
+	for _, right := range candidates {
+		if right == "" {
+			continue
+		}
+		gap := w - leftW - lipgloss.Width(right)
+		if gap >= 2 {
+			if overdueRendered != "" {
+				overdueStart := leftW + gap
+				hits = append(hits, contextHit{
+					startX: overdueStart,
+					endX:   overdueStart + lipgloss.Width(overdueRendered),
+					kind:   contextTargetOverdue,
+				})
+			}
+			return left + strings.Repeat(" ", gap) + right, hits
+		}
+	}
+	return lipgloss.NewStyle().MaxWidth(w).Render(left), hits
+}
+
+func (m Model) renderContextBar(w int) string {
+	line, _ := m.buildContextBar(w)
+	return line
 }
 
 func (m Model) renderTable(w int) string {
@@ -500,7 +714,7 @@ func (m Model) renderDetailPanel(w int) string {
 	boxW := maxInt(w-2, 20)
 	innerW := maxInt(boxW-2, 18)
 
-	hint := "i editar · a log · e editar log · x borrar · t timer · pgup/pgdn · Esc volver"
+	hint := "c +paso · v check · Tab sección · x borrar · i editar · a log · e editar log · t timer · Esc volver"
 	if m.isSplitView() {
 		if m.detailFocused {
 			hint = "←/h lista · " + hint
@@ -523,10 +737,23 @@ func (m Model) renderDetailPanel(w int) string {
 	return boxStyle.Width(boxW).Render(body)
 }
 
-func (m Model) renderDetailContent(innerW int) (string, int) {
+type detailContentLayout struct {
+	content             string
+	focusLine           int
+	checklistHeaderLine int
+	checklistRowLines   []int
+	entriesHeaderLine   int
+	entryRowLines       []int
+}
+
+func (m Model) buildDetailContent(innerW int) detailContentLayout {
 	task, ok := m.DetailTask()
 	if !ok {
-		return m.styles.EmptyState.Render(truncateText("Selecciona una tarea para ver su detalle.", innerW)), 0
+		return detailContentLayout{
+			content:             m.styles.EmptyState.Render(truncateText("Selecciona una tarea para ver su detalle.", innerW)),
+			checklistHeaderLine: -1,
+			entriesHeaderLine:   -1,
+		}
 	}
 
 	var lines []string
@@ -585,6 +812,7 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 	if m.detailSection == 0 && len(m.detailChecklist) > 0 {
 		checklistTitle = "▸ " + checklistTitle
 	}
+	checklistHeaderLine := len(lines)
 	lines = append(lines, m.styles.SectionTitle.Render(checklistTitle))
 
 	switch m.mode {
@@ -597,6 +825,7 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 		lines = append(lines, m.styles.FeedbackErr.Render(truncateText(fmt.Sprintf("¿Eliminar paso #%d? (y/Enter confirmar, n/Esc cancelar)", m.deletingChecklistID), innerW)))
 	}
 
+	checklistRowLines := make([]int, 0, len(m.detailChecklist))
 	if len(m.detailChecklist) == 0 {
 		lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin pasos. Pulsa 'c' para agregar.", innerW)))
 	} else {
@@ -609,6 +838,7 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 					focusLine = len(lines)
 				}
 			}
+			checklistRowLines = append(checklistRowLines, len(lines))
 			box := "[ ]"
 			if item.Done {
 				box = "[✓]"
@@ -629,6 +859,7 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 	if m.detailSection == 1 && len(m.detailChecklist) > 0 {
 		entriesTitle = "▸ " + entriesTitle
 	}
+	entriesHeaderLine := len(lines)
 	lines = append(lines, m.styles.SectionTitle.Render(entriesTitle))
 
 	switch m.mode {
@@ -640,6 +871,7 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 		lines = append(lines, m.styles.FeedbackErr.Render(truncateText(fmt.Sprintf("¿Eliminar registro #%d? (y/Enter confirmar, n/Esc cancelar)", m.deletingEntryID), innerW)))
 	}
 
+	entryRowLines := make([]int, 0, len(m.detailEntries))
 	if len(m.detailEntries) == 0 {
 		lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin sesiones registradas. Pulsa 'a' para agregar.", innerW)))
 	} else {
@@ -652,6 +884,7 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 					focusLine = len(lines)
 				}
 			}
+			entryRowLines = append(entryRowLines, len(lines))
 			ts := entry.StartedAt.Local().Format("2006-01-02 15:04")
 			durStr := formatHMS(entry.Duration(m.now))
 			statusSuffix := ""
@@ -674,7 +907,14 @@ func (m Model) renderDetailContent(innerW int) (string, int) {
 		}
 	}
 
-	return strings.Join(lines, "\n"), focusLine
+	return detailContentLayout{
+		content:             strings.Join(lines, "\n"),
+		focusLine:           focusLine,
+		checklistHeaderLine: checklistHeaderLine,
+		checklistRowLines:   checklistRowLines,
+		entriesHeaderLine:   entriesHeaderLine,
+		entryRowLines:       entryRowLines,
+	}
 }
 
 func (m Model) renderNewProjectForm(innerW int) string {
@@ -772,11 +1012,33 @@ func (m Model) renderEntryForm(innerW int) []string {
 	}
 }
 
+type reviewContentLayout struct {
+	content   string
+	focusLine int
+	rowLines  []int
+}
+
+func listSelectionMarker(isCursor, isChecked bool) string {
+	switch {
+	case isCursor && isChecked:
+		return "▶✓"
+	case isCursor:
+		return "▶ "
+	case isChecked:
+		return " ✓"
+	default:
+		return "  "
+	}
+}
+
 func (m Model) renderDailyReview(w int) string {
 	boxW := maxInt(w-2, 24)
 	innerW := maxInt(boxW-2, 20)
 
-	hint := "↑↓ sel · Space/Enter acción · d done · b backlog · c cerrar jornada · Esc volver"
+	hint := "↑↓/click sel · v/V multi · Space/Enter acción · d done · b backlog · c cerrar · Esc volver"
+	if len(m.reviewSelectedIDs) > 0 {
+		hint = fmt.Sprintf("☑ %d sel. · %s", len(m.reviewSelectedIDs), hint)
+	}
 	if m.reviewViewport.TotalLineCount() > m.reviewViewport.VisibleLineCount() {
 		hint = fmt.Sprintf("%3.0f%% · %s", m.reviewViewport.ScrollPercent()*100, hint)
 	}
@@ -788,14 +1050,14 @@ func (m Model) renderDailyReview(w int) string {
 	return m.styles.DetailBox.Width(boxW).Render(body)
 }
 
-func (m Model) renderDailyReviewContent(innerW int) (string, int) {
+func (m Model) buildDailyReviewContent(innerW int) reviewContentLayout {
 	var lines []string
 	focusLine := 0
 
 	if m.reviewReport == nil {
 		lines = append(lines, m.styles.SectionTitle.Render("Resumen Diario"))
 		lines = append(lines, m.styles.EmptyState.Render("Cargando resumen de hoy..."))
-		return strings.Join(lines, "\n"), 0
+		return reviewContentLayout{content: strings.Join(lines, "\n"), focusLine: 0}
 	}
 
 	rep := m.reviewReport
@@ -817,15 +1079,18 @@ func (m Model) renderDailyReviewContent(innerW int) (string, int) {
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 
 	lines = append(lines, m.styles.SectionTitle.Render(fmt.Sprintf("Pendientes — Arrastre al día siguiente (%d)", len(m.reviewPending))))
+	rowLines := make([]int, 0, len(m.reviewPending))
 	if len(m.reviewPending) == 0 {
 		lines = append(lines, m.styles.EmptyState.Render("Sin tareas pendientes (todo / in_progress)."))
 	} else {
 		for idx, item := range m.reviewPending {
-			cursor := "  "
-			if idx == m.reviewCursor {
-				cursor = "▶ "
+			isCursor := idx == m.reviewCursor
+			isChecked := m.reviewSelectedIDs[item.Task.ID]
+			if isCursor {
 				focusLine = len(lines)
 			}
+			rowLines = append(rowLines, len(lines))
+			cursor := listSelectionMarker(isCursor, isChecked)
 			action := m.ReviewAction(item.Task.ID)
 			badge := formatCarryOverBadge(action)
 			spent := ""
@@ -834,9 +1099,12 @@ func (m Model) renderDailyReviewContent(innerW int) (string, int) {
 			}
 			row := fmt.Sprintf("%s%s %s (%s)%s — %s", cursor, badge, item.Task.Code, item.Task.Status, spent, item.Task.Title)
 			row = truncateText(row, innerW)
-			if idx == m.reviewCursor {
+			switch {
+			case isCursor:
 				lines = append(lines, m.styles.RowSelected.Width(innerW).Render(row))
-			} else {
+			case isChecked:
+				lines = append(lines, m.styles.Code.Render(row))
+			default:
 				lines = append(lines, m.styles.RowNormal.Render(row))
 			}
 		}
@@ -877,7 +1145,11 @@ func (m Model) renderDailyReviewContent(innerW int) (string, int) {
 		}
 	}
 
-	return strings.Join(lines, "\n"), focusLine
+	return reviewContentLayout{
+		content:   strings.Join(lines, "\n"),
+		focusLine: focusLine,
+		rowLines:  rowLines,
+	}
 }
 
 func formatCarryOverBadge(action service.CarryOverAction) string {

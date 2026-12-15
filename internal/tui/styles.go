@@ -13,11 +13,14 @@ import (
 
 type Styles struct {
 	AppTitle       lipgloss.Style
-	TabActive      lipgloss.Style
-	TabInactive    lipgloss.Style
-	HeaderMeta     lipgloss.Style
-	ContextPill    lipgloss.Style
-	ContextActive  lipgloss.Style
+	TabActive       lipgloss.Style
+	TabInactive     lipgloss.Style
+	ViewTabActive   lipgloss.Style
+	ViewTabInactive lipgloss.Style
+	HeaderMeta      lipgloss.Style
+	ContextPill     lipgloss.Style
+	ContextActive   lipgloss.Style
+	ContextWarn     lipgloss.Style
 	SearchBox      lipgloss.Style
 	ModalBox       lipgloss.Style
 	DetailBox      lipgloss.Style
@@ -95,6 +98,15 @@ func DefaultStyles() Styles {
 			Foreground(textSecondary).
 			Background(surface).
 			Padding(0, 1),
+		ViewTabActive: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(onAccent).
+			Background(blue).
+			Padding(0, 1),
+		ViewTabInactive: lipgloss.NewStyle().
+			Foreground(blue).
+			Background(surface).
+			Padding(0, 1),
 		HeaderMeta: lipgloss.NewStyle().
 			Foreground(textSecondary),
 		ContextPill: lipgloss.NewStyle().
@@ -106,6 +118,9 @@ func DefaultStyles() Styles {
 			Foreground(onTeal).
 			Background(badgeTeal).
 			Padding(0, 1),
+		ContextWarn: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(red),
 		SearchBox: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(accent).

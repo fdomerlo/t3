@@ -26,46 +26,98 @@ var batchPriorities = []domain.Priority{
 	domain.PriorityUrgent,
 }
 
-func (m *Model) toggleTaskSelection(taskID int64) {
-	if m.selectedTaskIDs == nil {
-		m.selectedTaskIDs = make(map[int64]bool)
+func toggleIDInSet(set *map[int64]bool, id int64) {
+	if *set == nil {
+		*set = make(map[int64]bool)
 	}
-	if m.selectedTaskIDs[taskID] {
-		delete(m.selectedTaskIDs, taskID)
+	if (*set)[id] {
+		delete(*set, id)
 	} else {
-		m.selectedTaskIDs[taskID] = true
+		(*set)[id] = true
 	}
 }
 
-func (m *Model) toggleSelectAllFiltered() {
-	if len(m.filteredTasks) == 0 {
+func toggleAllIDsInSet(set *map[int64]bool, ids []int64) {
+	if len(ids) == 0 {
 		return
 	}
-	if m.selectedTaskIDs == nil {
-		m.selectedTaskIDs = make(map[int64]bool, len(m.filteredTasks))
+	if *set == nil {
+		*set = make(map[int64]bool, len(ids))
 	}
 	allSelected := true
-	for _, t := range m.filteredTasks {
-		if !m.selectedTaskIDs[t.ID] {
+	for _, id := range ids {
+		if !(*set)[id] {
 			allSelected = false
 			break
 		}
 	}
 	if allSelected {
-		for _, t := range m.filteredTasks {
-			delete(m.selectedTaskIDs, t.ID)
+		for _, id := range ids {
+			delete(*set, id)
 		}
 		return
 	}
-	for _, t := range m.filteredTasks {
-		m.selectedTaskIDs[t.ID] = true
+	for _, id := range ids {
+		(*set)[id] = true
 	}
 }
 
-func (m *Model) clearTaskSelection() {
-	for id := range m.selectedTaskIDs {
-		delete(m.selectedTaskIDs, id)
+func selectIDRangeInSet(set *map[int64]bool, ids []int64, fromIdx, toIdx int) {
+	if len(ids) == 0 {
+		return
 	}
+	if fromIdx > toIdx {
+		fromIdx, toIdx = toIdx, fromIdx
+	}
+	if fromIdx < 0 {
+		fromIdx = 0
+	}
+	if toIdx >= len(ids) {
+		toIdx = len(ids) - 1
+	}
+	if *set == nil {
+		*set = make(map[int64]bool, toIdx-fromIdx+1)
+	}
+	for i := fromIdx; i <= toIdx; i++ {
+		(*set)[ids[i]] = true
+	}
+}
+
+func clearIDSet(set map[int64]bool) {
+	for id := range set {
+		delete(set, id)
+	}
+}
+
+func pruneIDSet(set map[int64]bool, validIDs []int64) {
+	if len(set) == 0 {
+		return
+	}
+	exists := make(map[int64]bool, len(validIDs))
+	for _, id := range validIDs {
+		exists[id] = true
+	}
+	for id := range set {
+		if !exists[id] {
+			delete(set, id)
+		}
+	}
+}
+
+func (m *Model) toggleTaskSelection(taskID int64) {
+	toggleIDInSet(&m.selectedTaskIDs, taskID)
+}
+
+func (m *Model) toggleSelectAllFiltered() {
+	ids := make([]int64, len(m.filteredTasks))
+	for i, t := range m.filteredTasks {
+		ids[i] = t.ID
+	}
+	toggleAllIDsInSet(&m.selectedTaskIDs, ids)
+}
+
+func (m *Model) clearTaskSelection() {
+	clearIDSet(m.selectedTaskIDs)
 }
 
 func (m Model) selectedTaskRefs() []string {

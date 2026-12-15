@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 const doubleClickWindow = 400 * time.Millisecond
@@ -30,32 +30,81 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	if m.reviewOpen || m.reportOpen || m.agendaOpen {
-		return m, nil
-	}
-
-	// Header filter tabs click (Y == 0).
+	// Header tabs and view buttons click (Y == 0), including from active overlays.
 	if msg.Y == 0 && msg.Button == tea.MouseButtonLeft {
-		if filterMode, ok := m.hitTestHeaderTab(msg.X); ok {
-			m.filterMode = filterMode
-			m.applyFilter(0)
-			return m, nil
+		if hit, ok := m.hitTestHeader(msg.X); ok {
+			switch hit.kind {
+			case headerTargetFilter:
+				m.closeViewOverlays()
+				m.filterMode = hit.filterMode
+				m.applyFilter(0)
+				m.syncWidgets()
+				return m, nil
+			case headerTargetAgenda:
+				return m, m.toggleAgendaView()
+			case headerTargetReview:
+				return m, m.toggleDailyReviewView()
+			case headerTargetReports:
+				return m, m.toggleReportsView()
+			}
 		}
 		return m, nil
 	}
 
-	// Single-pane detail view: ignore table row hits.
-	if m.detailOpen && !m.isSplitView() {
+	if m.agendaOpen {
+		return m.handleAgendaMouse(msg)
+	}
+	if m.reviewOpen {
+		return m.handleDailyReviewMouse(msg)
+	}
+	if m.reportOpen {
 		return m, nil
 	}
 
-	// Split View right-pane click focuses the detail panel.
+	// Single-pane detail view: allow clicking inside detail pane, ignore table/context bar hits.
+	if m.detailOpen && !m.isSplitView() {
+		boxW := maxInt(m.effectiveWidth()-2, 20)
+		innerW := maxInt(boxW-2, 18)
+		return m.handleDetailMouse(msg, 0, boxW, innerW)
+	}
+
+	// Context bar pills click (Y == 2).
+	if msg.Y == 2 && (msg.Button == tea.MouseButtonLeft || msg.Button == tea.MouseButtonRight) {
+		if hit, ok := m.hitTestContextBar(msg.X); ok {
+			switch hit.kind {
+			case contextTargetProject:
+				if msg.Button == tea.MouseButtonRight {
+					m.cycleProjectFilterStep(-1)
+				} else {
+					m.cycleProjectFilterStep(1)
+				}
+				return m, nil
+			case contextTargetCycle:
+				m.toggleCycleFilter()
+				return m, nil
+			case contextTargetDue:
+				m.cycleDueFilter()
+				return m, nil
+			case contextTargetLabel:
+				m.cycleLabelFilter()
+				m.applyFilter(0)
+				m.syncWidgets()
+				return m, nil
+			case contextTargetOverdue:
+				m.toggleOverdueFilter()
+				return m, nil
+			}
+		}
+		return m, nil
+	}
+
+	// Split View right-pane click focuses the detail panel and handles detail interactions.
 	if m.isSplitView() {
-		leftW, _ := m.splitWidths()
+		leftW, rightW := m.splitWidths()
 		if msg.X >= leftW {
-			m.detailFocused = true
-			m.syncWidgets()
-			return m, nil
+			boxW := maxInt(rightW-2, 20)
+			innerW := maxInt(boxW-2, 18)
+			return m.handleDetailMouse(msg, leftW+3, boxW, innerW)
 		}
 	}
 
@@ -71,55 +120,210 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 
 	m.detailFocused = false
-	task := m.filteredTasks[idx]
+	ids := make([]int64, len(m.filteredTasks))
+	for i, t := range m.filteredTasks {
+		ids[i] = t.ID
+	}
+	handled, isDouble := m.applyListRowMouse(msg, idx, &m.cursor, ids, &m.selectedTaskIDs, "task")
+	if !handled {
+		return m, nil
+	}
+	m.adjustScroll()
+	if isDouble {
+		return m, m.openDetail(m.filteredTasks[idx])
+	}
+	m.syncWidgets()
+	return m, m.syncSplitPreviewAfterMove()
+}
 
+func (m *Model) applyListRowMouse(msg tea.MouseMsg, idx int, cursor *int, ids []int64, selectedSet *map[int64]bool, scope string) (handled bool, isDouble bool) {
+	if idx < 0 || idx >= len(ids) {
+		return false, false
+	}
+	id := ids[idx]
 	switch {
 	case msg.Button == tea.MouseButtonRight || (msg.Button == tea.MouseButtonLeft && msg.Ctrl):
-		m.cursor = idx
-		m.toggleTaskSelection(task.ID)
-		m.adjustScroll()
-		return m, m.syncSplitPreviewAfterMove()
+		*cursor = idx
+		toggleIDInSet(selectedSet, id)
+		m.resetClickDouble()
+		return true, false
 
 	case msg.Button == tea.MouseButtonLeft && msg.Shift:
-		start := m.cursor
-		end := idx
-		if start > end {
-			start, end = end, start
-		}
-		if start < 0 {
-			start = 0
-		}
-		if end >= len(m.filteredTasks) {
-			end = len(m.filteredTasks) - 1
-		}
-		for i := start; i <= end; i++ {
-			if m.selectedTaskIDs == nil {
-				m.selectedTaskIDs = make(map[int64]bool)
-			}
-			m.selectedTaskIDs[m.filteredTasks[i].ID] = true
-		}
-		m.cursor = idx
-		m.adjustScroll()
-		return m, m.syncSplitPreviewAfterMove()
+		selectIDRangeInSet(selectedSet, ids, *cursor, idx)
+		*cursor = idx
+		m.resetClickDouble()
+		return true, false
 
 	case msg.Button == tea.MouseButtonLeft:
-		now := m.currentTime()
-		isDoubleClick := !m.lastClickTime.IsZero() &&
-			m.lastClickTaskID == task.ID &&
-			now.Sub(m.lastClickTime) <= doubleClickWindow
-		m.cursor = idx
-		m.adjustScroll()
-		if isDoubleClick {
-			m.lastClickTime = time.Time{}
-			m.lastClickTaskID = 0
-			return m, m.openDetail(task)
+		*cursor = idx
+		return true, m.consumeClickForDouble(fmt.Sprintf("%s:%d", scope, id))
+	}
+	return false, false
+}
+
+func (m *Model) resetClickDouble() {
+	m.lastClickTime = time.Time{}
+	m.lastClickTarget = ""
+}
+
+func (m *Model) consumeClickForDouble(target string) bool {
+	now := m.currentTime()
+	if !m.lastClickTime.IsZero() && m.lastClickTarget == target && now.Sub(m.lastClickTime) <= doubleClickWindow {
+		m.resetClickDouble()
+		return true
+	}
+	m.lastClickTime = now
+	m.lastClickTarget = target
+	return false
+}
+
+func (m Model) boxContentCoords(msg tea.MouseMsg, boxStartX, boxW int, vp viewport.Model) (contentLine, innerX int, ok bool) {
+	if msg.X < boxStartX+1 || msg.X >= boxStartX+boxW+1 {
+		return 0, 0, false
+	}
+	topY := m.tableStartY() + 1 // DetailBox top border is at tableStartY()
+	if msg.Y < topY || msg.Y >= topY+vp.Height {
+		return 0, 0, false
+	}
+	return vp.YOffset + (msg.Y - topY), msg.X - (boxStartX + 2), true
+}
+
+func (m Model) overlayContentCoords(msg tea.MouseMsg, vp viewport.Model) (contentLine, innerX int, ok bool) {
+	boxW := maxInt(m.effectiveWidth()-2, 24)
+	return m.boxContentCoords(msg, 0, boxW, vp)
+}
+
+func matchRowAtContentLine(rowLines []int, contentLine int) int {
+	for idx, line := range rowLines {
+		if line == contentLine {
+			return idx
 		}
-		m.lastClickTime = now
-		m.lastClickTaskID = task.ID
+	}
+	return -1
+}
+
+func (m Model) handleDetailMouse(msg tea.MouseMsg, boxStartX, boxW, innerW int) (tea.Model, tea.Cmd) {
+	m.detailFocused = true
+	if msg.Button != tea.MouseButtonLeft {
 		m.syncWidgets()
-		return m, m.syncSplitPreviewAfterMove()
+		return m, nil
+	}
+	contentLine, innerX, ok := m.boxContentCoords(msg, boxStartX, boxW, m.detailViewport)
+	if !ok {
+		m.syncWidgets()
+		return m, nil
+	}
+	layout := m.buildDetailContent(innerW)
+	if contentLine == layout.checklistHeaderLine {
+		m.detailSection = 0
+		m.resetClickDouble()
+		m.syncDetailViewport(false)
+		return m, nil
+	}
+	if contentLine == layout.entriesHeaderLine {
+		m.detailSection = 1
+		m.resetClickDouble()
+		m.syncDetailViewport(false)
+		return m, nil
+	}
+	if idx := matchRowAtContentLine(layout.checklistRowLines, contentLine); idx >= 0 && idx < len(m.detailChecklist) {
+		m.detailSection = 0
+		m.detailChecklistCursor = idx
+		item := m.detailChecklist[idx]
+		onCheckbox := innerX >= 0 && innerX <= 5
+		isDouble := m.consumeClickForDouble(fmt.Sprintf("check:%d", item.ID))
+		if (onCheckbox || isDouble) && m.checklistSvc != nil {
+			m.resetClickDouble()
+			if task, ok := m.DetailTask(); ok {
+				return m, m.toggleChecklistItemCmd(item.ID, task.ID)
+			}
+		}
+		m.syncDetailViewport(false)
+		return m, nil
+	}
+	if idx := matchRowAtContentLine(layout.entryRowLines, contentLine); idx >= 0 && idx < len(m.detailEntries) {
+		m.detailSection = 1
+		m.detailEntryCursor = idx
+		entry := m.detailEntries[idx]
+		if m.consumeClickForDouble(fmt.Sprintf("entry:%d", entry.ID)) {
+			if entry.IsActive() {
+				m.setFeedback("No se puede editar un timer activo; detenlo primero", true)
+				m.syncDetailViewport(false)
+				return m, nil
+			}
+			m.startEditEntryForm(entry)
+			m.syncDetailViewport(true)
+			return m, nil
+		}
+		m.syncDetailViewport(false)
+		return m, nil
+	}
+	m.syncWidgets()
+	return m, nil
+}
+
+func (m Model) handleAgendaMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	contentLine, innerX, ok := m.overlayContentCoords(msg, m.agendaViewport)
+	if !ok {
+		return m, nil
+	}
+	boxW := maxInt(m.effectiveWidth()-2, 24)
+	innerW := maxInt(boxW-2, 20)
+	layout := m.buildAgendaContent(innerW)
+
+	if contentLine == 0 && msg.Button == tea.MouseButtonLeft {
+		for _, tab := range layout.dateTabs {
+			if innerX >= tab.startX && innerX < tab.endX {
+				return m, m.openAgenda(tab.dateKey)
+			}
+		}
+		return m, nil
 	}
 
+	idx := matchRowAtContentLine(layout.rowLines, contentLine)
+	if idx < 0 {
+		return m, nil
+	}
+	rows := m.agendaSelectableRows()
+	ids := agendaRowIDs(rows)
+	handled, isDouble := m.applyListRowMouse(msg, idx, &m.agendaCursor, ids, &m.agendaSelectedIDs, "agenda")
+	if !handled {
+		return m, nil
+	}
+	if isDouble {
+		selected := rows[idx].item.Task
+		m.agendaOpen = false
+		m.agendaData = nil
+		clearIDSet(m.agendaSelectedIDs)
+		return m, m.openDetail(selected)
+	}
+	m.syncAgendaViewport()
+	return m, nil
+}
+
+func (m Model) handleDailyReviewMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	contentLine, _, ok := m.overlayContentCoords(msg, m.reviewViewport)
+	if !ok {
+		return m, nil
+	}
+	boxW := maxInt(m.effectiveWidth()-2, 24)
+	innerW := maxInt(boxW-2, 20)
+	layout := m.buildDailyReviewContent(innerW)
+
+	idx := matchRowAtContentLine(layout.rowLines, contentLine)
+	if idx < 0 {
+		return m, nil
+	}
+	ids := m.reviewPendingIDs()
+	handled, isDouble := m.applyListRowMouse(msg, idx, &m.reviewCursor, ids, &m.reviewSelectedIDs, "review")
+	if !handled {
+		return m, nil
+	}
+	if isDouble {
+		id := ids[idx]
+		m.reviewActions[id] = m.ReviewAction(id).Next()
+	}
+	m.syncReviewViewport(false)
 	return m, nil
 }
 
@@ -181,41 +385,22 @@ func (m Model) handleMouseWheel(msg tea.MouseMsg, up bool) (tea.Model, tea.Cmd) 
 	return m, nil
 }
 
-func (m Model) hitTestHeaderTab(x int) (FilterMode, bool) {
-	w := m.effectiveWidth()
-	compact := w < 64
-	leadSep := "  "
-	if compact {
-		leadSep = " "
+func (m Model) hitTestHeader(x int) (headerHit, bool) {
+	_, hits := m.buildHeader(m.effectiveWidth())
+	for _, hit := range hits {
+		if x >= hit.startX && x < hit.endX {
+			return hit, true
+		}
 	}
+	return headerHit{}, false
+}
 
-	curX := lipgloss.Width(m.styles.AppTitle.Render("t3") + leadSep)
-	tabs := []struct {
-		mode  FilterMode
-		short string
-		full  string
-	}{
-		{FilterActive, fmt.Sprintf("Act(%d)", m.countByFilter(FilterActive)), fmt.Sprintf("Activas (%d)", m.countByFilter(FilterActive))},
-		{FilterAll, fmt.Sprintf("Tod(%d)", m.countByFilter(FilterAll)), fmt.Sprintf("Todas (%d)", m.countByFilter(FilterAll))},
-		{FilterBacklog, fmt.Sprintf("Bkl(%d)", m.countByFilter(FilterBacklog)), fmt.Sprintf("Backlog (%d)", m.countByFilter(FilterBacklog))},
+func (m Model) hitTestContextBar(x int) (contextHit, bool) {
+	_, hits := m.buildContextBar(m.effectiveWidth())
+	for _, hit := range hits {
+		if x >= hit.startX && x < hit.endX {
+			return hit, true
+		}
 	}
-
-	for _, tab := range tabs {
-		label := tab.full
-		if compact {
-			label = tab.short
-		}
-		var rendered string
-		if m.filterMode == tab.mode {
-			rendered = m.styles.TabActive.Render(label)
-		} else {
-			rendered = m.styles.TabInactive.Render(label)
-		}
-		tabW := lipgloss.Width(rendered)
-		if x >= curX && x < curX+tabW {
-			return tab.mode, true
-		}
-		curX += tabW + 1 // " " separator between tabs
-	}
-	return 0, false
+	return contextHit{}, false
 }

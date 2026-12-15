@@ -3,6 +3,7 @@ package tui
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
@@ -200,17 +202,22 @@ func (m Model) renderReportsContent(innerW int) string {
 		innerW,
 	))
 	if s := m.focusProgress.Settings; s.DailyGoalMinutes > 0 || s.WeeklyGoalMinutes > 0 || s.BreakEveryMinutes > 0 {
-		goalSummary := fmt.Sprintf(
-			"Metas: hoy %s/%s (%.0f%%) · semana %s/%s (%.0f%%) · pausa %s",
-			formatHMS(m.liveTodayFocusDuration()),
-			goalOrOff(s.DailyGoalMinutes),
-			m.focusProgress.DailyPercent,
-			formatHMS(m.focusProgress.WeekTracked),
-			goalOrOff(s.WeeklyGoalMinutes),
-			m.focusProgress.WeeklyPercent,
-			goalOrOff(s.BreakEveryMinutes),
-		)
-		lines = append(lines, m.styles.Muted.Render(truncateText(goalSummary, innerW)))
+		lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+		lines = append(lines, m.styles.SectionTitle.Render("Metas de foco"))
+		barW := reportBarWidth(innerW)
+		if s.DailyGoalMinutes > 0 {
+			todayDur := m.liveTodayFocusDuration()
+			pct := durationGoalPercent(todayDur, s.DailyGoalMinutes)
+			lines = append(lines, truncateText(m.renderGoalProgressRow("Diaria ", todayDur, s.DailyGoalMinutes, pct, barW), innerW))
+		}
+		if s.WeeklyGoalMinutes > 0 {
+			weekDur := m.liveWeekFocusDuration()
+			pct := durationGoalPercent(weekDur, s.WeeklyGoalMinutes)
+			lines = append(lines, truncateText(m.renderGoalProgressRow("Semanal", weekDur, s.WeeklyGoalMinutes, pct, barW), innerW))
+		}
+		if s.BreakEveryMinutes > 0 {
+			lines = append(lines, m.styles.Muted.Render(truncateText(fmt.Sprintf("  Pausa sugerida cada: %s", formatEstimate(s.BreakEveryMinutes)), innerW)))
+		}
 	}
 
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
@@ -218,8 +225,24 @@ func (m Model) renderReportsContent(innerW int) string {
 	if len(rep.ByProject) == 0 {
 		lines = append(lines, m.styles.EmptyState.Render("Sin registros de tiempo en este período."))
 	} else {
-		for _, p := range rep.ByProject {
-			row := fmt.Sprintf("  %s (%s): %s · %d tarea(s)", p.ProjectKey, p.ProjectName, formatHMS(p.Duration), p.TaskCount)
+		barW := reportBarWidth(innerW)
+		maxLabelW := 0
+		labels := make([]string, len(rep.ByProject))
+		for i, p := range rep.ByProject {
+			labels[i] = fmt.Sprintf("%s (%s)", p.ProjectKey, p.ProjectName)
+			if lw := lipgloss.Width(labels[i]); lw > maxLabelW {
+				maxLabelW = lw
+			}
+		}
+		labelBudget := minInt(maxLabelW, maxInt(innerW-(barW+28), 14))
+		for i, p := range rep.ByProject {
+			pct := 0.0
+			if rep.TotalDuration > 0 {
+				pct = (p.Duration.Seconds() / rep.TotalDuration.Seconds()) * 100.0
+			}
+			bar := m.renderProgressBar(pct, barW, m.styles.Code, m.styles.Muted)
+			lbl := padRight(truncateText(labels[i], labelBudget), labelBudget)
+			row := fmt.Sprintf("  %s  %s %3.0f%%  %s · %d tarea(s)", lbl, bar, pct, formatHMS(p.Duration), p.TaskCount)
 			lines = append(lines, truncateText(row, innerW))
 		}
 	}
@@ -255,6 +278,57 @@ func (m Model) renderReportsContent(innerW int) string {
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+func reportBarWidth(innerW int) int {
+	switch {
+	case innerW >= 80:
+		return 16
+	case innerW >= 56:
+		return 12
+	default:
+		return 8
+	}
+}
+
+func durationGoalPercent(tracked time.Duration, goalMinutes int) float64 {
+	if goalMinutes <= 0 {
+		return 0
+	}
+	return (tracked.Seconds() / (time.Duration(goalMinutes) * time.Minute).Seconds()) * 100.0
+}
+
+func (m Model) renderGoalProgressRow(label string, tracked time.Duration, goalMinutes int, pct float64, barW int) string {
+	fillStyle := m.styles.Code
+	doneMark := ""
+	if pct >= 100 {
+		fillStyle = m.styles.StatusDone
+		doneMark = m.styles.StatusDone.Render(" ✓")
+	}
+	bar := m.renderProgressBar(pct, barW, fillStyle, m.styles.Muted)
+	return fmt.Sprintf("  %s  %s %3.0f%%  %s / %s%s", label, bar, pct, formatHMS(tracked), formatEstimate(goalMinutes), doneMark)
+}
+
+func (m Model) renderProgressBar(pct float64, width int, fillStyle, emptyStyle lipgloss.Style) string {
+	if width < 4 {
+		width = 4
+	}
+	clamped := pct
+	if clamped < 0 {
+		clamped = 0
+	}
+	if clamped > 100 {
+		clamped = 100
+	}
+	filled := int(math.Round((clamped / 100.0) * float64(width)))
+	if filled < 0 {
+		filled = 0
+	}
+	if filled > width {
+		filled = width
+	}
+	empty := width - filled
+	return "[" + fillStyle.Render(strings.Repeat("█", filled)) + emptyStyle.Render(strings.Repeat("░", empty)) + "]"
 }
 
 func (m *Model) startExportForm() {

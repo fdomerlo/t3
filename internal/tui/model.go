@@ -201,20 +201,22 @@ type Model struct {
 	detailChecklistCursor int
 	detailSection         int // 0 = checklist, 1 = time entries
 
-	reviewOpen    bool
-	reviewReport  *service.Report
-	reviewPending []service.PendingReviewItem
-	reviewActions map[int64]service.CarryOverAction
-	reviewCursor  int
+	reviewOpen        bool
+	reviewReport      *service.Report
+	reviewPending     []service.PendingReviewItem
+	reviewActions     map[int64]service.CarryOverAction
+	reviewSelectedIDs map[int64]bool
+	reviewCursor      int
 
 	reportOpen     bool
 	reportPeriod   string
 	reportData     *service.Report
 
-	agendaOpen   bool
-	agendaDate   string
-	agendaData   *service.DailyAgenda
-	agendaCursor int
+	agendaOpen        bool
+	agendaDate        string
+	agendaData        *service.DailyAgenda
+	agendaSelectedIDs map[int64]bool
+	agendaCursor      int
 
 	pomodoroEnabled   bool
 	pomodoroPhase     pomodoroPhase
@@ -289,7 +291,7 @@ type Model struct {
 	tickSeq         *atomic.Uint64
 	disableAutoTick bool
 	lastClickTime   time.Time
-	lastClickTaskID int64
+	lastClickTarget string
 	version         string
 
 	paletteInput  textinput.Model
@@ -537,6 +539,8 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		baseDurations:     make(map[int64]time.Duration),
 		selectedTaskIDs:   make(map[int64]bool),
 		reviewActions:     make(map[int64]service.CarryOverAction),
+		reviewSelectedIDs: make(map[int64]bool),
+		agendaSelectedIDs: make(map[int64]bool),
 		now:               time.Now().UTC(),
 		filterMode:        FilterActive,
 		mode:              modeNormal,
@@ -1139,10 +1143,10 @@ func (m *Model) syncDetailViewport(ensureVisible bool) {
 	m.detailViewport.Width = innerW
 	m.detailViewport.Height = m.viewportBodyHeight()
 
-	content, focusLine := m.renderDetailContent(innerW)
-	m.detailViewport.SetContent(content)
-	if ensureVisible && focusLine >= 0 {
-		m.ensureViewportLineVisible(&m.detailViewport, focusLine)
+	layout := m.buildDetailContent(innerW)
+	m.detailViewport.SetContent(layout.content)
+	if ensureVisible && layout.focusLine >= 0 {
+		m.ensureViewportLineVisible(&m.detailViewport, layout.focusLine)
 	}
 }
 
@@ -1151,10 +1155,10 @@ func (m *Model) syncReviewViewport(ensureVisible bool) {
 	innerW := maxInt(boxW-2, 20)
 	m.reviewViewport.Width = innerW
 	m.reviewViewport.Height = m.viewportBodyHeight()
-	content, focusLine := m.renderDailyReviewContent(innerW)
-	m.reviewViewport.SetContent(content)
-	if ensureVisible && focusLine >= 0 {
-		m.ensureViewportLineVisible(&m.reviewViewport, focusLine)
+	layout := m.buildDailyReviewContent(innerW)
+	m.reviewViewport.SetContent(layout.content)
+	if ensureVisible && layout.focusLine >= 0 {
+		m.ensureViewportLineVisible(&m.reviewViewport, layout.focusLine)
 	}
 }
 
