@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
@@ -78,7 +79,8 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		Notifier:         func(title, body string) { notifies = append(notifies, title+": "+body) },
 		ViewStore:        newMemoryViewStore(nil),
 		IdleThreshold:    8 * time.Hour,
-	})
+		Version:          "v0.7.2",
+	}, withDisableAutoTick())
 	return testTUIEnv{
 		model:      m,
 		taskSvc:    taskSvc,
@@ -113,8 +115,11 @@ func runModelCmd(t *testing.T, m Model, cmd tea.Cmd) Model {
 	}
 	next, followCmd := m.Update(msg)
 	nextModel := next.(Model)
-	// Avoid recursing into tickCmd()'s 1-second timer during tests.
+	// Avoid recursing into tickCmd()'s timer during tests.
 	if _, isTick := msg.(tickMsg); isTick {
+		return nextModel
+	}
+	if _, isSeqTick := msg.(seqTickMsg); isSeqTick {
 		return nextModel
 	}
 	if followCmd != nil {
@@ -862,6 +867,9 @@ func TestTUIHeaderButtonTabsAndHelpContrast(t *testing.T) {
 	header := m.renderHeader(100)
 	if !strings.Contains(header, "Activas") || !strings.Contains(header, "Todas") || !strings.Contains(header, "Backlog") {
 		t.Fatalf("unexpected header tabs output: %q", header)
+	}
+	if !strings.Contains(header, "v0.7.2") {
+		t.Fatalf("expected version badge v0.7.2 in header: %q", header)
 	}
 	if strings.Contains(header, "[1]") || strings.Contains(header, "[2]") || strings.Contains(header, "[3]") {
 		t.Fatalf("unexpected header tabs output: %q", header)
@@ -1897,5 +1905,118 @@ func TestTUIProjectReassignmentSingleEditAndBatchModal(t *testing.T) {
 	opsTasks, _ := env.taskSvc.ListTasks(ctx, domain.TaskFilter{ProjectKey: "OPS"})
 	if len(opsTasks) != 1 || opsTasks[0].Title != "Quick task B" {
 		t.Fatalf("expected Quick task B remaining in OPS, got %+v", opsTasks)
+	}
+}
+
+func TestTUIFocusStabilityNoRaceOrJump(t *testing.T) {
+	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	t1, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "First"})
+	t2, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Second"})
+	t3, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Third"})
+	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, t1.Code, 10*time.Minute, "entry on first"); err != nil {
+		t.Fatalf("log entry: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 24}) // Split View
+	m = next.(Model)
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Open split detail on First, unfocus to list, then rapidly move down to Third.
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	m, _ = sendKey(t, m, tea.KeyRunes, 'h')
+
+	m, cmd1 := sendKey(t, m, tea.KeyRunes, 'j') // moves to Second, returns loadDataCmd for Second
+	m, cmd2 := sendKey(t, m, tea.KeyRunes, 'j') // moves to Third, returns loadDataCmd for Third
+
+	// Execute cmd2 first, then stale cmd1 out-of-order: cursor MUST stay on Third (never jump back).
+	m = runModelCmd(t, m, cmd2)
+	m = runModelCmd(t, m, cmd1)
+	if sel, ok := m.SelectedTask(); !ok || sel.ID != t3.ID || m.detailTaskID != t3.ID {
+		t.Fatalf("expected cursor and detail to remain on Third (%d), got sel=%+v detailID=%d", t3.ID, sel, m.detailTaskID)
+	}
+	if strings.Contains(m.View(), "entry on first") {
+		t.Fatalf("stale entries leaked into Third's detail view")
+	}
+	_ = t2
+
+	// Table height must stay identical before feedback, during feedback, and after feedback expires.
+	rowsIdle := m.visibleTaskRows()
+	m.setFeedback("Guardado", false)
+	rowsDuring := m.visibleTaskRows()
+	if rowsIdle != rowsDuring {
+		t.Fatalf("expected constant visibleTaskRows with feedback, got idle=%d during=%d", rowsIdle, rowsDuring)
+	}
+	for i := 0; i < 4; i++ {
+		now = now.Add(time.Second)
+		nxt, _ := m.Update(tickMsg(now))
+		m = nxt.(Model)
+	}
+	if m.feedback != "" || m.visibleTaskRows() != rowsIdle {
+		t.Fatalf("expected feedback cleared with invariant visibleTaskRows (%d), got feedback=%q rows=%d", rowsIdle, m.feedback, m.visibleTaskRows())
+	}
+}
+
+func TestTUIMouseClickMultiSelectDoubleClickAndWheel(t *testing.T) {
+	now := time.Date(2026, 12, 15, 17, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	t1, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Mouse task 1"})
+	t2, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Mouse task 2"})
+	t3, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Mouse task 3", Status: domain.StatusBacklog})
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// Switch to 'Todas' tab by clicking on the header tab at Y=0.
+	todasX := strings.Index(ansi.Strip(m.renderHeader(100)), "Todas")
+	if todasX <= 0 {
+		t.Fatalf("could not locate Todas tab in header: %q", m.renderHeader(100))
+	}
+	nxt, _ := m.Update(tea.MouseMsg{X: todasX + 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.filterMode != FilterAll || len(m.filteredTasks) != 3 {
+		t.Fatalf("expected FilterAll (3 tasks) after clicking Todas tab, got mode=%v len=%d", m.filterMode, len(m.filteredTasks))
+	}
+
+	topY := m.tableStartY()
+
+	// Left click row 2 (Mouse task 2) -> selects CORE-2.
+	nxt, _ = m.Update(tea.MouseMsg{X: 10, Y: topY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if sel, ok := m.SelectedTask(); !ok || sel.ID != t2.ID {
+		t.Fatalf("expected %s selected on left click, got %+v", t2.Code, sel)
+	}
+
+	// Ctrl+Click row 3 -> toggles multi-select on CORE-3.
+	nxt, _ = m.Update(tea.MouseMsg{X: 10, Y: topY + 3, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
+	m = nxt.(Model)
+	if !m.selectedTaskIDs[t3.ID] || len(m.selectedTaskIDs) != 1 {
+		t.Fatalf("expected CORE-3 multi-selected via Ctrl+Click, got %+v", m.selectedTaskIDs)
+	}
+
+	// Shift+Click row 1 -> range-selects rows 1..3 cleanly.
+	nxt, _ = m.Update(tea.MouseMsg{X: 10, Y: topY + 1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Shift: true})
+	m = nxt.(Model)
+	if !m.selectedTaskIDs[t1.ID] || !m.selectedTaskIDs[t2.ID] || !m.selectedTaskIDs[t3.ID] {
+		t.Fatalf("expected range 1..3 selected via Shift+Click, got %+v", m.selectedTaskIDs)
+	}
+
+	// Double-click row 2 within 400ms -> opens detail view on CORE-2.
+	nxt, _ = m.Update(tea.MouseMsg{X: 10, Y: topY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	now = now.Add(150 * time.Millisecond)
+	nxt, cmd := m.Update(tea.MouseMsg{X: 10, Y: topY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if !m.detailOpen || m.detailTaskID != t2.ID {
+		t.Fatalf("expected detail opened on CORE-2 via double-click, got open=%v id=%d", m.detailOpen, m.detailTaskID)
 	}
 }

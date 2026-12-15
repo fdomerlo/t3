@@ -16,20 +16,26 @@ import (
 
 type tickMsg time.Time
 
+type seqTickMsg struct {
+	at  time.Time
+	seq uint64
+}
+
 type dataLoadedMsg struct {
-	projects      []domain.Project
-	cycles        []domain.Cycle
-	labels        []domain.Label
-	activeCycle   *domain.Cycle
-	tasks         []domain.Task
+	projects        []domain.Project
+	cycles          []domain.Cycle
+	labels          []domain.Label
+	activeCycle     *domain.Cycle
+	tasks           []domain.Task
 	active          service.TimerStatus
 	totals          map[int64]time.Duration
+	detailTaskID    int64
 	detailEntries   []domain.TimeEntry
 	detailChecklist []domain.ChecklistItem
 	loadedAt        time.Time
-	selectTaskID  int64
-	feedback      string
-	err           error
+	selectTaskID    int64
+	feedback        string
+	err             error
 }
 
 type dailyReviewLoadedMsg struct {
@@ -39,14 +45,29 @@ type dailyReviewLoadedMsg struct {
 
 type pomodoroAlertMsg struct{}
 
-func tickCmd() tea.Cmd {
-	return tea.Tick(time.Second, func(t time.Time) tea.Msg {
-		return tickMsg(t)
+func (m Model) needsFastTick() bool {
+	return m.activeTimer.Active || m.pomodoroEnabled || m.feedbackTTL > 0
+}
+
+func (m Model) scheduleTickCmd() tea.Cmd {
+	if m.disableAutoTick {
+		return nil
+	}
+	delay := 30 * time.Second
+	if m.needsFastTick() {
+		delay = time.Second
+	}
+	var seq uint64
+	if m.tickSeq != nil {
+		seq = m.tickSeq.Add(1)
+	}
+	return tea.Tick(delay, func(t time.Time) tea.Msg {
+		return seqTickMsg{at: t, seq: seq}
 	})
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.loadDataCmd(0, ""), tickCmd())
+	return tea.Batch(m.loadDataCmd(0, ""), m.scheduleTickCmd())
 }
 
 // RefreshCmd triggers an asynchronous reload of projects, cycles, tasks, active timer, and totals.
@@ -265,6 +286,7 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 			tasks:           tasks,
 			active:          active,
 			totals:          totals,
+			detailTaskID:    detailID,
 			detailEntries:   entries,
 			detailChecklist: checklist,
 			loadedAt:        m.currentTime(),
@@ -478,65 +500,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case seqTickMsg:
+		if m.tickSeq != nil && msg.seq != m.tickSeq.Load() {
+			return m, nil
+		}
+		return m.handleTick(msg.at)
+
 	case tickMsg:
-		t := time.Time(msg)
-		var nextNow time.Time
-		if t.IsZero() {
-			nextNow = m.currentTime()
-		} else {
-			nextNow = t.UTC()
-		}
-		delta := time.Second
-		if !m.pomodoroLastTick.IsZero() {
-			delta = nextNow.Sub(m.pomodoroLastTick)
-			if delta < 0 {
-				delta = 0
-			}
-		}
-		m.now = nextNow
-		m.pomodoroLastTick = nextNow
-
-		if m.feedbackTTL > 0 {
-			m.feedbackTTL--
-			if m.feedbackTTL == 0 {
-				m.feedback = ""
-				m.feedbackIsErr = false
-			}
-		}
-
-		var alert tea.Cmd
-		if m.pomodoroEnabled {
-			shouldTick := m.pomodoroPhase == pomodoroBreak || (m.pomodoroPhase == pomodoroFocus && m.activeTimer.Active)
-			if shouldTick && delta > 0 {
-				m.pomodoroRemaining -= delta
-				if m.pomodoroRemaining <= 0 {
-					if m.pomodoroPhase == pomodoroFocus {
-						m.pomodoroPhase = pomodoroBreak
-						m.pomodoroRemaining = m.breakDur
-						m.pomodoroAlert = fmt.Sprintf("🍅 ¡Bloque de foco completado! Descanso %s", formatMMSS(m.breakDur))
-						alert = m.alertCmd("t3 Pomodoro", "Bloque de foco completado. ¡Toma un descanso!")
-					} else {
-						m.pomodoroPhase = pomodoroFocus
-						m.pomodoroRemaining = m.pomodoroDur
-						m.pomodoroAlert = fmt.Sprintf("☕ ¡Descanso completado! Foco %s", formatMMSS(m.pomodoroDur))
-						alert = m.alertCmd("t3 Pomodoro", "Descanso terminado. ¡Hora de volver al foco!")
-					}
-				}
-			}
-		}
-
-		if m.activeTimer.Active && m.mode == modeNormal && !m.lastActivity.IsZero() {
-			if nextNow.Sub(m.lastActivity) >= m.idleThreshold {
-				m.mode = modeIdlePrompt
-				m.idleSince = m.lastActivity
-			}
-		}
-
-		m.syncWidgets()
-		if alert != nil {
-			return m, tea.Batch(tickCmd(), alert)
-		}
-		return m, tickCmd()
+		return m.handleTick(time.Time(msg))
 
 	case dailyReviewLoadedMsg:
 		if msg.err != nil {
@@ -632,20 +603,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.pomodoroLastTick.IsZero() {
 			m.pomodoroLastTick = msg.loadedAt
 		}
-		prevChecklistLen := len(m.detailChecklist)
-		m.detailEntries = msg.detailEntries
-		if m.detailEntryCursor >= len(m.detailEntries) {
-			m.detailEntryCursor = maxInt(len(m.detailEntries)-1, 0)
-		}
-		m.detailChecklist = msg.detailChecklist
-		if m.detailChecklistCursor >= len(m.detailChecklist) {
-			m.detailChecklistCursor = maxInt(len(m.detailChecklist)-1, 0)
-		}
-		if len(m.detailChecklist) == 0 {
-			m.detailSection = 1
-		} else if prevChecklistLen == 0 {
-			m.detailSection = 0
-			m.detailChecklistCursor = 0
+		if !m.detailOpen || msg.detailTaskID == m.detailTaskID {
+			prevChecklistLen := len(m.detailChecklist)
+			m.detailEntries = msg.detailEntries
+			if m.detailEntryCursor >= len(m.detailEntries) {
+				m.detailEntryCursor = maxInt(len(m.detailEntries)-1, 0)
+			}
+			m.detailChecklist = msg.detailChecklist
+			if m.detailChecklistCursor >= len(m.detailChecklist) {
+				m.detailChecklistCursor = maxInt(len(m.detailChecklist)-1, 0)
+			}
+			if len(m.detailChecklist) == 0 {
+				m.detailSection = 1
+			} else if prevChecklistLen == 0 {
+				m.detailSection = 0
+				m.detailChecklistCursor = 0
+			}
 		}
 
 		if m.selectedProjectKey != "" {
@@ -688,7 +661,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.pruneSelectedTaskIDs()
 		m.applyFilter(msg.selectTaskID)
+		if m.needsFastTick() {
+			return m, m.scheduleTickCmd()
+		}
 		return m, nil
+
+	case tea.MouseMsg:
+		return m.updateMouseMsg(msg)
 
 	case tea.KeyMsg:
 		if m.mode == modeIdlePrompt {
@@ -1178,7 +1157,7 @@ func (m *Model) openDetail(task domain.Task) tea.Cmd {
 	m.mode = modeNormal
 	m.detailViewport.GotoTop()
 	m.syncWidgets()
-	return m.loadDataCmd(task.ID, "")
+	return m.loadDataCmd(0, "")
 }
 
 func (m *Model) startEditTaskForm(task domain.Task) tea.Cmd {
@@ -2230,7 +2209,7 @@ func (m *Model) syncSplitPreviewAfterMove() tea.Cmd {
 	m.detailEntryCursor = 0
 	m.detailViewport.GotoTop()
 	m.syncDetailViewport(false)
-	return m.loadDataCmd(sel.ID, "")
+	return m.loadDataCmd(0, "")
 }
 
 func (m Model) resumeLastTimerCmd() tea.Cmd {
@@ -2272,4 +2251,80 @@ func (m Model) updateIdlePromptMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+func (m Model) handleTick(t time.Time) (tea.Model, tea.Cmd) {
+	var nextNow time.Time
+	if t.IsZero() {
+		nextNow = m.currentTime()
+	} else {
+		nextNow = t.UTC()
+	}
+	delta := time.Second
+	if !m.pomodoroLastTick.IsZero() {
+		delta = nextNow.Sub(m.pomodoroLastTick)
+		if delta < 0 {
+			delta = 0
+		}
+	}
+	m.now = nextNow
+	m.pomodoroLastTick = nextNow
+
+	feedbackCleared := false
+	if m.feedbackTTL > 0 {
+		m.feedbackTTL--
+		if m.feedbackTTL == 0 {
+			m.feedback = ""
+			m.feedbackIsErr = false
+			feedbackCleared = true
+			m.adjustScroll()
+		}
+	}
+
+	var alert tea.Cmd
+	if m.pomodoroEnabled {
+		shouldTick := m.pomodoroPhase == pomodoroBreak || (m.pomodoroPhase == pomodoroFocus && m.activeTimer.Active)
+		if shouldTick && delta > 0 {
+			m.pomodoroRemaining -= delta
+			if m.pomodoroRemaining <= 0 {
+				if m.pomodoroPhase == pomodoroFocus {
+					m.pomodoroPhase = pomodoroBreak
+					m.pomodoroRemaining = m.breakDur
+					m.pomodoroAlert = fmt.Sprintf("🍅 ¡Bloque de foco completado! Descanso %s", formatMMSS(m.breakDur))
+					alert = m.alertCmd("t3 Pomodoro", "Bloque de foco completado. ¡Toma un descanso!")
+				} else {
+					m.pomodoroPhase = pomodoroFocus
+					m.pomodoroRemaining = m.pomodoroDur
+					m.pomodoroAlert = fmt.Sprintf("☕ ¡Descanso completado! Foco %s", formatMMSS(m.pomodoroDur))
+					alert = m.alertCmd("t3 Pomodoro", "Descanso terminado. ¡Hora de volver al foco!")
+				}
+			}
+		}
+	}
+
+	if m.activeTimer.Active && m.mode == modeNormal && !m.lastActivity.IsZero() {
+		if nextNow.Sub(m.lastActivity) >= m.idleThreshold {
+			m.mode = modeIdlePrompt
+			m.idleSince = m.lastActivity
+		}
+	}
+
+	if m.detailOpen && (feedbackCleared || (m.activeTimer.Active && m.activeTimer.Task != nil && m.activeTimer.Task.ID == m.detailTaskID)) {
+		m.syncDetailViewport(false)
+	}
+	if m.reviewOpen {
+		m.syncReviewViewport(false)
+	}
+	if m.reportOpen {
+		m.syncReportViewport()
+	}
+	if m.agendaOpen && (m.activeTimer.Active || feedbackCleared) {
+		m.syncAgendaViewport()
+	}
+
+	nextTick := m.scheduleTickCmd()
+	if alert != nil {
+		return m, tea.Batch(nextTick, alert)
+	}
+	return m, nextTick
 }

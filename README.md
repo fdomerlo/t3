@@ -172,6 +172,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | Key | Action |
 | :--- | :--- |
 | `j` / `↓`, `k` / `↑` | Move selection down / up |
+| Mouse (`Click` / `Double-click` / `Wheel`) | Select row / open detail / scroll (`Ctrl+Click` or `Right-click` toggles multi-select, `Shift+Click` selects range) |
 | `g` / `Home`, `G` / `End` | Jump to top / bottom |
 | `pgdn` / `J`, `pgup` / `K` | Page down / up |
 | `1`, `2`, `3` | Switch view (`Activas`, `Todas`, `Backlog`) |

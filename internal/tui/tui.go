@@ -43,6 +43,7 @@ type Config struct {
 	Bell             BellFunc
 	ViewStore        ViewStore
 	IdleThreshold    time.Duration
+	Version          string
 }
 
 // Run launches the interactive Bubble Tea TUI.
@@ -63,6 +64,7 @@ func Run(ctx context.Context, cfg Config, out io.Writer) error {
 	p := tea.NewProgram(
 		m,
 		tea.WithAltScreen(),
+		tea.WithMouseCellMotion(),
 		tea.WithContext(ctx),
 		tea.WithOutput(out),
 	)

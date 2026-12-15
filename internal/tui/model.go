@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/help"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
+	"github.com/fdomerlo/tui-task-traker/internal/version"
 )
 
 const splitViewMinWidth = 110
@@ -84,6 +86,12 @@ const (
 )
 
 type Option func(*Model)
+
+func withDisableAutoTick() Option {
+	return func(m *Model) {
+		m.disableAutoTick = true
+	}
+}
 
 func WithClock(clock service.Clock) Option {
 	return func(m *Model) {
@@ -267,6 +275,12 @@ type Model struct {
 	lastActivity  time.Time
 	idleThreshold time.Duration
 	idleSince     time.Time
+
+	tickSeq         *atomic.Uint64
+	disableAutoTick bool
+	lastClickTime   time.Time
+	lastClickTaskID int64
+	version         string
 
 	paletteInput  textinput.Model
 	paletteItems  []PaletteItem
@@ -470,6 +484,11 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		loc = time.Local
 	}
 
+	ver := strings.TrimSpace(cfg.Version)
+	if ver == "" {
+		ver = version.Current().Version
+	}
+
 	m := Model{
 		ctx:               ctx,
 		taskSvc:           cfg.TaskSvc,
@@ -498,7 +517,9 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		pomodoroDur:       pomoDur,
 		breakDur:          brkDur,
 		pomodoroRemaining: pomoDur,
+		lastActivity:      time.Now().UTC(),
 		idleThreshold:     DefaultIdleThreshold,
+		tickSeq:           new(atomic.Uint64),
 		detailViewport:    detailVP,
 		reviewViewport:    reviewVP,
 		reportViewport:    reportVP,
@@ -530,6 +551,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		help:              h,
 		keys:              DefaultKeyMap(),
 		styles:            styles,
+		version:           ver,
 		width:             100,
 		height:            30,
 	}
@@ -572,16 +594,18 @@ func (m Model) currentTime() time.Time {
 }
 
 func (m *Model) setFeedback(msg string, isErr bool) {
+	hadFeedback := m.feedback != ""
 	m.feedback = msg
 	m.feedbackIsErr = isErr
 	if msg == "" {
 		m.feedbackTTL = 0
-		return
-	}
-	if isErr {
+	} else if isErr {
 		m.feedbackTTL = 6
 	} else {
 		m.feedbackTTL = 4
+	}
+	if hadFeedback != (m.feedback != "") {
+		m.adjustScroll()
 	}
 }
 
@@ -747,8 +771,8 @@ func (m Model) visibleTaskRows() int {
 	if h <= 0 {
 		h = 24
 	}
-	// Fixed chrome: header (1) + gap (1) + context (1) + divider (1) + table header (1) + divider (1) + footer (1) + help (1)
-	reserved := 8
+	// Fixed chrome: header (1) + gap (1) + context (1) + divider (1) + table header (1) + feedback slot (1) + divider (1) + footer (1) + help (1)
+	reserved := 9
 	if m.showFullHelp {
 		reserved += 5
 	}
@@ -791,12 +815,9 @@ func (m Model) visibleTaskRows() int {
 		// Modal box: 4 content lines + 2 border lines.
 		reserved += 6
 	}
-	if m.mode == modeBatchStatus || m.mode == modeBatchPriority || m.mode == modeBatchCycle || m.mode == modeBatchLabel {
+	if m.mode == modeBatchStatus || m.mode == modeBatchPriority || m.mode == modeBatchCycle || m.mode == modeBatchLabel || m.mode == modeBatchProject {
 		// Modal box: 3 content lines + 2 border lines.
 		reserved += 5
-	}
-	if m.feedback != "" {
-		reserved++
 	}
 	if m.pomodoroAlert != "" {
 		reserved++

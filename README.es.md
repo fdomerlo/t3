@@ -172,6 +172,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | Atajo | Acción |
 | :--- | :--- |
 | `j` / `↓`, `k` / `↑` | Mover selección abajo / arriba |
+| Mouse (`Click` / `Doble click` / `Rueda`) | Seleccionar fila / abrir detalle / scroll (`Ctrl+Click` o clic derecho alterna multiselección, `Shift+Click` selecciona rango) |
 | `g` / `Home`, `G` / `End` | Ir al principio / final de la lista |
 | `pgdn` / `J`, `pgup` / `K` | Bajar / subir página |
 | `1`, `2`, `3` | Cambiar de vista (`Activas`, `Todas`, `Backlog`) |

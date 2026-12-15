@@ -11,12 +11,7 @@ import (
 	"github.com/fdomerlo/tui-task-traker/internal/service"
 )
 
-func (m Model) View() string {
-	w := m.width
-	if w < 24 {
-		w = 24
-	}
-
+func (m Model) renderTopChrome(w int) []string {
 	var sections []string
 	sections = append(sections, m.renderHeader(w))
 	sections = append(sections, "")
@@ -93,6 +88,18 @@ func (m Model) View() string {
 	}
 
 	sections = append(sections, m.styles.Divider.Render(strings.Repeat("─", w)))
+	return sections
+}
+
+func (m Model) tableStartY() int {
+	top := strings.Join(m.renderTopChrome(m.effectiveWidth()), "\n")
+	return len(strings.Split(top, "\n"))
+}
+
+func (m Model) View() string {
+	w := m.effectiveWidth()
+
+	sections := m.renderTopChrome(w)
 
 	switch {
 	case m.reviewOpen:
@@ -124,6 +131,8 @@ func (m Model) View() string {
 		} else {
 			sections = append(sections, m.styles.FeedbackOK.Render(msg))
 		}
+	} else {
+		sections = append(sections, "")
 	}
 
 	sections = append(sections, m.styles.Divider.Render(strings.Repeat("─", w)))
@@ -176,6 +185,12 @@ func (m Model) renderHeader(w int) string {
 		leadSep = " "
 	}
 	line := m.styles.AppTitle.Render("t3") + leadSep + strings.Join(renderedTabs, " ")
+	if ver := strings.TrimSpace(m.version); ver != "" {
+		verBadge := m.styles.HeaderMeta.Render(ver)
+		if gap := w - lipgloss.Width(line) - lipgloss.Width(verBadge); gap >= 2 {
+			line += strings.Repeat(" ", gap) + verBadge
+		}
+	}
 	return lipgloss.NewStyle().MaxWidth(w).Render(line)
 }
 

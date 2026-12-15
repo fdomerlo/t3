@@ -154,6 +154,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 				BreakDuration:    rt.breakDur,
 				Clock:            rt.clock,
 				Location:         rt.location,
+				Version:          verInfo.Version,
 			}
 			return rt.tuiRunner(cmd.Context(), cfg, cmd.OutOrStdout())
 		},
