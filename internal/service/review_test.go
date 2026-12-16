@@ -30,31 +30,31 @@ func TestReviewServiceGetDailyReviewAndCloseDay(t *testing.T) {
 	// Create 4 tasks across statuses.
 	t1, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Active timer task", Status: domain.StatusTodo, Priority: domain.PriorityHigh})
 	if err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	t2, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Defer to backlog", Status: domain.StatusTodo})
 	if err != nil {
-		t.Fatalf("create CORE-2: %v", err)
+		t.Fatalf("create INBOX-2: %v", err)
 	}
 	t3, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Finish at EOD", Status: domain.StatusTodo})
 	if err != nil {
-		t.Fatalf("create CORE-3: %v", err)
+		t.Fatalf("create INBOX-3: %v", err)
 	}
 	t4, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Already done today", Status: domain.StatusTodo})
 	if err != nil {
-		t.Fatalf("create CORE-4: %v", err)
+		t.Fatalf("create INBOX-4: %v", err)
 	}
 
 	if _, err := timerSvc.CreateManualTimeEntry(ctx, t4.Code, 30*time.Minute, "finished"); err != nil {
-		t.Fatalf("log CORE-4: %v", err)
+		t.Fatalf("log INBOX-4: %v", err)
 	}
 	if _, err := taskSvc.CompleteTask(ctx, t4.Code); err != nil {
-		t.Fatalf("complete CORE-4: %v", err)
+		t.Fatalf("complete INBOX-4: %v", err)
 	}
 
-	// Start timer on CORE-1 -> transitions to in_progress. Advance 20m.
+	// Start timer on INBOX-1 -> transitions to in_progress. Advance 20m.
 	if _, err := timerSvc.StartTimer(ctx, t1.Code, "deep work"); err != nil {
-		t.Fatalf("start timer CORE-1: %v", err)
+		t.Fatalf("start timer INBOX-1: %v", err)
 	}
 	now = now.Add(20 * time.Minute)
 
@@ -66,16 +66,16 @@ func TestReviewServiceGetDailyReviewAndCloseDay(t *testing.T) {
 		t.Fatalf("expected 50m total duration, got %v", rev.Report.TotalDuration)
 	}
 	if len(rev.Report.CompletedTasks) != 1 || rev.Report.CompletedTasks[0].Code != t4.Code {
-		t.Fatalf("expected 1 completed task CORE-4, got %+v", rev.Report.CompletedTasks)
+		t.Fatalf("expected 1 completed task INBOX-4, got %+v", rev.Report.CompletedTasks)
 	}
 	if !rev.ActiveTimer.Active || rev.ActiveTimer.Task.Code != t1.Code {
-		t.Fatalf("expected active timer on CORE-1, got %+v", rev.ActiveTimer)
+		t.Fatalf("expected active timer on INBOX-1, got %+v", rev.ActiveTimer)
 	}
 	if len(rev.PendingTasks) != 3 || rev.PendingTasks[0].Task.Code != t1.Code {
-		t.Fatalf("expected 3 pending tasks with CORE-1 (in_progress) first, got %+v", rev.PendingTasks)
+		t.Fatalf("expected 3 pending tasks with INBOX-1 (in_progress) first, got %+v", rev.PendingTasks)
 	}
 
-	// Close day: CORE-2 -> backlog, CORE-3 -> done, remaining (CORE-1) carried over, stop active timer.
+	// Close day: INBOX-2 -> backlog, INBOX-3 -> done, remaining (INBOX-1) carried over, stop active timer.
 	outcome, err := reviewSvc.CloseDay(ctx, service.CloseDayInput{
 		Decisions: []service.TaskCloseDecision{
 			{Ref: t2.Code, Action: service.ActionBacklog},
@@ -89,22 +89,22 @@ func TestReviewServiceGetDailyReviewAndCloseDay(t *testing.T) {
 		t.Fatalf("close day: %v", err)
 	}
 	if outcome.StoppedTimerTask == nil || outcome.StoppedTimerTask.Code != t1.Code {
-		t.Fatalf("expected active timer on CORE-1 stopped, got %+v", outcome.StoppedTimerTask)
+		t.Fatalf("expected active timer on INBOX-1 stopped, got %+v", outcome.StoppedTimerTask)
 	}
 	if len(outcome.CarriedOver) != 1 || outcome.CarriedOver[0].Code != t1.Code || outcome.CarriedOver[0].Status != domain.StatusTodo {
-		t.Fatalf("expected CORE-1 carried over to todo, got %+v", outcome.CarriedOver)
+		t.Fatalf("expected INBOX-1 carried over to todo, got %+v", outcome.CarriedOver)
 	}
 	if len(outcome.MovedToBacklog) != 1 || outcome.MovedToBacklog[0].Code != t2.Code || outcome.MovedToBacklog[0].Status != domain.StatusBacklog {
-		t.Fatalf("expected CORE-2 moved to backlog, got %+v", outcome.MovedToBacklog)
+		t.Fatalf("expected INBOX-2 moved to backlog, got %+v", outcome.MovedToBacklog)
 	}
 	if len(outcome.Completed) != 1 || outcome.Completed[0].Code != t3.Code || outcome.Completed[0].Status != domain.StatusDone {
-		t.Fatalf("expected CORE-3 completed, got %+v", outcome.Completed)
+		t.Fatalf("expected INBOX-3 completed, got %+v", outcome.Completed)
 	}
 	if outcome.PostCloseSummary.ActiveTimer.Active {
 		t.Fatalf("expected no active timer after CloseDay")
 	}
 	if len(outcome.PostCloseSummary.PendingTasks) != 1 || outcome.PostCloseSummary.PendingTasks[0].Task.Code != t1.Code {
-		t.Fatalf("expected only carried-over CORE-1 pending after CloseDay, got %+v", outcome.PostCloseSummary.PendingTasks)
+		t.Fatalf("expected only carried-over INBOX-1 pending after CloseDay, got %+v", outcome.PostCloseSummary.PendingTasks)
 	}
 	if len(outcome.PostCloseSummary.Report.CompletedTasks) != 2 {
 		t.Fatalf("expected 2 completed tasks after CloseDay, got %d", len(outcome.PostCloseSummary.Report.CompletedTasks))

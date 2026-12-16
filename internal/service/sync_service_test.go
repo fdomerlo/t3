@@ -68,7 +68,7 @@ func TestSyncServiceMultiDeviceEndToEnd(t *testing.T) {
 
 	// 1. Device A creates a shared task and initializes the bare remote.
 	sharedTask, err := taskA.CreateTask(ctx, service.CreateTaskInput{
-		ProjectKey: "CORE",
+		ProjectKey: "INBOX",
 		Title:      "Shared task v1",
 		Labels:     []string{"sync"},
 	})
@@ -85,7 +85,7 @@ func TestSyncServiceMultiDeviceEndToEnd(t *testing.T) {
 		t.Fatalf("Init A: %+v err=%v", resInitA, err)
 	}
 
-	// 2. Device B initializes against the same remote and receives CORE-1.
+	// 2. Device B initializes against the same remote and receives INBOX-1.
 	resInitB, err := syncB.Init(ctx, service.InitSyncInput{
 		Backend:  "git",
 		Remote:   remote,
@@ -97,12 +97,12 @@ func TestSyncServiceMultiDeviceEndToEnd(t *testing.T) {
 	}
 	gotSharedOnB, err := taskB.GetTask(ctx, sharedTask.Code)
 	if err != nil || gotSharedOnB.Title != "Shared task v1" {
-		t.Fatalf("expected CORE-1 synced to B, got %+v err=%v", gotSharedOnB, err)
+		t.Fatalf("expected INBOX-1 synced to B, got %+v err=%v", gotSharedOnB, err)
 	}
 
 	// 3. Offline concurrent edits on different tasks + simultaneous time tracking + same-task LWW conflict.
 	nowA = nowA.Add(10 * time.Minute)
-	if _, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "CORE", Title: "Offline from A"}); err != nil {
+	if _, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "INBOX", Title: "Offline from A"}); err != nil {
 		t.Fatalf("create offline A: %v", err)
 	}
 	// A updates sharedTask earlier (09:10).
@@ -117,9 +117,9 @@ func TestSyncServiceMultiDeviceEndToEnd(t *testing.T) {
 		t.Fatalf("log session A: %v", err)
 	}
 
-	// B creates its own offline task (also gets local CORE-2!), logs time, and updates sharedTask LATER (09:20).
+	// B creates its own offline task (also gets local INBOX-2!), logs time, and updates sharedTask LATER (09:20).
 	nowB = nowB.Add(20 * time.Minute)
-	taskB2, err := taskB.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "CORE", Title: "Offline from B"})
+	taskB2, err := taskB.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "INBOX", Title: "Offline from B"})
 	if err != nil {
 		t.Fatalf("create offline B: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestSyncServiceMultiDeviceEndToEnd(t *testing.T) {
 		t.Fatalf("sync A1: %+v err=%v", syncResA1, err)
 	}
 
-	// Device B syncs: resolves LWW conflict on sharedTask (B wins at 09:20), pulls A's task, renumbers colliding CORE-2, pushes merged state.
+	// Device B syncs: resolves LWW conflict on sharedTask (B wins at 09:20), pulls A's task, renumbers colliding INBOX-2, pushes merged state.
 	syncResB1, err := syncB.Sync(ctx, service.SyncOptions{})
 	if err != nil || !syncResB1.Pushed || len(syncResB1.ResolvedConflicts) == 0 {
 		t.Fatalf("sync B1: %+v err=%v", syncResB1, err)
@@ -161,18 +161,18 @@ func TestSyncServiceMultiDeviceEndToEnd(t *testing.T) {
 	}
 
 	// Verify LWW winner on sharedTask across both devices.
-	finalA, _ := taskA.GetTask(ctx, "CORE-1")
-	finalB, _ := taskB.GetTask(ctx, "CORE-1")
+	finalA, _ := taskA.GetTask(ctx, "INBOX-1")
+	finalB, _ := taskB.GetTask(ctx, "INBOX-1")
 	if finalA.Title != "Edited later on B" || finalB.Title != "Edited later on B" {
 		t.Fatalf("expected LWW winner 'Edited later on B', got A=%q B=%q", finalA.Title, finalB.Title)
 	}
 
 	// Verify both time entries (20m + 15m) exist on both devices.
-	entriesA, err := timerA.ListTimeEntries(ctx, "CORE-1")
+	entriesA, err := timerA.ListTimeEntries(ctx, "INBOX-1")
 	if err != nil || len(entriesA) != 2 {
 		t.Fatalf("expected 2 merged time entries on A, got %d err=%v", len(entriesA), err)
 	}
-	entriesB, err := timerB.ListTimeEntries(ctx, "CORE-1")
+	entriesB, err := timerB.ListTimeEntries(ctx, "INBOX-1")
 	if err != nil || len(entriesB) != 2 {
 		t.Fatalf("expected 2 merged time entries on B, got %d err=%v", len(entriesB), err)
 	}

@@ -12,7 +12,7 @@ Local-first CLI, TUI, and MCP task & time tracker written in pure Go without CGO
 
 ## Key Features
 
-- **Agile Project & Cycle Management**: Multi-project support with correlative task codes (`CORE-1`, `OPS-4`), sprint/cycle lifecycle (`upcoming`, `active`, `closed`), and transactional cycle closing with automatic migration of open tasks (`--next`).
+- **Agile Project & Cycle Management**: Multi-project support with correlative task codes (`INBOX-1`, `OPS-4`), sprint/cycle lifecycle (`upcoming`, `active`, `closed`), and transactional cycle closing with automatic migration of open tasks (`--next`).
 - **Persistent Time Tracking**: SQLite-enforced single-active-timer invariant (starting a new timer atomically stops the previous one), manual retroactive time logs (`t3 log add`), and inline session editing in the TUI.
 - **Due Dates & Temporal Views**: Date-only `due_date` per task with `Hoy` / `Próximas` / `Vencidas` filters, overdue highlighting, and `t3 add/edit/list --due` parity across CLI and MCP.
 - **Reusable Labels**: Shared `label` catalog and per-task tags with `label:` / `+tag` quick-capture tokens, label filters in the TUI, and `t3 label add|list|delete` in the CLI.
@@ -57,19 +57,19 @@ Launch the interactive TUI with no subcommands (`t3`, optionally with `--pomodor
 
 ### Tasks & Projects
 
-From the TUI, press `N` to open the "Nuevo proyecto" form (key and name). The key is normalized to uppercase and must be 2-8 alphanumeric characters starting with a letter. To remove an empty project (without tasks, other than `CORE`), open the `Ctrl+K` palette and select **"Eliminar proyecto vacío"**. You can also manage them from the CLI:
+From the TUI, press `N` to open the "Nuevo proyecto" form (key and name). The key is normalized to uppercase and must be 2-8 alphanumeric characters starting with a letter. To remove an empty project (without tasks, other than `INBOX`), open the `Ctrl+K` palette and select **"Eliminar proyecto vacío"**. You can also manage them from the CLI:
 
 ```bash
-# Create projects (2-8 uppercase alphanumeric characters; CORE is seeded automatically)
+# Create projects (2-8 uppercase alphanumeric characters; INBOX is seeded automatically)
 t3 project add OPS "Operations"
 t3 project list
 
 # Create tasks (-p project, -e estimate, -s status, -d description, --priority)
-t3 add "Implement MCP stdio server" -p CORE -e 1h --priority high
+t3 add "Implement MCP stdio server" -p INBOX -e 1h --priority high
 t3 add "Audit backup restore flow" -p OPS -e 30m -s backlog -d "Verify WAL cleanup"
 
 # List and filter tasks (plain table or JSON array)
-t3 list --status todo --project CORE
+t3 list --status todo --project INBOX
 t3 list --cycle active --json
 t3 list --due today
 t3 list --due upcoming --label backend
@@ -80,16 +80,16 @@ t3 add "Inbox zero" --due tomorrow
 t3 label list
 t3 label delete rfc
 
-# Update, move, complete, or delete one or multiple tasks (accepts code like CORE-1 or numeric id)
-t3 edit CORE-1 --title "Implement MCP server" --estimate 90m --priority urgent
-t3 edit CORE-1 --due none --label backend
-t3 move CORE-1 CORE-2 --project OPS --status in_progress --priority high --cycle active
-t3 done CORE-1 CORE-2
+# Update, move, complete, or delete one or multiple tasks (accepts code like INBOX-1 or numeric id)
+t3 edit INBOX-1 --title "Implement MCP server" --estimate 90m --priority urgent
+t3 edit INBOX-1 --due none --label backend
+t3 move INBOX-1 INBOX-2 --project OPS --status in_progress --priority high --cycle active
+t3 done INBOX-1 INBOX-2
 t3 delete OPS-1
 
 # Manage task checklists (embedded steps with roll-up progress)
-t3 checklist add CORE-1 "Verify migrations"
-t3 checklist list CORE-1
+t3 checklist add INBOX-1 "Verify migrations"
+t3 checklist list INBOX-1
 t3 checklist toggle 1
 t3 checklist done 1
 t3 checklist delete 1
@@ -97,7 +97,7 @@ t3 checklist delete 1
 # Recurring tasks and Daily Agenda ("Today" / "Tomorrow" planning)
 t3 add "Daily standup" --due today --recur daily -e 15m
 t3 agenda --date today
-t3 agenda plan CORE-2 --to tomorrow
+t3 agenda plan INBOX-2 --to tomorrow
 ```
 
 ### Cycles / Sprints
@@ -122,17 +122,17 @@ t3 cycle list   # verify status: upcoming | active | closed
 
 ```bash
 # Start, inspect, resume, and stop the active timer
-t3 start CORE-1 -n "Building JSON-RPC handler"
+t3 start INBOX-1 -n "Building JSON-RPC handler"
 t3 status
 t3 status --json --warn-after 50m
 t3 stop
 t3 resume   # restart the timer on the most recently used task
 
 # Log past time manually
-t3 log add CORE-1 --duration 45m -n "Design review"
+t3 log add INBOX-1 --duration 45m -n "Design review"
 
 # Time reports, focus goals & daily review
-t3 report --period week --project CORE
+t3 report --period week --project INBOX
 t3 report --from 2026-12-01 --to 2026-12-14 --json
 t3 goal set --daily 4h --weekly 20h --break-every 50m
 t3 goal --json
@@ -169,7 +169,7 @@ t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
 `t3 status --json` prints a single-line JSON object without ANSI codes, ideal for Waybar, tmux, or Polybar scripts:
 
 ```json
-{"active":true,"task_code":"CORE-1","task_title":"Implement MCP server","project_key":"CORE","elapsed_seconds":3060,"elapsed_formatted":"00:51:00","overdue":true,"pending_count":4}
+{"active":true,"task_code":"INBOX-1","task_title":"Implement MCP server","project_key":"INBOX","elapsed_seconds":3060,"elapsed_formatted":"00:51:00","overdue":true,"pending_count":4}
 ```
 
 ---
@@ -264,7 +264,7 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | :--- | :--- | :--- |
 | `t3_list_projects` | List available projects (`key`, `name`) | *(none)* |
 | `t3_list_tasks` | List tasks with optional filters | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label` |
-| `t3_create_task` | Create a new task (defaults to `CORE` / `todo`) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
+| `t3_create_task` | Create a new task (defaults to `INBOX` / `todo`) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
 | `t3_list_labels` | List reusable labels | *(none)* |
 | `t3_update_task_status` | Update a task's status by code | `code` *(required)*, `status` *(required: `backlog\|todo\|in_progress\|done\|canceled`)* |
 | `t3_move_task` | Move task(s) between projects, status, priority, or cycle | `code` or `codes`, `project`, `status`, `priority`, `cycle` |

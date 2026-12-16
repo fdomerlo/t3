@@ -29,7 +29,7 @@
 ### Entidades
 1. **`Project`**
    - `id` (INTEGER PK)
-   - `key` (TEXT UNIQUE, ej: `"CORE"`, `"OPS"`) — prefijo para identificadores legibles (`CORE-12`).
+   - `key` (TEXT UNIQUE, ej: `"INBOX"`, `"OPS"`) — prefijo para identificadores legibles (`INBOX-12`).
    - `name` (TEXT)
    - `created_at` (DATETIME)
 
@@ -46,7 +46,7 @@
    - `sync_id` (TEXT UNIQUE) — identidad estable multi-dispositivo (UUIDv4)
    - `project_id` (FK -> `projects.id`)
    - `cycle_id` (FK nullable -> `cycles.id`)
-   - `code` (TEXT UNIQUE, ej: `"CORE-1"`)
+   - `code` (TEXT UNIQUE, ej: `"INBOX-1"`)
    - `title` (TEXT)
    - `description` (TEXT)
    - `status` (TEXT: `backlog`, `todo`, `in_progress`, `done`, `canceled`)

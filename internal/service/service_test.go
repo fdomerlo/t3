@@ -44,7 +44,7 @@ func TestTaskServiceCreateAndStatusTransitions(t *testing.T) {
 		t.Fatalf("expected ErrProjectNotFound, got %v", err)
 	}
 
-	// Correlative code generation in default CORE project.
+	// Correlative code generation in default INBOX project.
 	t1, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		Title:           "Design domain models",
 		EstimateMinutes: 45,
@@ -60,57 +60,57 @@ func TestTaskServiceCreateAndStatusTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create t2: %v", err)
 	}
-	if t1.Code != "CORE-1" || t1.Status != domain.StatusTodo {
+	if t1.Code != "INBOX-1" || t1.Status != domain.StatusTodo {
 		t.Fatalf("unexpected t1: %+v", t1)
 	}
-	if t2.Code != "CORE-2" || t2.Status != domain.StatusBacklog {
+	if t2.Code != "INBOX-2" || t2.Status != domain.StatusBacklog {
 		t.Fatalf("unexpected t2: %+v", t2)
 	}
 
 	// Lookup by lowercase code and numeric ID.
-	byCode, err := taskSvc.GetTask(ctx, "core-1")
+	byCode, err := taskSvc.GetTask(ctx, "inbox-1")
 	if err != nil || byCode.ID != t1.ID {
 		t.Fatalf("GetTask by code failed: %+v, err=%v", byCode, err)
 	}
 	byID, err := taskSvc.GetTask(ctx, "2")
-	if err != nil || byID.Code != "CORE-2" {
+	if err != nil || byID.Code != "INBOX-2" {
 		t.Fatalf("GetTask by id failed: %+v, err=%v", byID, err)
 	}
 
-	// Start timer on CORE-1, then complete CORE-2 -> should NOT stop CORE-1's timer.
-	if _, err := timerSvc.StartTimer(ctx, "core-1", ""); err != nil {
-		t.Fatalf("start timer on CORE-1: %v", err)
+	// Start timer on INBOX-1, then complete INBOX-2 -> should NOT stop INBOX-1's timer.
+	if _, err := timerSvc.StartTimer(ctx, "inbox-1", ""); err != nil {
+		t.Fatalf("start timer on INBOX-1: %v", err)
 	}
 	*now = now.Add(10 * time.Minute)
 	doneT2, err := taskSvc.CompleteTask(ctx, "2")
 	if err != nil {
-		t.Fatalf("complete CORE-2: %v", err)
+		t.Fatalf("complete INBOX-2: %v", err)
 	}
 	if doneT2.Status != domain.StatusDone || doneT2.CompletedAt == nil {
-		t.Fatalf("expected CORE-2 done with completed_at, got %+v", doneT2)
+		t.Fatalf("expected INBOX-2 done with completed_at, got %+v", doneT2)
 	}
 
 	status, err := timerSvc.Status(ctx)
 	if err != nil {
 		t.Fatalf("timer status: %v", err)
 	}
-	if !status.Active || status.Task.Code != "CORE-1" {
-		t.Fatalf("expected CORE-1 timer still active, got %+v", status)
+	if !status.Active || status.Task.Code != "INBOX-1" {
+		t.Fatalf("expected INBOX-1 timer still active, got %+v", status)
 	}
 
-	// Completing CORE-1 DOES stop CORE-1's active timer.
+	// Completing INBOX-1 DOES stop INBOX-1's active timer.
 	*now = now.Add(5 * time.Minute)
-	doneT1, err := taskSvc.CompleteTask(ctx, "CORE-1")
+	doneT1, err := taskSvc.CompleteTask(ctx, "INBOX-1")
 	if err != nil {
-		t.Fatalf("complete CORE-1: %v", err)
+		t.Fatalf("complete INBOX-1: %v", err)
 	}
 	if doneT1.Status != domain.StatusDone {
-		t.Fatalf("expected CORE-1 done, got %q", doneT1.Status)
+		t.Fatalf("expected INBOX-1 done, got %q", doneT1.Status)
 	}
 
 	idle, err := timerSvc.Status(ctx)
 	if err != nil {
-		t.Fatalf("timer status after completing CORE-1: %v", err)
+		t.Fatalf("timer status after completing INBOX-1: %v", err)
 	}
 	if idle.Active {
 		t.Fatalf("expected idle timer after completing active task, got %+v", idle)
@@ -123,10 +123,10 @@ func TestTimerServiceLifecycleAndExclusivity(t *testing.T) {
 	taskSvc, timerSvc, _, _, now := newTestServices(t, start)
 
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "First task"}); err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Second task", Status: domain.StatusBacklog}); err != nil {
-		t.Fatalf("create CORE-2: %v", err)
+		t.Fatalf("create INBOX-2: %v", err)
 	}
 
 	// Idle initially.
@@ -138,13 +138,13 @@ func TestTimerServiceLifecycleAndExclusivity(t *testing.T) {
 		t.Fatalf("expected idle initially, got %+v", st)
 	}
 
-	// Start CORE-1 and advance 24m15s.
-	out1, err := timerSvc.StartTimer(ctx, "CORE-1", "deep work")
+	// Start INBOX-1 and advance 24m15s.
+	out1, err := timerSvc.StartTimer(ctx, "INBOX-1", "deep work")
 	if err != nil {
-		t.Fatalf("start CORE-1: %v", err)
+		t.Fatalf("start INBOX-1: %v", err)
 	}
 	if out1.Task.Status != domain.StatusInProgress {
-		t.Fatalf("expected CORE-1 in_progress, got %q", out1.Task.Status)
+		t.Fatalf("expected INBOX-1 in_progress, got %q", out1.Task.Status)
 	}
 
 	*now = now.Add(24*time.Minute + 15*time.Second)
@@ -152,28 +152,28 @@ func TestTimerServiceLifecycleAndExclusivity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("active status: %v", err)
 	}
-	if !st.Active || st.Task.Code != "CORE-1" || st.Elapsed != 24*time.Minute+15*time.Second {
+	if !st.Active || st.Task.Code != "INBOX-1" || st.Elapsed != 24*time.Minute+15*time.Second {
 		t.Fatalf("unexpected active status: %+v", st)
 	}
 
-	// Switch to CORE-2 by numeric ID -> closes CORE-1 at exact timestamp.
+	// Switch to INBOX-2 by numeric ID -> closes INBOX-1 at exact timestamp.
 	out2, err := timerSvc.StartTimer(ctx, "2", "")
 	if err != nil {
-		t.Fatalf("start CORE-2: %v", err)
+		t.Fatalf("start INBOX-2: %v", err)
 	}
 	if out2.PreviousEntry == nil || out2.PreviousEntry.EndedAt == nil || !out2.PreviousEntry.EndedAt.Equal(*now) {
 		t.Fatalf("expected previous entry closed at %v, got %+v", *now, out2.PreviousEntry)
 	}
 	if out2.Task.Status != domain.StatusInProgress {
-		t.Fatalf("expected CORE-2 in_progress, got %q", out2.Task.Status)
+		t.Fatalf("expected INBOX-2 in_progress, got %q", out2.Task.Status)
 	}
 
-	total1, err := timerSvc.TotalDuration(ctx, "CORE-1")
+	total1, err := timerSvc.TotalDuration(ctx, "INBOX-1")
 	if err != nil {
-		t.Fatalf("total duration CORE-1: %v", err)
+		t.Fatalf("total duration INBOX-1: %v", err)
 	}
 	if total1 != 24*time.Minute+15*time.Second {
-		t.Fatalf("got CORE-1 total %v, want 24m15s", total1)
+		t.Fatalf("got INBOX-1 total %v, want 24m15s", total1)
 	}
 
 	// Stop active timer.
@@ -182,7 +182,7 @@ func TestTimerServiceLifecycleAndExclusivity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stop timer: %v", err)
 	}
-	if stopped.Task.Code != "CORE-2" || stopped.Entry.Duration(*now) != 10*time.Minute {
+	if stopped.Task.Code != "INBOX-2" || stopped.Entry.Duration(*now) != 10*time.Minute {
 		t.Fatalf("unexpected stopped outcome: %+v", stopped)
 	}
 
@@ -223,7 +223,7 @@ func TestTaskPriorityAndToggleTimer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("toggle start t1: %v", err)
 	}
-	if !res1.Started || res1.Task.Code != "CORE-1" {
+	if !res1.Started || res1.Task.Code != "INBOX-1" {
 		t.Fatalf("unexpected toggle start t1: %+v", res1)
 	}
 
@@ -233,7 +233,7 @@ func TestTaskPriorityAndToggleTimer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("toggle stop t1: %v", err)
 	}
-	if res2.Started || res2.Task.Code != "CORE-1" {
+	if res2.Started || res2.Task.Code != "INBOX-1" {
 		t.Fatalf("unexpected toggle stop t1: %+v", res2)
 	}
 
@@ -247,8 +247,8 @@ func TestTaskPriorityAndToggleTimer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("toggle switch to t2: %v", err)
 	}
-	if !res3.Started || res3.Task.Code != "CORE-2" || res3.PreviousEntry == nil {
-		t.Fatalf("expected switch to CORE-2 with previous entry, got %+v", res3)
+	if !res3.Started || res3.Task.Code != "INBOX-2" || res3.PreviousEntry == nil {
+		t.Fatalf("expected switch to INBOX-2 with previous entry, got %+v", res3)
 	}
 
 	*now = now.Add(2 * time.Minute)
@@ -448,29 +448,29 @@ func TestTaskServiceBatchUpdateAndBatchDelete(t *testing.T) {
 	}
 	t1, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Batch One", Status: domain.StatusTodo, Labels: []string{"api"}})
 	if err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	t2, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Batch Two", Status: domain.StatusBacklog})
 	if err != nil {
-		t.Fatalf("create CORE-2: %v", err)
+		t.Fatalf("create INBOX-2: %v", err)
 	}
 
-	// Start active timer on CORE-1 so we verify batch StatusDone stops it.
+	// Start active timer on INBOX-1 so we verify batch StatusDone stops it.
 	if _, err := timerSvc.StartTimer(ctx, t1.Code, ""); err != nil {
 		t.Fatalf("start timer: %v", err)
 	}
 
-	// Invalid ref in batch aborts upfront without mutating CORE-1.
+	// Invalid ref in batch aborts upfront without mutating INBOX-1.
 	high := domain.PriorityHigh
 	if _, err := taskSvc.BatchUpdate(ctx, service.BatchUpdateInput{
-		Refs:     []string{t1.Code, "CORE-999"},
+		Refs:     []string{t1.Code, "INBOX-999"},
 		Priority: &high,
 	}); err == nil {
 		t.Fatal("expected error when one ref is missing")
 	}
 	got1, _ := taskSvc.GetTask(ctx, t1.Code)
 	if got1.Priority != domain.PriorityNone {
-		t.Fatalf("expected CORE-1 untouched on aborted batch, got priority %s", got1.Priority)
+		t.Fatalf("expected INBOX-1 untouched on aborted batch, got priority %s", got1.Priority)
 	}
 
 	// Valid BatchUpdate applies status=done, priority=high, cycle=c1, and merges labels.
@@ -494,7 +494,7 @@ func TestTaskServiceBatchUpdateAndBatchDelete(t *testing.T) {
 		}
 	}
 	if len(updated[0].Labels) != 2 || updated[0].Labels[0] != "api" || updated[0].Labels[1] != "urgent" {
-		t.Fatalf("expected merged labels [api urgent] on CORE-1, got %v", updated[0].Labels)
+		t.Fatalf("expected merged labels [api urgent] on INBOX-1, got %v", updated[0].Labels)
 	}
 	if st, err := timerSvc.Status(ctx); err != nil || st.Active {
 		t.Fatalf("expected active timer stopped by batch done, got %+v err=%v", st, err)
@@ -505,7 +505,7 @@ func TestTaskServiceBatchUpdateAndBatchDelete(t *testing.T) {
 		t.Fatal("expected BatchDelete error for missing ref")
 	}
 	if _, err := taskSvc.GetTask(ctx, t1.Code); err != nil {
-		t.Fatalf("expected CORE-1 preserved on failed BatchDelete: %v", err)
+		t.Fatalf("expected INBOX-1 preserved on failed BatchDelete: %v", err)
 	}
 
 	// Valid BatchDelete deletes both.
@@ -625,13 +625,13 @@ func TestTaskServiceRecurrenceSpawnsNextOnComplete(t *testing.T) {
 		t.Fatalf("expected 2 tasks (next occurrence + completed), got %d err=%v", len(all), err)
 	}
 	next := all[0]
-	if next.Code != "CORE-2" || next.Status != domain.StatusTodo || next.Recurrence != "daily" ||
+	if next.Code != "INBOX-2" || next.Status != domain.StatusTodo || next.Recurrence != "daily" ||
 		domain.FormatDueDate(next.DueDate) != "2026-12-16" || len(next.Labels) != 1 || next.Labels[0] != "routine" ||
 		next.Checklist.Total != 1 || next.Checklist.Done != 0 {
 		t.Fatalf("unexpected spawned recurrence task: %+v", next)
 	}
-	if all[1].Code != "CORE-1" || all[1].Status != domain.StatusDone {
-		t.Fatalf("expected completed CORE-1 ordered after todo CORE-2, got %+v", all[1])
+	if all[1].Code != "INBOX-1" || all[1].Status != domain.StatusDone {
+		t.Fatalf("expected completed INBOX-1 ordered after todo INBOX-2, got %+v", all[1])
 	}
 
 	// Re-completing an already done task must NOT spawn duplicates.
@@ -655,11 +655,11 @@ func TestTaskServiceMoveAndBatchReassignProject(t *testing.T) {
 
 	t1, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Task 1", Labels: []string{"api"}})
 	if err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	t2, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Task 2"})
 	if err != nil {
-		t.Fatalf("create CORE-2: %v", err)
+		t.Fatalf("create INBOX-2: %v", err)
 	}
 
 	// Unknown project fails upfront before mutating any task.

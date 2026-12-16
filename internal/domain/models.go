@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	DefaultProjectKey  = "CORE"
-	DefaultProjectName = "Default"
+	DefaultProjectKey  = "INBOX"
+	DefaultProjectName = "Inbox"
 )
 
 var projectKeyRegex = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,7}$`)

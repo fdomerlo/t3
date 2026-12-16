@@ -94,7 +94,7 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVarP(&projectKey, "project", "p", "", "Project key (defaults to CORE)")
+	cmd.Flags().StringVarP(&projectKey, "project", "p", "", "Project key (defaults to INBOX)")
 	cmd.Flags().StringVarP(&estimateRaw, "estimate", "e", "", "Time estimate (e.g. 30m, 1h30m, or minutes)")
 	cmd.Flags().StringVarP(&description, "description", "d", "", "Task description")
 	cmd.Flags().StringVar(&priorityRaw, "priority", "", "Task priority (none|low|medium|high|urgent or 0..4)")

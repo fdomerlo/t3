@@ -22,9 +22,9 @@ Type "git init --bare -b main $T3_DEMO_DIR/remote.git"
 Enter
 Type "t3 cycle add 'Sprint 1' --active && t3 goal set --daily 2h --weekly 10h"
 Enter
-Type "t3 add 'Implement MCP stdio server' -p CORE -e 1h --priority high --due today && t3 add 'Add status --json for Waybar' -p CORE -e 30m --priority urgent --due -1d && t3 add 'Write architecture docs' -p CORE -e 45m --priority low"
+Type "t3 add 'Implement MCP stdio server' -p INBOX -e 1h --priority high --due today && t3 add 'Add status --json for Waybar' -p INBOX -e 30m --priority urgent --due -1d && t3 add 'Write architecture docs' -p INBOX -e 45m --priority low"
 Enter
-Type "t3 checklist add CORE-2 'Verify header tabs' && t3 checklist add CORE-2 'Test Sync menu' && t3 log add CORE-2 --duration 45m -n 'Initial design'"
+Type "t3 checklist add INBOX-2 'Verify header tabs' && t3 checklist add INBOX-2 'Test Sync menu' && t3 log add INBOX-2 --duration 45m -n 'Initial design'"
 Enter
 Type "t3 sync init $T3_DEMO_DIR/remote.git --branch main && clear"
 Enter

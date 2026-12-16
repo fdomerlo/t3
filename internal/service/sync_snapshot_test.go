@@ -171,7 +171,7 @@ func TestSyncSnapshotDeterministicExportAndRoundTrip(t *testing.T) {
 	// Import into fresh Store B (which even has its own active timer running!).
 	storeB, _, _, taskB, timerB, snapB := newTestSnapshotHarness(t, now)
 	localBTask, err := taskB.CreateTask(ctx, service.CreateTaskInput{
-		ProjectKey: "CORE",
+		ProjectKey: "INBOX",
 		Title:      "Local active work",
 	})
 	if err != nil {
@@ -217,7 +217,7 @@ func TestSyncSnapshotCodeCollisionTombstonesAndActiveCycleResolution(t *testing.
 	tEarly := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 	tLater := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
 
-	// Device A (earlier) creates CORE-1 and active Cycle A.
+	// Device A (earlier) creates INBOX-1 and active Cycle A.
 	storeA, _, cycleA, taskA, _, snapA := newTestSnapshotHarness(t, tEarly)
 	cA, err := cycleA.Create(ctx, service.CreateCycleInput{
 		Name:      "Sprint A",
@@ -228,16 +228,16 @@ func TestSyncSnapshotCodeCollisionTombstonesAndActiveCycleResolution(t *testing.
 	if err != nil {
 		t.Fatalf("create cycle A: %v", err)
 	}
-	tA1, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "CORE", Title: "Created earlier on A"})
+	tA1, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "INBOX", Title: "Created earlier on A"})
 	if err != nil {
 		t.Fatalf("create tA1: %v", err)
 	}
-	tA2, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "CORE", Title: "Will be deleted on A"})
+	tA2, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "INBOX", Title: "Will be deleted on A"})
 	if err != nil {
 		t.Fatalf("create tA2: %v", err)
 	}
 
-	// Device B (later) also creates CORE-1 offline, plus active Cycle B (later start_date -> wins).
+	// Device B (later) also creates INBOX-1 offline, plus active Cycle B (later start_date -> wins).
 	storeB, _, cycleB, taskB, _, snapB := newTestSnapshotHarness(t, tLater)
 	cB, err := cycleB.Create(ctx, service.CreateCycleInput{
 		Name:      "Sprint B",
@@ -248,12 +248,12 @@ func TestSyncSnapshotCodeCollisionTombstonesAndActiveCycleResolution(t *testing.
 	if err != nil {
 		t.Fatalf("create cycle B: %v", err)
 	}
-	tB1, err := taskB.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "CORE", Title: "Created later on B"})
+	tB1, err := taskB.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "INBOX", Title: "Created later on B"})
 	if err != nil {
 		t.Fatalf("create tB1: %v", err)
 	}
 
-	// Export A to shared syncDir, import A into B -> collision on CORE-1 + dual active cycle!
+	// Export A to shared syncDir, import A into B -> collision on INBOX-1 + dual active cycle!
 	syncDir := filepath.Join(t.TempDir(), "shared")
 	if _, err := snapA.ExportToDir(ctx, service.ExportDirOptions{Dir: syncDir, DeviceID: "dev-a"}); err != nil {
 		t.Fatalf("export A: %v", err)
@@ -264,17 +264,17 @@ func TestSyncSnapshotCodeCollisionTombstonesAndActiveCycleResolution(t *testing.
 		t.Fatalf("import A into B: %v", err)
 	}
 	if sumB.TasksRenumbered != 1 {
-		t.Fatalf("expected 1 renumbered task on CORE-1 collision, got %+v", sumB)
+		t.Fatalf("expected 1 renumbered task on INBOX-1 collision, got %+v", sumB)
 	}
 
-	// Earlier task (tA1) keeps CORE-1; later task (tB1) moves to CORE-3 (since CORE-2 was tA2).
+	// Earlier task (tA1) keeps INBOX-1; later task (tB1) moves to INBOX-3 (since INBOX-2 was tA2).
 	gotA1InB, err := storeB.GetTaskBySyncID(ctx, tA1.SyncID)
-	if err != nil || gotA1InB.Code != "CORE-1" {
-		t.Fatalf("expected earlier task to keep CORE-1, got %+v err=%v", gotA1InB, err)
+	if err != nil || gotA1InB.Code != "INBOX-1" {
+		t.Fatalf("expected earlier task to keep INBOX-1, got %+v err=%v", gotA1InB, err)
 	}
 	gotB1InB, err := storeB.GetTaskBySyncID(ctx, tB1.SyncID)
-	if err != nil || gotB1InB.Code == "CORE-1" {
-		t.Fatalf("expected later task renumbered off CORE-1, got %+v err=%v", gotB1InB, err)
+	if err != nil || gotB1InB.Code == "INBOX-1" {
+		t.Fatalf("expected later task renumbered off INBOX-1, got %+v err=%v", gotB1InB, err)
 	}
 
 	// Cycle B has later start_date (Dec 14 > Dec 1), so Cycle B stays active and Cycle A is closed (ended Dec 10 < Dec 15).
@@ -331,7 +331,7 @@ func TestSyncSnapshotRecurrenceChecklistFocusSettingsAndProjectMove(t *testing.T
 		service.WithSyncSnapshotGoals(storeB),
 	)
 
-	coreA, _ := storeA.GetProjectByKey(ctx, "CORE")
+	coreA, _ := storeA.GetProjectByKey(ctx, "INBOX")
 	opsA, err := storeA.CreateProject(ctx, domain.Project{Key: "OPS", Name: "Operations", CreatedAt: now})
 	if err != nil {
 		t.Fatalf("create OPS: %v", err)
@@ -404,7 +404,7 @@ func TestSyncSnapshotRecurrenceChecklistFocusSettingsAndProjectMove(t *testing.T
 		t.Fatalf("expected A's focus settings to win LWW in B, got %+v err=%v", gotFocusB, err)
 	}
 
-	// Device A toggles step1 (bumps tasks.updated_at) and moves task to OPS (CORE-1 -> OPS-1).
+	// Device A toggles step1 (bumps tasks.updated_at) and moves task to OPS (INBOX-1 -> OPS-1).
 	if _, err := storeA.ToggleChecklistItem(ctx, step1.ID); err != nil {
 		t.Fatalf("toggle step1 in A: %v", err)
 	}

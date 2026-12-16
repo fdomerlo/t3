@@ -120,9 +120,9 @@ func TestPushAndPullWithFakeRclone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open local db: %v", err)
 	}
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 	if _, err := store.CreateTask(ctx, domain.Task{
 		ProjectID: core.ID,
@@ -187,26 +187,26 @@ func TestPushAndPullWithFakeRclone(t *testing.T) {
 		t.Fatalf("expected temp download cleaned up after pull, entries=%d err=%v", len(entries), err)
 	}
 
-	// Local DB now matches remote v1 (only CORE-1, no CORE-2).
+	// Local DB now matches remote v1 (only INBOX-1, no INBOX-2).
 	restored, err := sqlite.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatalf("open restored local db: %v", err)
 	}
-	if _, err := restored.GetTaskByCode(ctx, "CORE-1"); err != nil {
-		t.Fatalf("expected CORE-1 after pull: %v", err)
+	if _, err := restored.GetTaskByCode(ctx, "INBOX-1"); err != nil {
+		t.Fatalf("expected INBOX-1 after pull: %v", err)
 	}
-	if _, err := restored.GetTaskByCode(ctx, "CORE-2"); !errors.Is(err, domain.ErrTaskNotFound) {
-		t.Fatalf("expected CORE-2 absent after pull, got %v", err)
+	if _, err := restored.GetTaskByCode(ctx, "INBOX-2"); !errors.Is(err, domain.ErrTaskNotFound) {
+		t.Fatalf("expected INBOX-2 absent after pull, got %v", err)
 	}
 	_ = restored.Close()
 
-	// Backup DB preserves CORE-2.
+	// Backup DB preserves INBOX-2.
 	bakStore, err := sqlite.Open(ctx, backupPath)
 	if err != nil {
 		t.Fatalf("open backup db: %v", err)
 	}
-	if _, err := bakStore.GetTaskByCode(ctx, "CORE-2"); err != nil {
-		t.Fatalf("expected CORE-2 preserved in backup: %v", err)
+	if _, err := bakStore.GetTaskByCode(ctx, "INBOX-2"); err != nil {
+		t.Fatalf("expected INBOX-2 preserved in backup: %v", err)
 	}
 	_ = bakStore.Close()
 

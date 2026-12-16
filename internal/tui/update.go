@@ -1295,7 +1295,7 @@ func (m *Model) startDeleteProjectMode() {
 	m.closeViewOverlays()
 	candidates := m.deletableEmptyProjects()
 	if len(candidates) == 0 {
-		m.setFeedback("No hay proyectos vacíos para eliminar (CORE no se puede borrar)", false)
+		m.setFeedback("No hay proyectos vacíos para eliminar (INBOX no se puede borrar)", false)
 		return
 	}
 	m.mode = modeDeleteProject

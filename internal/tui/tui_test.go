@@ -167,16 +167,16 @@ func TestTUIFiltersNavigationAndSearch(t *testing.T) {
 	m, taskSvc := env.model, env.taskSvc
 
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Active Alpha", Status: domain.StatusTodo}); err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Active Beta", Status: domain.StatusInProgress}); err != nil {
-		t.Fatalf("create CORE-2: %v", err)
+		t.Fatalf("create INBOX-2: %v", err)
 	}
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Backlog Gamma", Status: domain.StatusBacklog}); err != nil {
-		t.Fatalf("create CORE-3: %v", err)
+		t.Fatalf("create INBOX-3: %v", err)
 	}
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Done Delta", Status: domain.StatusDone}); err != nil {
-		t.Fatalf("create CORE-4: %v", err)
+		t.Fatalf("create INBOX-4: %v", err)
 	}
 
 	m = runModelCmd(t, m, m.RefreshCmd())
@@ -189,22 +189,22 @@ func TestTUIFiltersNavigationAndSearch(t *testing.T) {
 		t.Fatalf("expected 2 active tasks, got %d", got)
 	}
 
-	// Navigation with j/k and G/g (in_progress CORE-2 sorts before todo CORE-1).
+	// Navigation with j/k and G/g (in_progress INBOX-2 sorts before todo INBOX-1).
 	sel, ok := m.SelectedTask()
-	if !ok || sel.Code != "CORE-2" {
-		t.Fatalf("expected in_progress CORE-2 selected first, got %+v", sel)
+	if !ok || sel.Code != "INBOX-2" {
+		t.Fatalf("expected in_progress INBOX-2 selected first, got %+v", sel)
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
-	if sel, _ = m.SelectedTask(); sel.Code != "CORE-1" {
-		t.Fatalf("after j expected CORE-1, got %s", sel.Code)
+	if sel, _ = m.SelectedTask(); sel.Code != "INBOX-1" {
+		t.Fatalf("after j expected INBOX-1, got %s", sel.Code)
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'k')
-	if sel, _ = m.SelectedTask(); sel.Code != "CORE-2" {
-		t.Fatalf("after k expected CORE-2, got %s", sel.Code)
+	if sel, _ = m.SelectedTask(); sel.Code != "INBOX-2" {
+		t.Fatalf("after k expected INBOX-2, got %s", sel.Code)
 	}
 	m, _ = sendKey(t, m, tea.KeyDown)
-	if sel, _ = m.SelectedTask(); sel.Code != "CORE-1" {
-		t.Fatalf("after down arrow expected CORE-1, got %s", sel.Code)
+	if sel, _ = m.SelectedTask(); sel.Code != "INBOX-1" {
+		t.Fatalf("after down arrow expected INBOX-1, got %s", sel.Code)
 	}
 
 	// Filter switching: 2 -> All (4), 3 -> Backlog (1), Tab -> Active (2).
@@ -213,17 +213,17 @@ func TestTUIFiltersNavigationAndSearch(t *testing.T) {
 		t.Fatalf("expected FilterAll with 4 tasks, got mode=%v len=%d", m.FilterMode(), len(m.FilteredTasks()))
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'G')
-	if sel, _ = m.SelectedTask(); sel.Code != "CORE-4" {
-		t.Fatalf("after G expected CORE-4, got %s", sel.Code)
+	if sel, _ = m.SelectedTask(); sel.Code != "INBOX-4" {
+		t.Fatalf("after G expected INBOX-4, got %s", sel.Code)
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'g')
-	if sel, _ = m.SelectedTask(); sel.Code != "CORE-2" {
-		t.Fatalf("after g expected CORE-2, got %s", sel.Code)
+	if sel, _ = m.SelectedTask(); sel.Code != "INBOX-2" {
+		t.Fatalf("after g expected INBOX-2, got %s", sel.Code)
 	}
 
 	m, _ = sendKey(t, m, tea.KeyRunes, '3')
-	if m.FilterMode() != FilterBacklog || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "CORE-3" {
-		t.Fatalf("expected FilterBacklog with CORE-3, got %+v", m.FilteredTasks())
+	if m.FilterMode() != FilterBacklog || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "INBOX-3" {
+		t.Fatalf("expected FilterBacklog with INBOX-3, got %+v", m.FilteredTasks())
 	}
 
 	m, _ = sendKey(t, m, tea.KeyTab)
@@ -234,8 +234,8 @@ func TestTUIFiltersNavigationAndSearch(t *testing.T) {
 	// Search with '/'.
 	m, _ = sendKey(t, m, tea.KeyRunes, '/')
 	m = sendRunesAndExec(t, m, "beta")
-	if len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "CORE-2" {
-		t.Fatalf("expected live search to match CORE-2, got %+v", m.FilteredTasks())
+	if len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "INBOX-2" {
+		t.Fatalf("expected live search to match INBOX-2, got %+v", m.FilteredTasks())
 	}
 	m, _ = sendKey(t, m, tea.KeyEnter)
 	if len(m.FilteredTasks()) != 1 {
@@ -277,11 +277,11 @@ func TestTUICreateTaskModal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tasks after create: %v", err)
 	}
-	if len(tasks) != 1 || tasks[0].Code != "CORE-1" || tasks[0].Title != "Implementar Bubble Tea" {
+	if len(tasks) != 1 || tasks[0].Code != "INBOX-1" || tasks[0].Title != "Implementar Bubble Tea" {
 		t.Fatalf("unexpected persisted task: %+v", tasks)
 	}
-	if sel, ok := m.SelectedTask(); !ok || sel.Code != "CORE-1" {
-		t.Fatalf("expected CORE-1 selected after creation, got %+v", sel)
+	if sel, ok := m.SelectedTask(); !ok || sel.Code != "INBOX-1" {
+		t.Fatalf("expected INBOX-1 selected after creation, got %+v", sel)
 	}
 }
 
@@ -308,11 +308,11 @@ func TestTUITimerToggleTickAndQuitPreservesActiveTimer(t *testing.T) {
 	m, cmd = sendKey(t, m, tea.KeyRunes, 't')
 	m = runModelCmd(t, m, cmd)
 
-	if !m.ActiveTimer().Active || m.ActiveTimer().Task.Code != "CORE-1" {
-		t.Fatalf("expected CORE-1 active timer, got %+v", m.ActiveTimer())
+	if !m.ActiveTimer().Active || m.ActiveTimer().Task.Code != "INBOX-1" {
+		t.Fatalf("expected INBOX-1 active timer, got %+v", m.ActiveTimer())
 	}
 	if sel, _ := m.SelectedTask(); sel.Status != domain.StatusInProgress {
-		t.Fatalf("expected CORE-1 auto-transitioned to in_progress, got %q", sel.Status)
+		t.Fatalf("expected INBOX-1 auto-transitioned to in_progress, got %q", sel.Status)
 	}
 
 	// Simulate 12m34s passing via tickMsg.
@@ -321,7 +321,7 @@ func TestTUITimerToggleTickAndQuitPreservesActiveTimer(t *testing.T) {
 	m = next.(Model)
 
 	view := m.View()
-	if !strings.Contains(view, "● CORE-1 — Escribir tests TUI [00:12:34]") {
+	if !strings.Contains(view, "● INBOX-1 — Escribir tests TUI [00:12:34]") {
 		t.Fatalf("expected live ticking footer in view, got:\n%s", view)
 	}
 
@@ -338,7 +338,7 @@ func TestTUITimerToggleTickAndQuitPreservesActiveTimer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("timer status after quit: %v", err)
 	}
-	if !persistedStatus.Active || persistedStatus.Task.Code != "CORE-1" {
+	if !persistedStatus.Active || persistedStatus.Task.Code != "INBOX-1" {
 		t.Fatalf("expected active timer persisted in SQLite after quit, got %+v", persistedStatus)
 	}
 
@@ -464,10 +464,10 @@ func TestTUIProjectCycleContextAndDetailCRUD(t *testing.T) {
 		t.Fatalf("create Sprint 1: %v", err)
 	}
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
-		ProjectKey: "CORE",
+		ProjectKey: "INBOX",
 		Title:      "Core Sprint Task",
 	}); err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		ProjectKey: "OPS",
@@ -483,10 +483,10 @@ func TestTUIProjectCycleContextAndDetailCRUD(t *testing.T) {
 		t.Fatalf("expected project ALL and active cycle in header context, got:\n%s", view)
 	}
 
-	// 'P' cycles ALL -> CORE -> OPS -> ALL.
+	// 'P' cycles ALL -> INBOX -> OPS -> ALL.
 	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
-	if m.SelectedProjectKey() != "CORE" || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "CORE-1" {
-		t.Fatalf("expected CORE project filter, got key=%q tasks=%+v", m.SelectedProjectKey(), m.FilteredTasks())
+	if m.SelectedProjectKey() != "INBOX" || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "INBOX-1" {
+		t.Fatalf("expected INBOX project filter, got key=%q tasks=%+v", m.SelectedProjectKey(), m.FilteredTasks())
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
 	if m.SelectedProjectKey() != "OPS" || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "OPS-1" {
@@ -497,13 +497,13 @@ func TestTUIProjectCycleContextAndDetailCRUD(t *testing.T) {
 		t.Fatalf("expected ALL project filter, got key=%q len=%d", m.SelectedProjectKey(), len(m.FilteredTasks()))
 	}
 
-	// 'c' toggles active cycle filter -> shows only CORE-1.
+	// 'c' toggles active cycle filter -> shows only INBOX-1.
 	m, _ = sendKey(t, m, tea.KeyRunes, 'c')
-	if !m.FilterActiveCycle() || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "CORE-1" {
-		t.Fatalf("expected active cycle filter showing CORE-1, got active=%v tasks=%+v", m.FilterActiveCycle(), m.FilteredTasks())
+	if !m.FilterActiveCycle() || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "INBOX-1" {
+		t.Fatalf("expected active cycle filter showing INBOX-1, got active=%v tasks=%+v", m.FilterActiveCycle(), m.FilteredTasks())
 	}
 
-	// Open detail panel on CORE-1 with Enter in wide split view (120x32) and narrow view (80x24).
+	// Open detail panel on INBOX-1 with Enter in wide split view (120x32) and narrow view (80x24).
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
 	m = next.(Model)
 	var cmd tea.Cmd
@@ -602,11 +602,11 @@ func TestTUIPomodoroAndDailyReview(t *testing.T) {
 		t.Fatalf("create OPS: %v", err)
 	}
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
-		ProjectKey:      "CORE",
+		ProjectKey:      "INBOX",
 		Title:           "Pomodoro focus task",
 		EstimateMinutes: 60,
 	}); err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		ProjectKey:      "OPS",
@@ -638,12 +638,12 @@ func TestTUIPomodoroAndDailyReview(t *testing.T) {
 		t.Fatalf("expected Pomodoro focus paused while timer idle, got %v", m.PomodoroRemaining())
 	}
 
-	// Start active timer on CORE-1 -> focus countdown ticks down.
+	// Start active timer on INBOX-1 -> focus countdown ticks down.
 	var cmd tea.Cmd
 	m, cmd = sendKey(t, m, tea.KeyRunes, 't')
 	m = runModelCmd(t, m, cmd)
 	if !m.ActiveTimer().Active {
-		t.Fatal("expected CORE-1 timer active")
+		t.Fatal("expected INBOX-1 timer active")
 	}
 
 	*env.now = env.now.Add(5 * time.Minute)
@@ -692,7 +692,7 @@ func TestTUIPomodoroAndDailyReview(t *testing.T) {
 		!strings.Contains(revView, "01:00:00") ||
 		!strings.Contains(revView, "Tareas completadas hoy: 1") ||
 		!strings.Contains(revView, "OPS-1") ||
-		!strings.Contains(revView, "CORE") {
+		!strings.Contains(revView, "INBOX") {
 		t.Fatalf("unexpected Daily Review view:\n%s", revView)
 	}
 
@@ -709,7 +709,7 @@ func TestTUITableAndViewportScrolling(t *testing.T) {
 	env := setupTestTUI(t, start)
 	m := env.model
 
-	// Create 20 tasks with long descriptions and multiple entries on CORE-1.
+	// Create 20 tasks with long descriptions and multiple entries on INBOX-1.
 	var longDesc strings.Builder
 	for i := 1; i <= 20; i++ {
 		title := "Task item"
@@ -740,21 +740,21 @@ func TestTUITableAndViewportScrolling(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 90, Height: 16})
 	m = next.(Model)
 
-	if sel, ok := m.SelectedTask(); !ok || sel.Code != "CORE-1" {
-		t.Fatalf("expected CORE-1 initially selected, got %+v", sel)
+	if sel, ok := m.SelectedTask(); !ok || sel.Code != "INBOX-1" {
+		t.Fatalf("expected INBOX-1 initially selected, got %+v", sel)
 	}
 
 	// PageDown on bubbles/table moves past visible rows.
 	m, _ = sendKey(t, m, tea.KeyPgDown)
-	if sel, ok := m.SelectedTask(); !ok || sel.Code == "CORE-1" {
+	if sel, ok := m.SelectedTask(); !ok || sel.Code == "INBOX-1" {
 		t.Fatalf("expected PageDown to advance selection in bubbles/table, got %+v", sel)
 	}
 	m, _ = sendKey(t, m, tea.KeyPgUp)
-	if sel, ok := m.SelectedTask(); !ok || sel.Code != "CORE-1" {
-		t.Fatalf("expected PageUp to return to CORE-1, got %+v", sel)
+	if sel, ok := m.SelectedTask(); !ok || sel.Code != "INBOX-1" {
+		t.Fatalf("expected PageUp to return to INBOX-1, got %+v", sel)
 	}
 
-	// Open detail view on CORE-1 and verify detailViewport scrolls with PgDown / PgUp.
+	// Open detail view on INBOX-1 and verify detailViewport scrolls with PgDown / PgUp.
 	var cmd tea.Cmd
 	m, cmd = sendKey(t, m, tea.KeyEnter)
 	m = runModelCmd(t, m, cmd)
@@ -790,18 +790,18 @@ func TestTUIDailyReviewInteractiveCarryOverAndClose(t *testing.T) {
 
 	t1, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Active focus task", Status: domain.StatusTodo})
 	if err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	t2, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Postpone task", Status: domain.StatusTodo})
 	if err != nil {
-		t.Fatalf("create CORE-2: %v", err)
+		t.Fatalf("create INBOX-2: %v", err)
 	}
 	t3, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Finish now task", Status: domain.StatusTodo})
 	if err != nil {
-		t.Fatalf("create CORE-3: %v", err)
+		t.Fatalf("create INBOX-3: %v", err)
 	}
 	if _, err := env.timerSvc.StartTimer(ctx, t1.Code, "working"); err != nil {
-		t.Fatalf("start timer CORE-1: %v", err)
+		t.Fatalf("start timer INBOX-1: %v", err)
 	}
 	*env.now = env.now.Add(15 * time.Minute)
 
@@ -815,20 +815,20 @@ func TestTUIDailyReviewInteractiveCarryOverAndClose(t *testing.T) {
 	if !m.ReviewOpen() || len(m.ReviewPending()) != 3 {
 		t.Fatalf("expected 3 pending tasks in Daily Review, got open=%v pending=%d", m.ReviewOpen(), len(m.ReviewPending()))
 	}
-	if !strings.Contains(m.View(), "Timer activo en CORE-1") || !strings.Contains(m.View(), "[→ Mañana]") {
+	if !strings.Contains(m.View(), "Timer activo en INBOX-1") || !strings.Contains(m.View(), "[→ Mañana]") {
 		t.Fatalf("expected active timer warning and carry-over badge in Daily Review, got:\n%s", m.View())
 	}
 
-	// Keep CORE-1 (cursor 0) as carry_over; move down to CORE-2 and press 'b' (backlog); move down to CORE-3 and press 'd' (done).
+	// Keep INBOX-1 (cursor 0) as carry_over; move down to INBOX-2 and press 'b' (backlog); move down to INBOX-3 and press 'd' (done).
 	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
 	m, _ = sendKey(t, m, tea.KeyRunes, 'b')
 	if m.ReviewAction(t2.ID) != service.ActionBacklog {
-		t.Fatalf("expected CORE-2 action=backlog, got %q", m.ReviewAction(t2.ID))
+		t.Fatalf("expected INBOX-2 action=backlog, got %q", m.ReviewAction(t2.ID))
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
 	m, _ = sendKey(t, m, tea.KeyRunes, 'd')
 	if m.ReviewAction(t3.ID) != service.ActionDone {
-		t.Fatalf("expected CORE-3 action=done, got %q", m.ReviewAction(t3.ID))
+		t.Fatalf("expected INBOX-3 action=done, got %q", m.ReviewAction(t3.ID))
 	}
 
 	// Close the workday with 'c'.
@@ -846,13 +846,13 @@ func TestTUIDailyReviewInteractiveCarryOverAndClose(t *testing.T) {
 	got2, _ := env.taskSvc.GetTask(ctx, t2.Code)
 	got3, _ := env.taskSvc.GetTask(ctx, t3.Code)
 	if got1.Status != domain.StatusTodo {
-		t.Fatalf("expected CORE-1 carried over to todo, got %q", got1.Status)
+		t.Fatalf("expected INBOX-1 carried over to todo, got %q", got1.Status)
 	}
 	if got2.Status != domain.StatusBacklog {
-		t.Fatalf("expected CORE-2 moved to backlog, got %q", got2.Status)
+		t.Fatalf("expected INBOX-2 moved to backlog, got %q", got2.Status)
 	}
 	if got3.Status != domain.StatusDone {
-		t.Fatalf("expected CORE-3 marked done, got %q", got3.Status)
+		t.Fatalf("expected INBOX-3 marked done, got %q", got3.Status)
 	}
 }
 
@@ -910,22 +910,22 @@ func TestTUIUXQuickTokensSplitFocusDeleteAndContextualHelp(t *testing.T) {
 		t.Fatalf("unexpected task from quick tokens: %+v", ops1)
 	}
 
-	// Create two todo tasks in CORE to test split view live preview and delete.
+	// Create two todo tasks in INBOX to test split view live preview and delete.
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		Title:           "First active task",
 		EstimateMinutes: 30,
 	}); err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		Title:           "Second active task",
 		EstimateMinutes: 15,
 	}); err != nil {
-		t.Fatalf("create CORE-2: %v", err)
+		t.Fatalf("create INBOX-2: %v", err)
 	}
-	// Log 45m on CORE-1 (> 30m estimate -> over-estimate state) and refresh.
-	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, "CORE-1", 45*time.Minute, "over"); err != nil {
-		t.Fatalf("log CORE-1: %v", err)
+	// Log 45m on INBOX-1 (> 30m estimate -> over-estimate state) and refresh.
+	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, "INBOX-1", 45*time.Minute, "over"); err != nil {
+		t.Fatalf("log INBOX-1: %v", err)
 	}
 	m = runModelCmd(t, m, m.RefreshCmd())
 
@@ -936,7 +936,7 @@ func TestTUIUXQuickTokensSplitFocusDeleteAndContextualHelp(t *testing.T) {
 		t.Fatalf("expected context summary metrics in view, got:\n%s", m.View())
 	}
 
-	// Open split detail on CORE-1 -> detailFocused=true; contextual help reflects detail keys.
+	// Open split detail on INBOX-1 -> detailFocused=true; contextual help reflects detail keys.
 	m, cmd = sendKey(t, m, tea.KeyEnter)
 	m = runModelCmd(t, m, cmd)
 	if !m.DetailOpen() || !m.detailFocused {
@@ -947,15 +947,15 @@ func TestTUIUXQuickTokensSplitFocusDeleteAndContextualHelp(t *testing.T) {
 		t.Fatalf("expected FocusList key first in split detail help, got %q", detailHelp[0].Help().Key)
 	}
 
-	// Switch focus back to list with 'h', move down to CORE-2 -> detail preview updates live!
+	// Switch focus back to list with 'h', move down to INBOX-2 -> detail preview updates live!
 	m, _ = sendKey(t, m, tea.KeyRunes, 'h')
 	if m.detailFocused {
 		t.Fatal("expected detailFocused=false after 'h'")
 	}
 	m, cmd = sendKey(t, m, tea.KeyRunes, 'j')
 	m = runModelCmd(t, m, cmd)
-	if dt, ok := m.DetailTask(); !ok || dt.Code != "CORE-2" {
-		t.Fatalf("expected live split preview updated to CORE-2, got %+v", dt)
+	if dt, ok := m.DetailTask(); !ok || dt.Code != "INBOX-2" {
+		t.Fatalf("expected live split preview updated to INBOX-2, got %+v", dt)
 	}
 
 	// Focus detail with 'l', open unified edit ('i') and update Status (field 7) + Priority (field 8).
@@ -973,26 +973,26 @@ func TestTUIUXQuickTokensSplitFocusDeleteAndContextualHelp(t *testing.T) {
 	m, cmd = sendKey(t, m, tea.KeyEnter)
 	m = runModelCmd(t, m, cmd)
 
-	got2, err := env.taskSvc.GetTask(ctx, "CORE-2")
+	got2, err := env.taskSvc.GetTask(ctx, "INBOX-2")
 	if err != nil {
-		t.Fatalf("GetTask CORE-2: %v", err)
+		t.Fatalf("GetTask INBOX-2: %v", err)
 	}
 	if got2.Status != domain.StatusInProgress || got2.Priority != domain.PriorityLow {
-		t.Fatalf("expected CORE-2 status=in_progress priority=low, got status=%s prio=%s", got2.Status, got2.Priority)
+		t.Fatalf("expected INBOX-2 status=in_progress priority=low, got status=%s prio=%s", got2.Status, got2.Priority)
 	}
 
 	// Close detail, then test delete task ('x') cancel and confirm.
 	m, _ = sendKey(t, m, tea.KeyEsc)
 	m, _ = sendKey(t, m, tea.KeyRunes, 'x')
 	m, _ = sendKey(t, m, tea.KeyRunes, 'n')
-	if _, err := env.taskSvc.GetTask(ctx, "CORE-2"); err != nil {
-		t.Fatalf("expected CORE-2 preserved after canceling delete: %v", err)
+	if _, err := env.taskSvc.GetTask(ctx, "INBOX-2"); err != nil {
+		t.Fatalf("expected INBOX-2 preserved after canceling delete: %v", err)
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'x')
 	m, cmd = sendKey(t, m, tea.KeyRunes, 'y')
 	m = runModelCmd(t, m, cmd)
-	if _, err := env.taskSvc.GetTask(ctx, "CORE-2"); err == nil {
-		t.Fatal("expected CORE-2 deleted after confirmation")
+	if _, err := env.taskSvc.GetTask(ctx, "INBOX-2"); err == nil {
+		t.Fatal("expected INBOX-2 deleted after confirmation")
 	}
 }
 
@@ -1050,7 +1050,7 @@ func TestTUINewCycleFormCreatesClosesAndActivates(t *testing.T) {
 	if m.activeCycle == nil || m.activeCycle.ID != cycles[1].ID {
 		t.Fatalf("expected activeCycle=Sprint 2, got %+v", m.activeCycle)
 	}
-	task, err := env.taskSvc.GetTask(ctx, "CORE-1")
+	task, err := env.taskSvc.GetTask(ctx, "INBOX-1")
 	if err != nil {
 		t.Fatalf("get migrated task: %v", err)
 	}
@@ -1482,7 +1482,7 @@ func TestTUIReportsViewAndExportImportModals(t *testing.T) {
 
 	due := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	task, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
-		ProjectKey:      "CORE",
+		ProjectKey:      "INBOX",
 		Title:           "Sprint report task",
 		EstimateMinutes: 60,
 		DueDate:         &due,
@@ -1504,7 +1504,7 @@ func TestTUIReportsViewAndExportImportModals(t *testing.T) {
 		t.Fatalf("expected reportOpen on today, got open=%v period=%q data=%v", m.reportOpen, m.reportPeriod, m.reportData)
 	}
 	repView := m.View()
-	if !strings.Contains(repView, "Reporte (today)") || !strings.Contains(repView, "CORE-1") || !strings.Contains(repView, "00:30:00") {
+	if !strings.Contains(repView, "Reporte (today)") || !strings.Contains(repView, "INBOX-1") || !strings.Contains(repView, "00:30:00") {
 		t.Fatalf("unexpected today report view:\n%s", repView)
 	}
 
@@ -1565,9 +1565,9 @@ func TestTUIReportsViewAndExportImportModals(t *testing.T) {
 	m2, cmd = sendKey(t, m2, tea.KeyEnter)
 	m2 = runModelCmd(t, m2, cmd)
 
-	imported, err := env2.taskSvc.GetTask(ctx, "CORE-1")
+	imported, err := env2.taskSvc.GetTask(ctx, "INBOX-1")
 	if err != nil {
-		t.Fatalf("GetTask CORE-1 in env2: %v", err)
+		t.Fatalf("GetTask INBOX-1 in env2: %v", err)
 	}
 	if domain.FormatDueDate(imported.DueDate) != "2026-12-20" || len(imported.Labels) != 2 {
 		t.Fatalf("expected imported due_date and labels preserved, got %+v", imported)
@@ -1585,17 +1585,17 @@ func TestTUIMultiselectAndBatchActions(t *testing.T) {
 		t.Fatalf("create cycle: %v", err)
 	}
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Alpha", Status: domain.StatusTodo, NoCycle: true}); err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Beta", Status: domain.StatusTodo, NoCycle: true}); err != nil {
-		t.Fatalf("create CORE-2: %v", err)
+		t.Fatalf("create INBOX-2: %v", err)
 	}
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Gamma", Status: domain.StatusTodo, NoCycle: true}); err != nil {
-		t.Fatalf("create CORE-3: %v", err)
+		t.Fatalf("create INBOX-3: %v", err)
 	}
 	m = runModelCmd(t, m, m.RefreshCmd())
 
-	// Toggle selection with 'v' on CORE-1 and CORE-2.
+	// Toggle selection with 'v' on INBOX-1 and INBOX-2.
 	m, _ = sendKey(t, m, tea.KeyRunes, 'v')
 	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
 	m, _ = sendKey(t, m, tea.KeyRunes, 'v')
@@ -1617,9 +1617,9 @@ func TestTUIMultiselectAndBatchActions(t *testing.T) {
 	if len(m.selectedTaskIDs) != 0 {
 		t.Fatalf("expected selection cleared after batch status, got %d", len(m.selectedTaskIDs))
 	}
-	got1, _ := env.taskSvc.GetTask(ctx, "CORE-1")
-	got2, _ := env.taskSvc.GetTask(ctx, "CORE-2")
-	got3, _ := env.taskSvc.GetTask(ctx, "CORE-3")
+	got1, _ := env.taskSvc.GetTask(ctx, "INBOX-1")
+	got2, _ := env.taskSvc.GetTask(ctx, "INBOX-2")
+	got3, _ := env.taskSvc.GetTask(ctx, "INBOX-3")
 	if got1.Status != domain.StatusInProgress || got2.Status != domain.StatusInProgress || got3.Status != domain.StatusTodo {
 		t.Fatalf("unexpected statuses after batch update: %s, %s, %s", got1.Status, got2.Status, got3.Status)
 	}
@@ -1632,7 +1632,7 @@ func TestTUIMultiselectAndBatchActions(t *testing.T) {
 	m, _ = sendKey(t, m, tea.KeyRunes, 'p')
 	m, cmd = sendKey(t, m, tea.KeyRunes, '4')
 	m = runModelCmd(t, m, cmd)
-	for _, code := range []string{"CORE-1", "CORE-2", "CORE-3"} {
+	for _, code := range []string{"INBOX-1", "INBOX-2", "INBOX-3"} {
 		tk, _ := env.taskSvc.GetTask(ctx, code)
 		if tk.Priority != domain.PriorityUrgent {
 			t.Fatalf("expected %s urgent, got %s", code, tk.Priority)
@@ -1647,9 +1647,9 @@ func TestTUIMultiselectAndBatchActions(t *testing.T) {
 	}
 	m, cmd = sendKey(t, m, tea.KeyEnter)
 	m = runModelCmd(t, m, cmd)
-	got1, _ = env.taskSvc.GetTask(ctx, "CORE-1")
+	got1, _ = env.taskSvc.GetTask(ctx, "INBOX-1")
 	if got1.CycleID == nil || *got1.CycleID != c1.ID {
-		t.Fatalf("expected CORE-1 assigned to cycle %d, got %v", c1.ID, got1.CycleID)
+		t.Fatalf("expected INBOX-1 assigned to cycle %d, got %v", c1.ID, got1.CycleID)
 	}
 
 	m, _ = sendKey(t, m, tea.KeyRunes, 'V')
@@ -1657,12 +1657,12 @@ func TestTUIMultiselectAndBatchActions(t *testing.T) {
 	m = sendRunesAndExec(t, m, "sprint, focus")
 	m, cmd = sendKey(t, m, tea.KeyEnter)
 	m = runModelCmd(t, m, cmd)
-	got3, _ = env.taskSvc.GetTask(ctx, "CORE-3")
+	got3, _ = env.taskSvc.GetTask(ctx, "INBOX-3")
 	if len(got3.Labels) != 2 || got3.Labels[0] != "focus" || got3.Labels[1] != "sprint" {
-		t.Fatalf("expected batch labels on CORE-3, got %v", got3.Labels)
+		t.Fatalf("expected batch labels on INBOX-3, got %v", got3.Labels)
 	}
 
-	// Select CORE-1 & CORE-2 via 'v', cancel Esc clears selection; reselect and batch delete with 'x' -> 'y'.
+	// Select INBOX-1 & INBOX-2 via 'v', cancel Esc clears selection; reselect and batch delete with 'x' -> 'y'.
 	m, _ = sendKey(t, m, tea.KeyRunes, 'g')
 	m, _ = sendKey(t, m, tea.KeyRunes, 'v')
 	m, _ = sendKey(t, m, tea.KeyEsc)
@@ -1681,8 +1681,8 @@ func TestTUIMultiselectAndBatchActions(t *testing.T) {
 	m = runModelCmd(t, m, cmd)
 
 	remaining, _ := env.taskSvc.ListTasks(ctx, domain.TaskFilter{})
-	if len(remaining) != 1 || remaining[0].Code != "CORE-3" {
-		t.Fatalf("expected only CORE-3 remaining after batch delete, got %+v", remaining)
+	if len(remaining) != 1 || remaining[0].Code != "INBOX-3" {
+		t.Fatalf("expected only INBOX-3 remaining after batch delete, got %+v", remaining)
 	}
 }
 
@@ -1701,7 +1701,7 @@ func TestTUIChecklistCRUDAndRollup(t *testing.T) {
 	m = next.(Model)
 	m = runModelCmd(t, m, m.RefreshCmd())
 
-	// Open detail panel on CORE-1.
+	// Open detail panel on INBOX-1.
 	m, cmd = sendKey(t, m, tea.KeyEnter)
 	m = runModelCmd(t, m, cmd)
 	if !m.detailOpen {
@@ -1786,12 +1786,12 @@ func TestTUIRecurrenceAndDailyAgenda(t *testing.T) {
 	m, cmd = sendKey(t, m, tea.KeyEnter)
 	m = runModelCmd(t, m, cmd)
 
-	// Create an unscheduled task and log 30m on CORE-1 so timeline has a real block.
+	// Create an unscheduled task and log 30m on INBOX-1 so timeline has a real block.
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Plan architecture", EstimateMinutes: 45}); err != nil {
-		t.Fatalf("create CORE-2: %v", err)
+		t.Fatalf("create INBOX-2: %v", err)
 	}
-	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, "CORE-1", 30*time.Minute, "snapshot run"); err != nil {
-		t.Fatalf("log CORE-1: %v", err)
+	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, "INBOX-1", 30*time.Minute, "snapshot run"); err != nil {
+		t.Fatalf("log INBOX-1: %v", err)
 	}
 	m = runModelCmd(t, m, m.RefreshCmd())
 
@@ -1799,7 +1799,7 @@ func TestTUIRecurrenceAndDailyAgenda(t *testing.T) {
 		t.Fatalf("expected recurrence indicator ↻ in main table:\n%s", m.View())
 	}
 
-	// Complete recurring CORE-1 ('d') -> spawns CORE-3 due 2026-12-16.
+	// Complete recurring INBOX-1 ('d') -> spawns INBOX-3 due 2026-12-16.
 	m, cmd = sendKey(t, m, tea.KeyRunes, 'd')
 	m = runModelCmd(t, m, cmd)
 
@@ -1814,21 +1814,21 @@ func TestTUIRecurrenceAndDailyAgenda(t *testing.T) {
 		t.Fatalf("expected timeline block and unscheduled task in today agenda:\n%s", todayView)
 	}
 
-	// Schedule CORE-2 for Today ('h') and verify it moves to Planificadas.
+	// Schedule INBOX-2 for Today ('h') and verify it moves to Planificadas.
 	m, cmd = sendKey(t, m, tea.KeyRunes, 'h')
 	m = runModelCmd(t, m, cmd)
-	if m.agendaData == nil || len(m.agendaData.PlannedTasks) != 1 || m.agendaData.PlannedTasks[0].Task.Code != "CORE-2" {
-		t.Fatalf("expected CORE-2 planned for today, got %+v", m.agendaData)
+	if m.agendaData == nil || len(m.agendaData.PlannedTasks) != 1 || m.agendaData.PlannedTasks[0].Task.Code != "INBOX-2" {
+		t.Fatalf("expected INBOX-2 planned for today, got %+v", m.agendaData)
 	}
 
-	// Move CORE-2 to Tomorrow ('m'), then switch to Mañana tab ('2').
+	// Move INBOX-2 to Tomorrow ('m'), then switch to Mañana tab ('2').
 	m, cmd = sendKey(t, m, tea.KeyRunes, 'm')
 	m = runModelCmd(t, m, cmd)
 	m, cmd = sendKey(t, m, tea.KeyRunes, '2')
 	m = runModelCmd(t, m, cmd)
 	tomorrowView := m.View()
-	if !strings.Contains(tomorrowView, "CORE-2") || !strings.Contains(tomorrowView, "CORE-3") {
-		t.Fatalf("expected moved CORE-2 and spawned recurring CORE-3 in tomorrow agenda:\n%s", tomorrowView)
+	if !strings.Contains(tomorrowView, "INBOX-2") || !strings.Contains(tomorrowView, "INBOX-3") {
+		t.Fatalf("expected moved INBOX-2 and spawned recurring INBOX-3 in tomorrow agenda:\n%s", tomorrowView)
 	}
 
 	// Close agenda with Esc.
@@ -1855,7 +1855,7 @@ func TestTUIProjectReassignmentSingleEditAndBatchModal(t *testing.T) {
 	m = next.(Model)
 	m = runModelCmd(t, m, m.RefreshCmd())
 
-	// Create 2 tasks on the fly in CORE using 'n'.
+	// Create 2 tasks on the fly in INBOX using 'n'.
 	for _, title := range []string{"Quick task A", "Quick task B"} {
 		m, _ = sendKey(t, m, tea.KeyRunes, 'n')
 		m = sendRunesAndExec(t, m, title)
@@ -1890,7 +1890,7 @@ func TestTUIProjectReassignmentSingleEditAndBatchModal(t *testing.T) {
 		t.Fatalf("expected 2 tasks in OPS after batch move, got %d err=%v", len(allOps), err)
 	}
 
-	// Edit task ('Enter' -> 'i') and cycle Proy field (index 9) back to CORE.
+	// Edit task ('Enter' -> 'i') and cycle Proy field (index 9) back to INBOX.
 	m, _ = sendKey(t, m, tea.KeyRunes, 'g')
 	m, cmd = sendKey(t, m, tea.KeyEnter)
 	m = runModelCmd(t, m, cmd)
@@ -1898,16 +1898,16 @@ func TestTUIProjectReassignmentSingleEditAndBatchModal(t *testing.T) {
 	for i := 0; i < 9; i++ {
 		m, _ = sendKey(t, m, tea.KeyTab)
 	}
-	m, _ = sendKey(t, m, tea.KeyRight) // OPS -> CORE
+	m, _ = sendKey(t, m, tea.KeyRight) // OPS -> INBOX
 	if m.editProjectID == ops.ID {
 		t.Fatalf("expected editProjectID switched away from OPS")
 	}
 	m, cmd = sendKey(t, m, tea.KeyEnter)
 	m = runModelCmd(t, m, cmd)
 
-	coreTasks, _ := env.taskSvc.ListTasks(ctx, domain.TaskFilter{ProjectKey: "CORE"})
-	if len(coreTasks) != 1 || coreTasks[0].Code != "CORE-1" || coreTasks[0].Title != "Quick task A" {
-		t.Fatalf("expected moved back task in CORE (CORE-1 / Quick task A), got %+v", coreTasks)
+	coreTasks, _ := env.taskSvc.ListTasks(ctx, domain.TaskFilter{ProjectKey: "INBOX"})
+	if len(coreTasks) != 1 || coreTasks[0].Code != "INBOX-1" || coreTasks[0].Title != "Quick task A" {
+		t.Fatalf("expected moved back task in INBOX (INBOX-1 / Quick task A), got %+v", coreTasks)
 	}
 	opsTasks, _ := env.taskSvc.ListTasks(ctx, domain.TaskFilter{ProjectKey: "OPS"})
 	if len(opsTasks) != 1 || opsTasks[0].Title != "Quick task B" {
@@ -1996,18 +1996,18 @@ func TestTUIMouseClickMultiSelectDoubleClickAndWheel(t *testing.T) {
 
 	topY := m.tableStartY()
 
-	// Left click row 2 (Mouse task 2) -> selects CORE-2.
+	// Left click row 2 (Mouse task 2) -> selects INBOX-2.
 	nxt, _ = m.Update(tea.MouseMsg{X: 10, Y: topY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
 	if sel, ok := m.SelectedTask(); !ok || sel.ID != t2.ID {
 		t.Fatalf("expected %s selected on left click, got %+v", t2.Code, sel)
 	}
 
-	// Ctrl+Click row 3 -> toggles multi-select on CORE-3.
+	// Ctrl+Click row 3 -> toggles multi-select on INBOX-3.
 	nxt, _ = m.Update(tea.MouseMsg{X: 10, Y: topY + 3, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
 	m = nxt.(Model)
 	if !m.selectedTaskIDs[t3.ID] || len(m.selectedTaskIDs) != 1 {
-		t.Fatalf("expected CORE-3 multi-selected via Ctrl+Click, got %+v", m.selectedTaskIDs)
+		t.Fatalf("expected INBOX-3 multi-selected via Ctrl+Click, got %+v", m.selectedTaskIDs)
 	}
 
 	// Shift+Click row 1 -> range-selects rows 1..3 cleanly.
@@ -2017,14 +2017,14 @@ func TestTUIMouseClickMultiSelectDoubleClickAndWheel(t *testing.T) {
 		t.Fatalf("expected range 1..3 selected via Shift+Click, got %+v", m.selectedTaskIDs)
 	}
 
-	// Double-click row 2 within 400ms -> opens detail view on CORE-2.
+	// Double-click row 2 within 400ms -> opens detail view on INBOX-2.
 	nxt, _ = m.Update(tea.MouseMsg{X: 10, Y: topY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
 	now = now.Add(150 * time.Millisecond)
 	nxt, cmd := m.Update(tea.MouseMsg{X: 10, Y: topY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = runModelCmd(t, nxt.(Model), cmd)
 	if !m.detailOpen || m.detailTaskID != t2.ID {
-		t.Fatalf("expected detail opened on CORE-2 via double-click, got open=%v id=%d", m.detailOpen, m.detailTaskID)
+		t.Fatalf("expected detail opened on INBOX-2 via double-click, got open=%v id=%d", m.detailOpen, m.detailTaskID)
 	}
 }
 
@@ -2161,8 +2161,8 @@ func TestTUIContextBarInteractivePillsAndReportBars(t *testing.T) {
 	}
 	overdueDate := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	doneOverdue := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
-	coreTask, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Overdue core task", ProjectKey: "CORE", DueDate: &overdueDate})
-	_, _ = env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Done old task", ProjectKey: "CORE", DueDate: &doneOverdue, Status: domain.StatusDone})
+	coreTask, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Overdue core task", ProjectKey: "INBOX", DueDate: &overdueDate})
+	_, _ = env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Done old task", ProjectKey: "INBOX", DueDate: &doneOverdue, Status: domain.StatusDone})
 	opsTask, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Ops normal task", ProjectKey: "OPS"})
 
 	_, _ = env.timerSvc.CreateManualTimeEntry(ctx, coreTask.Code, 30*time.Minute, "core work")
@@ -2186,15 +2186,15 @@ func TestTUIContextBarInteractivePillsAndReportBars(t *testing.T) {
 		t.Fatalf("expected overdue warning badge in context bar, got %q", ctxLine)
 	}
 
-	// Click "Proyecto: ALL" (Y=2) -> cycles forward ALL -> CORE -> OPS; right click steps backward.
+	// Click "Proyecto: ALL" (Y=2) -> cycles forward ALL -> INBOX -> OPS; right click steps backward.
 	projX := strings.Index(ctxLine, "Proyecto:")
 	if projX < 0 {
 		t.Fatalf("could not locate Proyecto pill in context bar: %q", ctxLine)
 	}
 	nxt, _ := m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
-	if m.selectedProjectKey != "CORE" {
-		t.Fatalf("expected CORE after first left click on Proyecto, got %q", m.selectedProjectKey)
+	if m.selectedProjectKey != "INBOX" {
+		t.Fatalf("expected INBOX after first left click on Proyecto, got %q", m.selectedProjectKey)
 	}
 	nxt, _ = m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
@@ -2203,8 +2203,8 @@ func TestTUIContextBarInteractivePillsAndReportBars(t *testing.T) {
 	}
 	nxt, _ = m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonRight})
 	m = nxt.(Model)
-	if m.selectedProjectKey != "CORE" {
-		t.Fatalf("expected CORE after right click on Proyecto, got %q", m.selectedProjectKey)
+	if m.selectedProjectKey != "INBOX" {
+		t.Fatalf("expected INBOX after right click on Proyecto, got %q", m.selectedProjectKey)
 	}
 	nxt, _ = m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonRight})
 	m = nxt.(Model)
@@ -2307,28 +2307,28 @@ func TestTUIAgendaMouseSelectionMultiAndBatchActions(t *testing.T) {
 	}
 
 	view := m.View()
-	y1 := findScreenLineY(view, "CORE-1")
-	y2 := findScreenLineY(view, "CORE-2")
-	y3 := findScreenLineY(view, "CORE-3")
+	y1 := findScreenLineY(view, "INBOX-1")
+	y2 := findScreenLineY(view, "INBOX-2")
+	y3 := findScreenLineY(view, "INBOX-3")
 	if y1 < 0 || y2 < 0 || y3 < 0 {
 		t.Fatalf("failed to locate agenda task lines in view:\n%s", ansi.Strip(view))
 	}
 
-	// Left click CORE-2 -> moves agendaCursor to row 1.
+	// Left click INBOX-2 -> moves agendaCursor to row 1.
 	nxt, _ := m.Update(tea.MouseMsg{X: 8, Y: y2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
 	if m.agendaCursor != 1 {
-		t.Fatalf("expected agendaCursor=1 on click CORE-2, got %d", m.agendaCursor)
+		t.Fatalf("expected agendaCursor=1 on click INBOX-2, got %d", m.agendaCursor)
 	}
 
-	// Ctrl+Click CORE-3 -> toggles multi-select on CORE-3.
+	// Ctrl+Click INBOX-3 -> toggles multi-select on INBOX-3.
 	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y3, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
 	m = nxt.(Model)
 	if !m.agendaSelectedIDs[t3.ID] || len(m.agendaSelectedIDs) != 1 {
 		t.Fatalf("expected only t3 selected in agenda via Ctrl+Click, got %+v", m.agendaSelectedIDs)
 	}
 
-	// Shift+Click CORE-1 -> range-selects rows 0..2 cleanly.
+	// Shift+Click INBOX-1 -> range-selects rows 0..2 cleanly.
 	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Shift: true})
 	m = nxt.(Model)
 	if !m.agendaSelectedIDs[t1.ID] || !m.agendaSelectedIDs[t2.ID] || !m.agendaSelectedIDs[t3.ID] {
@@ -2341,7 +2341,7 @@ func TestTUIAgendaMouseSelectionMultiAndBatchActions(t *testing.T) {
 		t.Fatalf("expected Esc to clear agenda selection keeping agendaOpen=true, got open=%v sel=%+v", m.agendaOpen, m.agendaSelectedIDs)
 	}
 
-	// Select CORE-2 and CORE-3 and batch-plan them for Today ('h').
+	// Select INBOX-2 and INBOX-3 and batch-plan them for Today ('h').
 	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
 	m = nxt.(Model)
 	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y3, Action: tea.MouseActionPress, Button: tea.MouseButtonRight})
@@ -2366,9 +2366,9 @@ func TestTUIAgendaMouseSelectionMultiAndBatchActions(t *testing.T) {
 	nxt, cmd = m.Update(tea.MouseMsg{X: hoyX + 2, Y: tabsY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = runModelCmd(t, nxt.(Model), cmd)
 
-	// Mark CORE-2 and CORE-3 done in batch ('Ctrl+Click' on planned rows then 'd'), staying in Agenda.
-	y2 = findScreenLineY(m.View(), "CORE-2")
-	y3 = findScreenLineY(m.View(), "CORE-3")
+	// Mark INBOX-2 and INBOX-3 done in batch ('Ctrl+Click' on planned rows then 'd'), staying in Agenda.
+	y2 = findScreenLineY(m.View(), "INBOX-2")
+	y3 = findScreenLineY(m.View(), "INBOX-3")
 	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
 	m = nxt.(Model)
 	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y3, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Ctrl: true})
@@ -2379,15 +2379,15 @@ func TestTUIAgendaMouseSelectionMultiAndBatchActions(t *testing.T) {
 		t.Fatalf("expected 2 completed and 1 remaining row in Agenda, got open=%v comp=%d rows=%d", m.agendaOpen, len(m.agendaData.CompletedTasks), len(m.agendaSelectableRows()))
 	}
 
-	// Double-click CORE-1 -> closes Agenda and opens detail panel on CORE-1; main selection remains untouched.
-	y1 = findScreenLineY(m.View(), "CORE-1")
+	// Double-click INBOX-1 -> closes Agenda and opens detail panel on INBOX-1; main selection remains untouched.
+	y1 = findScreenLineY(m.View(), "INBOX-1")
 	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
 	now = now.Add(120 * time.Millisecond)
 	nxt, cmd = m.Update(tea.MouseMsg{X: 8, Y: y1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = runModelCmd(t, nxt.(Model), cmd)
 	if m.agendaOpen || !m.detailOpen || m.detailTaskID != t1.ID {
-		t.Fatalf("expected detail opened for CORE-1 on double-click, got agenda=%v detail=%v id=%d", m.agendaOpen, m.detailOpen, m.detailTaskID)
+		t.Fatalf("expected detail opened for INBOX-1 on double-click, got agenda=%v detail=%v id=%d", m.agendaOpen, m.detailOpen, m.detailTaskID)
 	}
 	if !m.selectedTaskIDs[t1.ID] {
 		t.Fatal("expected main table selection to remain isolated from agenda operations")
@@ -2515,7 +2515,7 @@ func TestTUITaskOrderingAndDetailMouseInteraction(t *testing.T) {
 	// in_progress -> todo (urgent -> high dueSoon -> high dueLater) -> backlog -> done -> canceled.
 	m, _ = sendKey(t, m, tea.KeyRunes, '2')
 	got := m.FilteredTasks()
-	wantCodes := []string{tIP.Code, tUrgent.Code, tSoon.Code, tLater.Code, tBacklog.Code, "CORE-1", tCanceled.Code}
+	wantCodes := []string{tIP.Code, tUrgent.Code, tSoon.Code, tLater.Code, tBacklog.Code, "INBOX-1", tCanceled.Code}
 	if len(got) != len(wantCodes) {
 		t.Fatalf("expected %d tasks, got %d", len(wantCodes), len(got))
 	}
@@ -2620,7 +2620,7 @@ func TestTUISyncInitRunAndErrorHandling(t *testing.T) {
 	t.Cleanup(func() { _ = storeA.Close() })
 	taskA := service.NewTaskService(storeA, storeA, storeA, service.WithTaskClock(clock), service.WithCycleRepository(storeA), service.WithLabelRepository(storeA), service.WithTaskChecklistRepository(storeA))
 	checkA := service.NewChecklistService(storeA, storeA, service.WithChecklistClock(clock))
-	seeded, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "CORE", Title: "Remote seed task", Recurrence: "daily"})
+	seeded, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "INBOX", Title: "Remote seed task", Recurrence: "daily"})
 	if err != nil {
 		t.Fatalf("seed task on A: %v", err)
 	}
@@ -2761,7 +2761,7 @@ func TestTUISyncInitRunAndErrorHandling(t *testing.T) {
 
 	// 3. Device A adds another task and pushes; clicking [S Sync] and clicking item 0 ("Sincronizar ahora") pulls it.
 	start = start.Add(5 * time.Minute)
-	if _, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "CORE", Title: "Second remote task"}); err != nil {
+	if _, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "INBOX", Title: "Second remote task"}); err != nil {
 		t.Fatalf("create second task on A: %v", err)
 	}
 	if _, err := syncA.Push(ctx, service.SyncOptions{}); err != nil {
@@ -2839,7 +2839,7 @@ func TestTUIDeleteEmptyProjectViaPalette(t *testing.T) {
 	m := runModelCmd(t, nxt.(Model), nxt.(Model).RefreshCmd())
 	m.selectedProjectKey = "LAB"
 
-	// Open Ctrl+K -> "Eliminar proyecto vacío" -> opens modeDeleteProject listing only LAB (not CORE or OPS).
+	// Open Ctrl+K -> "Eliminar proyecto vacío" -> opens modeDeleteProject listing only LAB (not INBOX or OPS).
 	m, _ = sendKey(t, m, tea.KeyCtrlK)
 	m = sendRunesAndExec(t, m, "Eliminar proyecto")
 	if len(m.paletteItems) == 0 || m.paletteItems[0].Action != paletteActionDeleteProject {
@@ -2850,7 +2850,7 @@ func TestTUIDeleteEmptyProjectViaPalette(t *testing.T) {
 		t.Fatalf("expected modeDeleteProject, got %v (feedback=%q)", m.mode, m.feedback)
 	}
 	viewStr := m.View()
-	if !strings.Contains(viewStr, "LAB") || strings.Contains(viewStr, "[1] OPS") || strings.Contains(viewStr, "[1] CORE") {
+	if !strings.Contains(viewStr, "LAB") || strings.Contains(viewStr, "[1] OPS") || strings.Contains(viewStr, "[1] INBOX") {
 		t.Fatalf("expected only empty LAB project in delete picker, got:\n%s", viewStr)
 	}
 
@@ -2869,7 +2869,7 @@ func TestTUIDeleteEmptyProjectViaPalette(t *testing.T) {
 		}
 	}
 
-	// Re-triggering when no empty non-CORE project exists stays in modeNormal with helpful feedback.
+	// Re-triggering when no empty non-INBOX project exists stays in modeNormal with helpful feedback.
 	m, _ = sendKey(t, m, tea.KeyCtrlK)
 	m = sendRunesAndExec(t, m, "Eliminar proyecto")
 	m, _ = sendKey(t, m, tea.KeyEnter)

@@ -12,7 +12,7 @@ Gestor de tareas, ciclos/sprints y seguimiento de tiempo (*time tracking*) **loc
 
 ## Características principales
 
-- **Gestión ágil de proyectos y ciclos**: soporte multi-proyecto con códigos correlativos (`CORE-1`, `OPS-4`), ciclo de vida de sprints (`upcoming`, `active`, `closed`) y cierre transaccional con migración automática de tareas pendientes (`--next`).
+- **Gestión ágil de proyectos y ciclos**: soporte multi-proyecto con códigos correlativos (`INBOX-1`, `OPS-4`), ciclo de vida de sprints (`upcoming`, `active`, `closed`) y cierre transaccional con migración automática de tareas pendientes (`--next`).
 - **Time tracking persistente**: invariante en SQLite de un único cronómetro activo (iniciar un timer nuevo cierra atómicamente el anterior), registros manuales retroactivos (`t3 log add`) y edición de sesiones desde la TUI.
 - **Fechas límite y vistas temporales**: `due_date` por tarea con filtros `Hoy` / `Próximas` / `Vencidas`, resaltado de vencidas y paridad `t3 add/edit/list --due` en CLI y MCP.
 - **Labels reutilizables**: catálogo compartido de etiquetas y tags por tarea con tokens de captura rápida (`label:` / `+tag`), filtros por label en la TUI y `t3 label add|list|delete` en la CLI.
@@ -57,19 +57,19 @@ Ejecuta `t3` sin subcomandos para abrir la interfaz interactiva (opcionalmente c
 
 ### Tareas y proyectos
 
-Desde la TUI, pulsa `N` para abrir el formulario "Nuevo proyecto" (clave y nombre). La clave se normaliza a mayúsculas y debe tener 2-8 caracteres alfanuméricos empezando por letra. Para borrar un proyecto vacío (sin tareas y distinto de `CORE`), abre la paleta `Ctrl+K` y elige **"Eliminar proyecto vacío"**. También puedes gestionarlos desde la CLI:
+Desde la TUI, pulsa `N` para abrir el formulario "Nuevo proyecto" (clave y nombre). La clave se normaliza a mayúsculas y debe tener 2-8 caracteres alfanuméricos empezando por letra. Para borrar un proyecto vacío (sin tareas y distinto de `INBOX`), abre la paleta `Ctrl+K` y elige **"Eliminar proyecto vacío"**. También puedes gestionarlos desde la CLI:
 
 ```bash
-# Crear proyectos (clave alfanumérica de 2 a 8 caracteres en mayúsculas; CORE se crea por defecto)
+# Crear proyectos (clave alfanumérica de 2 a 8 caracteres en mayúsculas; INBOX se crea por defecto)
 t3 project add OPS "Operaciones"
 t3 project list
 
 # Crear tareas (-p proyecto, -e estimación, -s estado, -d descripción, --priority)
-t3 add "Implementar servidor MCP stdio" -p CORE -e 1h --priority high
+t3 add "Implementar servidor MCP stdio" -p INBOX -e 1h --priority high
 t3 add "Auditar restauración de backups" -p OPS -e 30m -s backlog -d "Verificar limpieza de WAL"
 
 # Listar y filtrar tareas (tabla o array JSON)
-t3 list --status todo --project CORE
+t3 list --status todo --project INBOX
 t3 list --cycle active --json
 t3 list --due today
 t3 list --due upcoming --label backend
@@ -80,16 +80,16 @@ t3 add "Inbox zero" --due tomorrow
 t3 label list
 t3 label delete rfc
 
-# Editar, mover, completar o eliminar una o varias tareas (acepta código CORE-1 o ID numérico)
-t3 edit CORE-1 --title "Implementar servidor MCP" --estimate 90m --priority urgent
-t3 edit CORE-1 --due none --label backend
-t3 move CORE-1 CORE-2 --project OPS --status in_progress --priority high --cycle active
-t3 done CORE-1 CORE-2
+# Editar, mover, completar o eliminar una o varias tareas (acepta código INBOX-1 o ID numérico)
+t3 edit INBOX-1 --title "Implementar servidor MCP" --estimate 90m --priority urgent
+t3 edit INBOX-1 --due none --label backend
+t3 move INBOX-1 INBOX-2 --project OPS --status in_progress --priority high --cycle active
+t3 done INBOX-1 INBOX-2
 t3 delete OPS-1
 
 # Gestionar checklists por tarea (pasos embebidos con progreso agregado)
-t3 checklist add CORE-1 "Verificar migraciones"
-t3 checklist list CORE-1
+t3 checklist add INBOX-1 "Verificar migraciones"
+t3 checklist list INBOX-1
 t3 checklist toggle 1
 t3 checklist done 1
 t3 checklist delete 1
@@ -97,7 +97,7 @@ t3 checklist delete 1
 # Tareas recurrentes y Agenda diaria (planificación "Hoy" / "Mañana")
 t3 add "Daily standup" --due today --recur daily -e 15m
 t3 agenda --date today
-t3 agenda plan CORE-2 --to tomorrow
+t3 agenda plan INBOX-2 --to tomorrow
 ```
 
 ### Ciclos / Sprints
@@ -122,17 +122,17 @@ t3 cycle list   # verifica el estado: upcoming | active | closed
 
 ```bash
 # Iniciar, consultar, reanudar y detener el cronómetro activo
-t3 start CORE-1 -n "Implementando handler JSON-RPC"
+t3 start INBOX-1 -n "Implementando handler JSON-RPC"
 t3 status
 t3 status --json --warn-after 50m
 t3 stop
 t3 resume   # reanuda el timer en la última tarea usada
 
 # Registrar tiempo manualmente
-t3 log add CORE-1 --duration 45m -n "Revisión de diseño"
+t3 log add INBOX-1 --duration 45m -n "Revisión de diseño"
 
 # Reportes de tiempo, metas de foco y resumen diario
-t3 report --period week --project CORE
+t3 report --period week --project INBOX
 t3 report --from 2026-12-01 --to 2026-12-14 --json
 t3 goal set --daily 4h --weekly 20h --break-every 50m
 t3 goal --json
@@ -169,7 +169,7 @@ t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
 `t3 status --json` imprime una única línea JSON válida sin códigos ANSI, lista para scripts de Waybar, tmux o Polybar:
 
 ```json
-{"active":true,"task_code":"CORE-1","task_title":"Implementar servidor MCP","project_key":"CORE","elapsed_seconds":3060,"elapsed_formatted":"00:51:00","overdue":true,"pending_count":4}
+{"active":true,"task_code":"INBOX-1","task_title":"Implementar servidor MCP","project_key":"INBOX","elapsed_seconds":3060,"elapsed_formatted":"00:51:00","overdue":true,"pending_count":4}
 ```
 
 ---
@@ -264,7 +264,7 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | :--- | :--- | :--- |
 | `t3_list_projects` | Lista los proyectos disponibles (`key`, `name`) | *(ninguno)* |
 | `t3_list_tasks` | Lista tareas con filtros opcionales | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label` |
-| `t3_create_task` | Crea una nueva tarea (por defecto `CORE` / `todo`) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
+| `t3_create_task` | Crea una nueva tarea (por defecto `INBOX` / `todo`) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
 | `t3_list_labels` | Lista los labels reutilizables | *(ninguno)* |
 | `t3_update_task_status` | Cambia el estado de una tarea por su código | `code` *(requerido)*, `status` *(requerido: `backlog\|todo\|in_progress\|done\|canceled`)* |
 | `t3_move_task` | Mueve una o varias tareas de proyecto, estado, prioridad o ciclo | `code` o `codes`, `project`, `status`, `priority`, `cycle` |

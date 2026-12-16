@@ -108,7 +108,7 @@ func newProjectUpdateCmd(rt *appRuntime) *cobra.Command {
 func newProjectDeleteCmd(rt *appRuntime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "delete <KEY>",
-		Short: "Delete an empty project (cannot delete CORE or projects with tasks)",
+		Short: "Delete an empty project (cannot delete INBOX or projects with tasks)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			svcs, closeFn, err := rt.openServices(cmd.Context())

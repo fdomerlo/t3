@@ -91,6 +91,13 @@ VALUES (1, 180, 900, 50, '2026-12-15T10:00:00Z');
 	if err != nil || goals.DailyGoalMinutes != 180 || goals.BreakEveryMinutes != 50 {
 		t.Fatalf("expected focus settings preserved, got %+v err=%v", goals, err)
 	}
+	inbox, err := store.GetProjectByKey(ctx, "INBOX")
+	if err != nil || inbox.Name != "Inbox" {
+		t.Fatalf("expected legacy CORE renamed to INBOX, got %+v err=%v", inbox, err)
+	}
+	if _, err := store.GetProjectByKey(ctx, "CORE"); err == nil {
+		t.Fatalf("expected CORE key replaced by INBOX after migration 009")
+	}
 }
 
 func TestSyncRepositoryUpsertUniquenessAndTombstones(t *testing.T) {
@@ -101,9 +108,9 @@ func TestSyncRepositoryUpsertUniquenessAndTombstones(t *testing.T) {
 	}
 	defer store.Close()
 
-	proj, err := store.GetProjectByKey(ctx, "CORE")
+	proj, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 
 	cycleSyncID := domain.NewSyncID()
@@ -136,7 +143,7 @@ func TestSyncRepositoryUpsertUniquenessAndTombstones(t *testing.T) {
 		EstimateMinutes: 45,
 		DueDate:         &due,
 	})
-	if err != nil || task.Code != "CORE-1" || task.SyncID != taskSyncID {
+	if err != nil || task.Code != "INBOX-1" || task.SyncID != taskSyncID {
 		t.Fatalf("upsert task insert: got %+v err=%v", task, err)
 	}
 	if err := store.SetTaskLabels(ctx, task.ID, []string{"sync", "backend"}); err != nil {
@@ -154,7 +161,7 @@ func TestSyncRepositoryUpsertUniquenessAndTombstones(t *testing.T) {
 	if _, err := store.UpsertTaskBySyncID(ctx, domain.Task{
 		SyncID:    domain.NewSyncID(),
 		ProjectID: proj.ID,
-		Code:      "CORE-1",
+		Code:      "INBOX-1",
 		Title:     "Colliding code",
 		Status:    domain.StatusTodo,
 		Priority:  domain.PriorityNone,
@@ -210,7 +217,7 @@ func TestSyncRepositoryUpsertUniquenessAndTombstones(t *testing.T) {
 		t.Fatalf("expected 5 tombstones (cycle, label, project, task, time_entry), got %d: %+v", len(tombstones), tombstones)
 	}
 
-	// ApplyTombstone deletes an empty non-CORE project, while preserving projects that still have tasks.
+	// ApplyTombstone deletes an empty non-INBOX project, while preserving projects that still have tasks.
 	tmp2, err := store.CreateProject(ctx, domain.Project{Key: "TMP2", Name: "Temp2", CreatedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatalf("create TMP2: %v", err)
@@ -255,9 +262,9 @@ func TestChecklistMutationsBumpTaskUpdatedAtAndReplacePreservesIt(t *testing.T) 
 	}
 	defer store.Close()
 
-	proj, err := store.GetProjectByKey(ctx, "CORE")
+	proj, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 	baseTime := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	task, err := store.UpsertTaskBySyncID(ctx, domain.Task{
@@ -326,5 +333,99 @@ func TestChecklistMutationsBumpTaskUpdatedAtAndReplacePreservesIt(t *testing.T) 
 	}
 	if afterReplace.Checklist.Total != 2 || afterReplace.Checklist.Done != 1 {
 		t.Fatalf("unexpected checklist progress after replace: %+v", afterReplace.Checklist)
+	}
+}
+
+func TestMigration009DefaultProjectInbox(t *testing.T) {
+	ctx := context.Background()
+
+	seedPre009 := func(dbPath, projectSQL string) {
+		rawDB, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatalf("open raw db: %v", err)
+		}
+		schema := `
+CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+INSERT INTO schema_migrations VALUES ('001_init.sql', '2026-12-14T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('002_cycles_and_indexes.sql', '2026-12-14T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('003_task_due_dates.sql', '2026-12-14T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('004_labels.sql', '2026-12-14T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('005_task_checklists.sql', '2026-12-15T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('006_task_recurrence.sql', '2026-12-15T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('007_focus_goals.sql', '2026-12-15T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('008_sync_identity.sql', '2026-12-16T00:00:00Z');
+
+CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE cycles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, status TEXT NOT NULL, sync_id TEXT);
+CREATE TABLE tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, cycle_id INTEGER NULL,
+    code TEXT NOT NULL UNIQUE, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo', priority INTEGER NOT NULL DEFAULT 0,
+    estimate_minutes INTEGER NOT NULL DEFAULT 0, due_date TEXT NULL, recurrence TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT NULL, sync_id TEXT
+);
+CREATE TABLE time_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, started_at TEXT NOT NULL, ended_at TEXT NULL, note TEXT NOT NULL DEFAULT '', sync_id TEXT, device_id TEXT NOT NULL DEFAULT '');
+CREATE TABLE labels (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+CREATE TABLE task_labels (task_id INTEGER NOT NULL, label_id INTEGER NOT NULL, PRIMARY KEY (task_id, label_id));
+CREATE TABLE task_checklists (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE focus_settings (id INTEGER PRIMARY KEY CHECK (id = 1), daily_goal_minutes INTEGER NOT NULL DEFAULT 0, weekly_goal_minutes INTEGER NOT NULL DEFAULT 0, break_every_minutes INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+CREATE TABLE sync_tombstones (entity_type TEXT NOT NULL, sync_id TEXT NOT NULL, deleted_at TEXT NOT NULL, device_id TEXT NOT NULL DEFAULT '', PRIMARY KEY (entity_type, sync_id));
+` + projectSQL
+		if _, err := rawDB.ExecContext(ctx, schema); err != nil {
+			_ = rawDB.Close()
+			t.Fatalf("seed pre009: %v", err)
+		}
+		_ = rawDB.Close()
+	}
+
+	// Case 1: User already created INBOX and CORE is empty -> CORE deleted + tombstoned, INBOX kept.
+	db1 := filepath.Join(t.TempDir(), "existing_inbox.db")
+	seedPre009(db1, `
+INSERT INTO projects (id, key, name, created_at) VALUES (1, 'CORE', 'Default', '2026-12-14T08:00:00Z');
+INSERT INTO projects (id, key, name, created_at) VALUES (2, 'INBOX', 'Mi Bandeja', '2026-12-15T08:00:00Z');
+INSERT INTO tasks (id, project_id, code, title, status, created_at, updated_at, sync_id)
+VALUES (1, 2, 'INBOX-1', 'Existing inbox task', 'todo', '2026-12-15T09:00:00Z', '2026-12-15T09:00:00Z', 'sync-inbox-1');
+`)
+	s1, err := sqlite.Open(ctx, db1)
+	if err != nil {
+		t.Fatalf("open db1: %v", err)
+	}
+	defer s1.Close()
+
+	if _, err := s1.GetProjectByKey(ctx, "CORE"); err == nil {
+		t.Fatalf("expected empty CORE deleted when INBOX exists")
+	}
+	inbox1, err := s1.GetProjectByKey(ctx, "INBOX")
+	if err != nil || inbox1.Name != "Mi Bandeja" {
+		t.Fatalf("expected existing INBOX preserved, got %+v err=%v", inbox1, err)
+	}
+	tombs1, err := s1.ListTombstones(ctx)
+	if err != nil || len(tombs1) != 1 || tombs1[0].EntityType != domain.SyncEntityProject || tombs1[0].SyncID != "CORE" {
+		t.Fatalf("expected project/CORE tombstone recorded, got %+v err=%v", tombs1, err)
+	}
+
+	// Case 2: Both INBOX and CORE exist and CORE still has a task -> preserve both without tombstone.
+	db2 := filepath.Join(t.TempDir(), "both_nonempty.db")
+	seedPre009(db2, `
+INSERT INTO projects (id, key, name, created_at) VALUES (1, 'CORE', 'Default', '2026-12-14T08:00:00Z');
+INSERT INTO projects (id, key, name, created_at) VALUES (2, 'INBOX', 'Inbox', '2026-12-15T08:00:00Z');
+INSERT INTO tasks (id, project_id, code, title, status, created_at, updated_at, sync_id)
+VALUES (1, 1, 'CORE-1', 'Non-empty core task', 'todo', '2026-12-15T09:00:00Z', '2026-12-15T09:00:00Z', 'sync-core-1');
+`)
+	s2, err := sqlite.Open(ctx, db2)
+	if err != nil {
+		t.Fatalf("open db2: %v", err)
+	}
+	defer s2.Close()
+
+	if _, err := s2.GetProjectByKey(ctx, "CORE"); err != nil {
+		t.Fatalf("expected non-empty CORE preserved, got %v", err)
+	}
+	if _, err := s2.GetProjectByKey(ctx, "INBOX"); err != nil {
+		t.Fatalf("expected INBOX preserved, got %v", err)
+	}
+	tombs2, err := s2.ListTombstones(ctx)
+	if err != nil || len(tombs2) != 0 {
+		t.Fatalf("expected no tombstone when CORE still has tasks, got %+v err=%v", tombs2, err)
 	}
 }

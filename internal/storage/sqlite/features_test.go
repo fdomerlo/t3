@@ -13,9 +13,9 @@ func TestStoreDueDatesAndTemporalFilters(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 
 	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
@@ -143,9 +143,9 @@ func TestStoreLabelsLifecycleAndFilter(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 
@@ -236,9 +236,9 @@ func TestStoreTaskRecurrencePersistence(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 	created, err := store.CreateTask(ctx, domain.Task{

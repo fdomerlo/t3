@@ -48,26 +48,26 @@ func TestCLIWorkflowAndStatusFormatting(t *testing.T) {
 	// Add tasks.
 	out, err = execCLI(t, opts, "--db", dbPath, "add", "Implement", "CLI", "-e", "30m", "--priority", "high")
 	if err != nil {
-		t.Fatalf("add CORE-1: %v", err)
+		t.Fatalf("add INBOX-1: %v", err)
 	}
-	if !strings.Contains(out, "Created CORE-1: Implement CLI (est: 30m)") {
+	if !strings.Contains(out, "Created INBOX-1: Implement CLI (est: 30m)") {
 		t.Fatalf("unexpected add output: %q", out)
 	}
 
 	out, err = execCLI(t, opts, "--db", dbPath, "add", "Write docs", "-s", "backlog")
 	if err != nil {
-		t.Fatalf("add CORE-2: %v", err)
+		t.Fatalf("add INBOX-2: %v", err)
 	}
-	if !strings.Contains(out, "Created CORE-2: Write docs") {
+	if !strings.Contains(out, "Created INBOX-2: Write docs") {
 		t.Fatalf("unexpected add output: %q", out)
 	}
 
-	// Start timer on CORE-1 and verify script-friendly status format after 24m15s.
-	out, err = execCLI(t, opts, "--db", dbPath, "start", "CORE-1")
+	// Start timer on INBOX-1 and verify script-friendly status format after 24m15s.
+	out, err = execCLI(t, opts, "--db", dbPath, "start", "INBOX-1")
 	if err != nil {
-		t.Fatalf("start CORE-1: %v", err)
+		t.Fatalf("start INBOX-1: %v", err)
 	}
-	if !strings.Contains(out, "Started CORE-1: Implement CLI") {
+	if !strings.Contains(out, "Started INBOX-1: Implement CLI") {
 		t.Fatalf("unexpected start output: %q", out)
 	}
 
@@ -76,16 +76,16 @@ func TestCLIWorkflowAndStatusFormatting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status active: %v", err)
 	}
-	if out != "CORE-1 [00:24:15]\n" {
-		t.Fatalf("got %q, want %q", out, "CORE-1 [00:24:15]\n")
+	if out != "INBOX-1 [00:24:15]\n" {
+		t.Fatalf("got %q, want %q", out, "INBOX-1 [00:24:15]\n")
 	}
 
-	// Start CORE-2 -> switches active timer cleanly.
+	// Start INBOX-2 -> switches active timer cleanly.
 	out, err = execCLI(t, opts, "--db", dbPath, "start", "2")
 	if err != nil {
-		t.Fatalf("start CORE-2: %v", err)
+		t.Fatalf("start INBOX-2: %v", err)
 	}
-	if !strings.Contains(out, "Started CORE-2: Write docs (previous timer closed)") {
+	if !strings.Contains(out, "Started INBOX-2: Write docs (previous timer closed)") {
 		t.Fatalf("unexpected switch start output: %q", out)
 	}
 
@@ -94,7 +94,7 @@ func TestCLIWorkflowAndStatusFormatting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if !strings.Contains(out, "CORE-1") || !strings.Contains(out, "CORE-2") {
+	if !strings.Contains(out, "INBOX-1") || !strings.Contains(out, "INBOX-2") {
 		t.Fatalf("expected both tasks in_progress in list output: %q", out)
 	}
 
@@ -104,17 +104,17 @@ func TestCLIWorkflowAndStatusFormatting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stop: %v", err)
 	}
-	if out != "Stopped CORE-2 [01:02:03]\n" {
-		t.Fatalf("got %q, want %q", out, "Stopped CORE-2 [01:02:03]\n")
+	if out != "Stopped INBOX-2 [01:02:03]\n" {
+		t.Fatalf("got %q, want %q", out, "Stopped INBOX-2 [01:02:03]\n")
 	}
 
 	// Done command.
-	out, err = execCLI(t, opts, "--db", dbPath, "done", "CORE-1")
+	out, err = execCLI(t, opts, "--db", dbPath, "done", "INBOX-1")
 	if err != nil {
-		t.Fatalf("done CORE-1: %v", err)
+		t.Fatalf("done INBOX-1: %v", err)
 	}
-	if out != "Completed CORE-1: Implement CLI\n" {
-		t.Fatalf("got %q, want %q", out, "Completed CORE-1: Implement CLI\n")
+	if out != "Completed INBOX-1: Implement CLI\n" {
+		t.Fatalf("got %q, want %q", out, "Completed INBOX-1: Implement CLI\n")
 	}
 
 	// Verify list filtered by done.
@@ -122,7 +122,7 @@ func TestCLIWorkflowAndStatusFormatting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list done: %v", err)
 	}
-	if !strings.Contains(out, "CORE-1") || strings.Contains(out, "CORE-2") {
+	if !strings.Contains(out, "INBOX-1") || strings.Contains(out, "INBOX-2") {
 		t.Fatalf("unexpected done list output: %q", out)
 	}
 }
@@ -210,8 +210,8 @@ func TestCLIProjectCycleAndLogWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("project list: %v", err)
 	}
-	if !strings.Contains(out, "CORE") || !strings.Contains(out, "OPS") {
-		t.Fatalf("expected CORE and OPS in project list: %q", out)
+	if !strings.Contains(out, "INBOX") || !strings.Contains(out, "OPS") {
+		t.Fatalf("expected INBOX and OPS in project list: %q", out)
 	}
 
 	// Cycle add, list, activate.
@@ -235,7 +235,7 @@ func TestCLIProjectCycleAndLogWorkflow(t *testing.T) {
 		t.Fatal("expected error creating second active cycle")
 	}
 
-	// Tasks in OPS and CORE; backlog task should NOT auto-assign to active cycle.
+	// Tasks in OPS and INBOX; backlog task should NOT auto-assign to active cycle.
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Deploy cluster", "-p", "OPS"); err != nil {
 		t.Fatalf("add OPS-1: %v", err)
 	}
@@ -321,28 +321,28 @@ func TestCLIReportTableJSONAndTimezones(t *testing.T) {
 		t.Fatalf("cycle add: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Build report", "-e", "1h"); err != nil {
-		t.Fatalf("add CORE-1: %v", err)
+		t.Fatalf("add INBOX-1: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Deploy", "-p", "OPS", "-e", "30m"); err != nil {
 		t.Fatalf("add OPS-1: %v", err)
 	}
 
-	// Start CORE-1 at 02:00Z (23:00 Dec 13 local) and stop at 04:00Z (01:00 Dec 14 local): 1h yesterday, 1h today.
-	if _, err := execCLI(t, opts, "--db", dbPath, "start", "CORE-1"); err != nil {
-		t.Fatalf("start CORE-1: %v", err)
+	// Start INBOX-1 at 02:00Z (23:00 Dec 13 local) and stop at 04:00Z (01:00 Dec 14 local): 1h yesterday, 1h today.
+	if _, err := execCLI(t, opts, "--db", dbPath, "start", "INBOX-1"); err != nil {
+		t.Fatalf("start INBOX-1: %v", err)
 	}
 	now = time.Date(2026, 12, 14, 4, 0, 0, 0, time.UTC)
 	if _, err := execCLI(t, opts, "--db", dbPath, "stop"); err != nil {
-		t.Fatalf("stop CORE-1: %v", err)
+		t.Fatalf("stop INBOX-1: %v", err)
 	}
 
-	// Log 15m on OPS-1 at 13:00Z (10:00 Dec 14 local), then complete CORE-1 at 13:00Z.
+	// Log 15m on OPS-1 at 13:00Z (10:00 Dec 14 local), then complete INBOX-1 at 13:00Z.
 	now = time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC)
 	if _, err := execCLI(t, opts, "--db", dbPath, "log", "add", "OPS-1", "--duration", "15m"); err != nil {
 		t.Fatalf("log add OPS-1: %v", err)
 	}
-	if _, err := execCLI(t, opts, "--db", dbPath, "done", "CORE-1"); err != nil {
-		t.Fatalf("done CORE-1: %v", err)
+	if _, err := execCLI(t, opts, "--db", dbPath, "done", "INBOX-1"); err != nil {
+		t.Fatalf("done INBOX-1: %v", err)
 	}
 
 	// Table output for today.
@@ -351,7 +351,7 @@ func TestCLIReportTableJSONAndTimezones(t *testing.T) {
 		t.Fatalf("report table today: %v", err)
 	}
 	if !strings.Contains(out, "Total: 01:15:00") || !strings.Contains(out, "Completed: 1") ||
-		!strings.Contains(out, "CORE-1") || !strings.Contains(out, "100.0%") ||
+		!strings.Contains(out, "INBOX-1") || !strings.Contains(out, "100.0%") ||
 		!strings.Contains(out, "OPS-1") || !strings.Contains(out, "50.0%") {
 		t.Fatalf("unexpected report table output:\n%s", out)
 	}
@@ -375,8 +375,8 @@ func TestCLIReportTableJSONAndTimezones(t *testing.T) {
 		t.Fatalf("unexpected yesterday json payload: %+v", payload)
 	}
 
-	// Week report (2026-12-14 is Monday) filtered by --project CORE and --cycle active -> 3600s (1h).
-	weekJSON, err := execCLI(t, opts, "--db", dbPath, "report", "--period", "week", "--project", "CORE", "--cycle", "active", "--json")
+	// Week report (2026-12-14 is Monday) filtered by --project INBOX and --cycle active -> 3600s (1h).
+	weekJSON, err := execCLI(t, opts, "--db", dbPath, "report", "--period", "week", "--project", "INBOX", "--cycle", "active", "--json")
 	if err != nil {
 		t.Fatalf("report week json: %v", err)
 	}
@@ -384,11 +384,11 @@ func TestCLIReportTableJSONAndTimezones(t *testing.T) {
 		t.Fatalf("unmarshal week json: %v", err)
 	}
 	if payload.TotalSeconds != 3600 || payload.CompletedCount != 1 {
-		t.Fatalf("expected 3600s and 1 completed for CORE active cycle week, got %+v", payload)
+		t.Fatalf("expected 3600s and 1 completed for INBOX active cycle week, got %+v", payload)
 	}
 
 	// Custom --from 2026-12-13 --to 2026-12-14 captures both hours (7200s).
-	spanJSON, err := execCLI(t, opts, "--db", dbPath, "report", "--from", "2026-12-13", "--to", "2026-12-14", "--project", "CORE", "--json")
+	spanJSON, err := execCLI(t, opts, "--db", dbPath, "report", "--from", "2026-12-13", "--to", "2026-12-14", "--project", "INBOX", "--json")
 	if err != nil {
 		t.Fatalf("report span json: %v", err)
 	}
@@ -396,7 +396,7 @@ func TestCLIReportTableJSONAndTimezones(t *testing.T) {
 		t.Fatalf("unmarshal span json: %v", err)
 	}
 	if payload.TotalSeconds != 7200 || payload.CompletedCount != 1 {
-		t.Fatalf("expected 7200s and 1 completed for CORE span, got %+v", payload)
+		t.Fatalf("expected 7200s and 1 completed for INBOX span, got %+v", payload)
 	}
 }
 
@@ -408,7 +408,7 @@ func TestCLISnapshotAndSyncWorkflow(t *testing.T) {
 	opts := cli.Options{Clock: func() time.Time { return now }}
 
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Task in snapshot"); err != nil {
-		t.Fatalf("add CORE-1: %v", err)
+		t.Fatalf("add INBOX-1: %v", err)
 	}
 
 	// t3 snapshot create
@@ -422,7 +422,7 @@ func TestCLISnapshotAndSyncWorkflow(t *testing.T) {
 
 	// Add a second local task after snapshot.
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Local only task"); err != nil {
-		t.Fatalf("add CORE-2: %v", err)
+		t.Fatalf("add INBOX-2: %v", err)
 	}
 
 	// t3 snapshot restore
@@ -434,13 +434,13 @@ func TestCLISnapshotAndSyncWorkflow(t *testing.T) {
 		t.Fatalf("unexpected snapshot restore output: %q", out)
 	}
 
-	// Verify CORE-2 is gone after restore.
+	// Verify INBOX-2 is gone after restore.
 	listOut, err := execCLI(t, opts, "--db", dbPath, "list")
 	if err != nil {
 		t.Fatalf("list after restore: %v", err)
 	}
-	if !strings.Contains(listOut, "CORE-1") || strings.Contains(listOut, "CORE-2") {
-		t.Fatalf("expected only CORE-1 after restore, got:\n%s", listOut)
+	if !strings.Contains(listOut, "INBOX-1") || strings.Contains(listOut, "INBOX-2") {
+		t.Fatalf("expected only INBOX-1 after restore, got:\n%s", listOut)
 	}
 
 	// Fake rclone script for t3 sync push & pull.
@@ -474,7 +474,7 @@ fi
 		t.Fatalf("unexpected sync push output: %q", out)
 	}
 
-	// Add CORE-2 locally again, then t3 sync pull --remote.
+	// Add INBOX-2 locally again, then t3 sync pull --remote.
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Before pull"); err != nil {
 		t.Fatalf("add before pull: %v", err)
 	}
@@ -557,25 +557,25 @@ func TestCLIReviewAndCloseDay(t *testing.T) {
 	}
 
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Carry me over"); err != nil {
-		t.Fatalf("add CORE-1: %v", err)
+		t.Fatalf("add INBOX-1: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Defer me"); err != nil {
-		t.Fatalf("add CORE-2: %v", err)
+		t.Fatalf("add INBOX-2: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Complete at close"); err != nil {
-		t.Fatalf("add CORE-3: %v", err)
+		t.Fatalf("add INBOX-3: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Already finished"); err != nil {
-		t.Fatalf("add CORE-4: %v", err)
+		t.Fatalf("add INBOX-4: %v", err)
 	}
-	if _, err := execCLI(t, opts, "--db", dbPath, "log", "add", "CORE-4", "--duration", "30m", "--note", "done"); err != nil {
-		t.Fatalf("log CORE-4: %v", err)
+	if _, err := execCLI(t, opts, "--db", dbPath, "log", "add", "INBOX-4", "--duration", "30m", "--note", "done"); err != nil {
+		t.Fatalf("log INBOX-4: %v", err)
 	}
-	if _, err := execCLI(t, opts, "--db", dbPath, "done", "CORE-4"); err != nil {
-		t.Fatalf("done CORE-4: %v", err)
+	if _, err := execCLI(t, opts, "--db", dbPath, "done", "INBOX-4"); err != nil {
+		t.Fatalf("done INBOX-4: %v", err)
 	}
-	if _, err := execCLI(t, opts, "--db", dbPath, "start", "CORE-1"); err != nil {
-		t.Fatalf("start CORE-1: %v", err)
+	if _, err := execCLI(t, opts, "--db", dbPath, "start", "INBOX-1"); err != nil {
+		t.Fatalf("start INBOX-1: %v", err)
 	}
 	now = now.Add(25 * time.Minute)
 
@@ -586,13 +586,13 @@ func TestCLIReviewAndCloseDay(t *testing.T) {
 	}
 	if !strings.Contains(out, "Daily Review (2026-12-14") ||
 		!strings.Contains(out, "Total: 00:55:00") ||
-		!strings.Contains(out, "Active timer: CORE-1") ||
+		!strings.Contains(out, "Active timer: INBOX-1") ||
 		!strings.Contains(out, "PENDING (CARRY-OVER CANDIDATES)") {
 		t.Fatalf("unexpected t3 review output:\n%s", out)
 	}
 
 	// t3 review close with per-task decisions + carry-all + --json
-	closeOut, err := execCLI(t, opts, "--db", dbPath, "review", "close", "--backlog", "CORE-2", "--done", "CORE-3", "--carry-all", "--json")
+	closeOut, err := execCLI(t, opts, "--db", dbPath, "review", "close", "--backlog", "INBOX-2", "--done", "INBOX-3", "--carry-all", "--json")
 	if err != nil {
 		t.Fatalf("t3 review close: %v", err)
 	}
@@ -605,10 +605,10 @@ func TestCLIReviewAndCloseDay(t *testing.T) {
 	if err := json.Unmarshal([]byte(closeOut), &payload); err != nil {
 		t.Fatalf("unmarshal review close json: %v\n%s", err, closeOut)
 	}
-	if payload.StoppedTimerTask != "CORE-1" ||
-		len(payload.CarriedOver) != 1 || payload.CarriedOver[0] != "CORE-1" ||
-		len(payload.MovedToBacklog) != 1 || payload.MovedToBacklog[0] != "CORE-2" ||
-		len(payload.Completed) != 1 || payload.Completed[0] != "CORE-3" {
+	if payload.StoppedTimerTask != "INBOX-1" ||
+		len(payload.CarriedOver) != 1 || payload.CarriedOver[0] != "INBOX-1" ||
+		len(payload.MovedToBacklog) != 1 || payload.MovedToBacklog[0] != "INBOX-2" ||
+		len(payload.Completed) != 1 || payload.Completed[0] != "INBOX-3" {
 		t.Fatalf("unexpected review close payload: %+v", payload)
 	}
 }
@@ -735,13 +735,13 @@ func TestCLIStatusJSONWarnAfterAndListJSON(t *testing.T) {
 
 	// Seed tasks across statuses.
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Focus task", "-e", "1h", "--priority", "urgent"); err != nil {
-		t.Fatalf("add CORE-1: %v", err)
+		t.Fatalf("add INBOX-1: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Queued task", "-s", "todo"); err != nil {
-		t.Fatalf("add CORE-2: %v", err)
+		t.Fatalf("add INBOX-2: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Backlog task", "-s", "backlog"); err != nil {
-		t.Fatalf("add CORE-3: %v", err)
+		t.Fatalf("add INBOX-3: %v", err)
 	}
 
 	// Idle status --json (single line, no ANSI, pending_count=2).
@@ -769,9 +769,9 @@ func TestCLIStatusJSONWarnAfterAndListJSON(t *testing.T) {
 		t.Fatalf("unexpected idle payload: %+v", statusPayload)
 	}
 
-	// Start timer on CORE-1 (transitions CORE-1 to in_progress; pending_count stays 2).
-	if _, err := execCLI(t, opts, "--db", dbPath, "start", "CORE-1"); err != nil {
-		t.Fatalf("start CORE-1: %v", err)
+	// Start timer on INBOX-1 (transitions INBOX-1 to in_progress; pending_count stays 2).
+	if _, err := execCLI(t, opts, "--db", dbPath, "start", "INBOX-1"); err != nil {
+		t.Fatalf("start INBOX-1: %v", err)
 	}
 
 	// Advance 30m -> below --warn-after 50m.
@@ -783,7 +783,7 @@ func TestCLIStatusJSONWarnAfterAndListJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(underOut), &statusPayload); err != nil {
 		t.Fatalf("unmarshal under status: %v", err)
 	}
-	if !statusPayload.Active || statusPayload.TaskCode != "CORE-1" || statusPayload.ProjectKey != "CORE" ||
+	if !statusPayload.Active || statusPayload.TaskCode != "INBOX-1" || statusPayload.ProjectKey != "INBOX" ||
 		statusPayload.ElapsedSeconds != 1800 || statusPayload.ElapsedFormatted != "00:30:00" ||
 		statusPayload.Overdue || statusPayload.PendingCount != 2 {
 		t.Fatalf("unexpected under payload: %+v", statusPayload)
@@ -812,7 +812,7 @@ func TestCLIStatusJSONWarnAfterAndListJSON(t *testing.T) {
 
 	// Plain text status remains intact.
 	plainOut, err := execCLI(t, opts, "--db", dbPath, "status")
-	if err != nil || plainOut != "CORE-1 [00:50:00]\n" {
+	if err != nil || plainOut != "INBOX-1 [00:50:00]\n" {
 		t.Fatalf("plain status = %q err=%v", plainOut, err)
 	}
 
@@ -839,21 +839,21 @@ func TestCLIStatusJSONWarnAfterAndListJSON(t *testing.T) {
 		t.Fatalf("got %d items, want 1", len(listItems))
 	}
 	it := listItems[0]
-	if it.Code != "CORE-1" || it.ProjectKey != "CORE" || it.Status != "in_progress" ||
+	if it.Code != "INBOX-1" || it.ProjectKey != "INBOX" || it.Status != "in_progress" ||
 		it.Priority != "urgent" || it.EstimateMinutes != 60 || it.TrackedSeconds != 3000 {
 		t.Fatalf("unexpected list item: %+v", it)
 	}
 
-	// list --json filtered by project and cycle=none returns all 3 CORE tasks.
-	allOut, err := execCLI(t, opts, "--db", dbPath, "list", "--project", "CORE", "--cycle", "none", "--json")
+	// list --json filtered by project and cycle=none returns all 3 INBOX tasks.
+	allOut, err := execCLI(t, opts, "--db", dbPath, "list", "--project", "INBOX", "--cycle", "none", "--json")
 	if err != nil {
-		t.Fatalf("list --project CORE --cycle none --json: %v", err)
+		t.Fatalf("list --project INBOX --cycle none --json: %v", err)
 	}
 	if err := json.Unmarshal([]byte(allOut), &listItems); err != nil {
 		t.Fatalf("unmarshal all list --json: %v", err)
 	}
 	if len(listItems) != 3 {
-		t.Fatalf("got %d items for CORE/none, want 3", len(listItems))
+		t.Fatalf("got %d items for INBOX/none, want 3", len(listItems))
 	}
 }
 
@@ -880,8 +880,8 @@ func TestCLIMCPCommandStdio(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("got %d stdout lines, want 2:\n%s", len(lines), outBuf.String())
 	}
-	if !strings.Contains(lines[1], "CORE") {
-		t.Fatalf("expected CORE project in response: %s", lines[1])
+	if !strings.Contains(lines[1], "INBOX") {
+		t.Fatalf("expected INBOX project in response: %s", lines[1])
 	}
 }
 
@@ -897,7 +897,7 @@ func TestCLIDueDatesLabelsAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add with due/labels: %v", err)
 	}
-	if !strings.Contains(out, "Created CORE-1: Ship due dates (due: 2026-12-20)") {
+	if !strings.Contains(out, "Created INBOX-1: Ship due dates (due: 2026-12-20)") {
 		t.Fatalf("unexpected add output: %q", out)
 	}
 
@@ -910,18 +910,18 @@ func TestCLIDueDatesLabelsAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list by due: %v", err)
 	}
-	if !strings.Contains(out, "CORE-1") || !strings.Contains(out, "2026-12-20") || !strings.Contains(out, "backend,bug") {
+	if !strings.Contains(out, "INBOX-1") || !strings.Contains(out, "2026-12-20") || !strings.Contains(out, "backend,bug") {
 		t.Fatalf("expected due task in list, got %q", out)
 	}
-	if strings.Contains(out, "CORE-2") {
-		t.Fatalf("expected CORE-2 excluded from due filter, got %q", out)
+	if strings.Contains(out, "INBOX-2") {
+		t.Fatalf("expected INBOX-2 excluded from due filter, got %q", out)
 	}
 
 	out, err = execCLI(t, opts, "--db", dbPath, "list", "--due", "overdue")
 	if err != nil {
 		t.Fatalf("list overdue: %v", err)
 	}
-	if strings.Contains(out, "CORE-1") {
+	if strings.Contains(out, "INBOX-1") {
 		t.Fatalf("expected no overdue tasks, got %q", out)
 	}
 
@@ -948,7 +948,7 @@ func TestCLIDueDatesLabelsAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list by label: %v", err)
 	}
-	if !strings.Contains(out, "CORE-1") || strings.Contains(out, "CORE-2") {
+	if !strings.Contains(out, "INBOX-1") || strings.Contains(out, "INBOX-2") {
 		t.Fatalf("expected only labeled task, got %q", out)
 	}
 
@@ -968,18 +968,18 @@ func TestCLIDueDatesLabelsAndResume(t *testing.T) {
 		t.Fatalf("expected normalized label, got %q", out)
 	}
 
-	out, err = execCLI(t, opts, "--db", dbPath, "edit", "CORE-1", "--due", "none", "--label", "")
+	out, err = execCLI(t, opts, "--db", dbPath, "edit", "INBOX-1", "--due", "none", "--label", "")
 	if err != nil {
 		t.Fatalf("edit clear due/labels: %v", err)
 	}
-	if !strings.Contains(out, "Updated CORE-1") {
+	if !strings.Contains(out, "Updated INBOX-1") {
 		t.Fatalf("unexpected edit output: %q", out)
 	}
 	out, err = execCLI(t, opts, "--db", dbPath, "list", "--due", "2026-12-20")
 	if err != nil {
 		t.Fatalf("list after clear: %v", err)
 	}
-	if strings.Contains(out, "CORE-1") {
+	if strings.Contains(out, "INBOX-1") {
 		t.Fatalf("expected due date cleared, got %q", out)
 	}
 
@@ -987,7 +987,7 @@ func TestCLIDueDatesLabelsAndResume(t *testing.T) {
 		t.Fatalf("label delete: %v", err)
 	}
 
-	if _, err := execCLI(t, opts, "--db", dbPath, "start", "CORE-2"); err != nil {
+	if _, err := execCLI(t, opts, "--db", dbPath, "start", "INBOX-2"); err != nil {
 		t.Fatalf("start timer: %v", err)
 	}
 	now = now.Add(5 * time.Minute)
@@ -998,14 +998,14 @@ func TestCLIDueDatesLabelsAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resume timer: %v", err)
 	}
-	if !strings.Contains(out, "Resumed CORE-2") {
+	if !strings.Contains(out, "Resumed INBOX-2") {
 		t.Fatalf("unexpected resume output: %q", out)
 	}
 	out, err = execCLI(t, opts, "--db", dbPath, "status")
 	if err != nil {
 		t.Fatalf("status after resume: %v", err)
 	}
-	if !strings.Contains(out, "CORE-2") {
+	if !strings.Contains(out, "INBOX-2") {
 		t.Fatalf("expected active resumed timer, got %q", out)
 	}
 }
@@ -1019,33 +1019,33 @@ func TestCLIBatchMoveDoneAndDelete(t *testing.T) {
 		t.Fatalf("cycle add: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Batch task 1", "-s", "backlog"); err != nil {
-		t.Fatalf("add CORE-1: %v", err)
+		t.Fatalf("add INBOX-1: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Batch task 2", "-s", "backlog"); err != nil {
-		t.Fatalf("add CORE-2: %v", err)
+		t.Fatalf("add INBOX-2: %v", err)
 	}
 
-	out, err := execCLI(t, opts, "--db", dbPath, "move", "CORE-1", "CORE-2", "--status", "in_progress", "--priority", "high", "--cycle", "active")
+	out, err := execCLI(t, opts, "--db", dbPath, "move", "INBOX-1", "INBOX-2", "--status", "in_progress", "--priority", "high", "--cycle", "active")
 	if err != nil {
 		t.Fatalf("batch move: %v", err)
 	}
-	if !strings.Contains(out, "Moved CORE-1: status=in_progress, cycle=1") || !strings.Contains(out, "Moved CORE-2: status=in_progress, cycle=1") {
+	if !strings.Contains(out, "Moved INBOX-1: status=in_progress, cycle=1") || !strings.Contains(out, "Moved INBOX-2: status=in_progress, cycle=1") {
 		t.Fatalf("unexpected batch move output:\n%s", out)
 	}
 
-	out, err = execCLI(t, opts, "--db", dbPath, "done", "CORE-1", "CORE-2")
+	out, err = execCLI(t, opts, "--db", dbPath, "done", "INBOX-1", "INBOX-2")
 	if err != nil {
 		t.Fatalf("batch done: %v", err)
 	}
-	if !strings.Contains(out, "Completed CORE-1") || !strings.Contains(out, "Completed CORE-2") {
+	if !strings.Contains(out, "Completed INBOX-1") || !strings.Contains(out, "Completed INBOX-2") {
 		t.Fatalf("unexpected batch done output:\n%s", out)
 	}
 
-	out, err = execCLI(t, opts, "--db", dbPath, "delete", "CORE-1", "CORE-2")
+	out, err = execCLI(t, opts, "--db", dbPath, "delete", "INBOX-1", "INBOX-2")
 	if err != nil {
 		t.Fatalf("batch delete: %v", err)
 	}
-	if !strings.Contains(out, "Deleted CORE-1") || !strings.Contains(out, "Deleted CORE-2") {
+	if !strings.Contains(out, "Deleted INBOX-1") || !strings.Contains(out, "Deleted INBOX-2") {
 		t.Fatalf("unexpected batch delete output:\n%s", out)
 	}
 
@@ -1064,14 +1064,14 @@ func TestCLIChecklistLifecycleAndListJSON(t *testing.T) {
 		t.Fatalf("add task: %v", err)
 	}
 
-	out, err := execCLI(t, opts, "--db", dbPath, "checklist", "add", "CORE-1", "Run", "migrations")
+	out, err := execCLI(t, opts, "--db", dbPath, "checklist", "add", "INBOX-1", "Run", "migrations")
 	if err != nil {
 		t.Fatalf("checklist add 1: %v", err)
 	}
-	if !strings.Contains(out, "Added #1 to CORE-1: Run migrations") {
+	if !strings.Contains(out, "Added #1 to INBOX-1: Run migrations") {
 		t.Fatalf("unexpected checklist add output: %q", out)
 	}
-	if _, err := execCLI(t, opts, "--db", dbPath, "checklist", "add", "CORE-1", "Publish binary"); err != nil {
+	if _, err := execCLI(t, opts, "--db", dbPath, "checklist", "add", "INBOX-1", "Publish binary"); err != nil {
 		t.Fatalf("checklist add 2: %v", err)
 	}
 
@@ -1099,11 +1099,11 @@ func TestCLIChecklistLifecycleAndListJSON(t *testing.T) {
 		t.Fatalf("unexpected undone output: %q", out)
 	}
 
-	out, err = execCLI(t, opts, "--db", dbPath, "checklist", "list", "CORE-1")
+	out, err = execCLI(t, opts, "--db", dbPath, "checklist", "list", "INBOX-1")
 	if err != nil {
 		t.Fatalf("checklist list: %v", err)
 	}
-	if !strings.Contains(out, "CORE-1 Checklist (1/2)") || !strings.Contains(out, "#1 [x] Run migrations") || !strings.Contains(out, "#2 [ ] Publish binary") {
+	if !strings.Contains(out, "INBOX-1 Checklist (1/2)") || !strings.Contains(out, "#1 [x] Run migrations") || !strings.Contains(out, "#2 [ ] Publish binary") {
 		t.Fatalf("unexpected checklist list output:\n%s", out)
 	}
 
@@ -1128,7 +1128,7 @@ func TestCLIChecklistLifecycleAndListJSON(t *testing.T) {
 	if _, err := execCLI(t, opts, "--db", dbPath, "checklist", "delete", "2"); err != nil {
 		t.Fatalf("checklist delete: %v", err)
 	}
-	itemsJSON, err := execCLI(t, opts, "--db", dbPath, "checklist", "list", "CORE-1", "--json")
+	itemsJSON, err := execCLI(t, opts, "--db", dbPath, "checklist", "list", "INBOX-1", "--json")
 	if err != nil {
 		t.Fatalf("checklist list json: %v", err)
 	}
@@ -1162,17 +1162,17 @@ func TestCLIRecurrenceAndAgendaWorkflow(t *testing.T) {
 	}
 
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Plan later", "-e", "30m"); err != nil {
-		t.Fatalf("add CORE-2: %v", err)
+		t.Fatalf("add INBOX-2: %v", err)
 	}
-	if _, err := execCLI(t, opts, "--db", dbPath, "log", "add", "CORE-1", "--duration", "15m", "-n", "sync"); err != nil {
+	if _, err := execCLI(t, opts, "--db", dbPath, "log", "add", "INBOX-1", "--duration", "15m", "-n", "sync"); err != nil {
 		t.Fatalf("log add: %v", err)
 	}
 
-	planOut, err := execCLI(t, opts, "--db", dbPath, "agenda", "plan", "CORE-2", "--to", "tomorrow")
+	planOut, err := execCLI(t, opts, "--db", dbPath, "agenda", "plan", "INBOX-2", "--to", "tomorrow")
 	if err != nil {
 		t.Fatalf("agenda plan: %v", err)
 	}
-	if !strings.Contains(planOut, "Planned CORE-2 (2026-12-16)") {
+	if !strings.Contains(planOut, "Planned INBOX-2 (2026-12-16)") {
 		t.Fatalf("unexpected plan output: %q", planOut)
 	}
 
@@ -1184,15 +1184,15 @@ func TestCLIRecurrenceAndAgendaWorkflow(t *testing.T) {
 		t.Fatalf("unexpected agenda json:\n%s", agendaJSON)
 	}
 
-	// Completing CORE-1 spawns CORE-3 due 2026-12-16.
-	if _, err := execCLI(t, opts, "--db", dbPath, "done", "CORE-1"); err != nil {
-		t.Fatalf("done CORE-1: %v", err)
+	// Completing INBOX-1 spawns INBOX-3 due 2026-12-16.
+	if _, err := execCLI(t, opts, "--db", dbPath, "done", "INBOX-1"); err != nil {
+		t.Fatalf("done INBOX-1: %v", err)
 	}
 	tomorrowOut, err := execCLI(t, opts, "--db", dbPath, "agenda", "--date", "tomorrow")
 	if err != nil {
 		t.Fatalf("agenda tomorrow: %v", err)
 	}
-	if !strings.Contains(tomorrowOut, "CORE-2") || !strings.Contains(tomorrowOut, "CORE-3") || !strings.Contains(tomorrowOut, "Daily standup") {
+	if !strings.Contains(tomorrowOut, "INBOX-2") || !strings.Contains(tomorrowOut, "INBOX-3") || !strings.Contains(tomorrowOut, "Daily standup") {
 		t.Fatalf("expected planned + spawned recurring task on tomorrow's agenda:\n%s", tomorrowOut)
 	}
 }
@@ -1206,16 +1206,16 @@ func TestCLIMoveAndEditProjectReassignment(t *testing.T) {
 		t.Fatalf("project add: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Quick task 1"); err != nil {
-		t.Fatalf("add CORE-1: %v", err)
+		t.Fatalf("add INBOX-1: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Quick task 2"); err != nil {
-		t.Fatalf("add CORE-2: %v", err)
+		t.Fatalf("add INBOX-2: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Quick task 3"); err != nil {
-		t.Fatalf("add CORE-3: %v", err)
+		t.Fatalf("add INBOX-3: %v", err)
 	}
 
-	out, err := execCLI(t, opts, "--db", dbPath, "move", "CORE-1", "CORE-2", "--project", "OPS")
+	out, err := execCLI(t, opts, "--db", dbPath, "move", "INBOX-1", "INBOX-2", "--project", "OPS")
 	if err != nil {
 		t.Fatalf("batch move --project: %v", err)
 	}
@@ -1223,7 +1223,7 @@ func TestCLIMoveAndEditProjectReassignment(t *testing.T) {
 		t.Fatalf("unexpected move --project output:\n%s", out)
 	}
 
-	editOut, err := execCLI(t, opts, "--db", dbPath, "edit", "CORE-3", "-p", "OPS", "--title", "Ops task 3")
+	editOut, err := execCLI(t, opts, "--db", dbPath, "edit", "INBOX-3", "-p", "OPS", "--title", "Ops task 3")
 	if err != nil {
 		t.Fatalf("edit -p OPS: %v", err)
 	}
@@ -1248,7 +1248,7 @@ func TestCLIGoalSetStatusAndStatusJSON(t *testing.T) {
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Deep work block"); err != nil {
 		t.Fatalf("add task: %v", err)
 	}
-	if _, err := execCLI(t, opts, "--db", dbPath, "start", "CORE-1"); err != nil {
+	if _, err := execCLI(t, opts, "--db", dbPath, "start", "INBOX-1"); err != nil {
 		t.Fatalf("start timer: %v", err)
 	}
 	now = now.Add(45 * time.Minute)
@@ -1307,7 +1307,7 @@ func TestCLIGitSyncInitStatusPullPush(t *testing.T) {
 	if _, err := execCLI(t, optsA, "--db", dbA, "add", "CLI synced task", "--due", "2026-12-20", "--recur", "weekly", "--label", "sync,cli"); err != nil {
 		t.Fatalf("add task on A: %v", err)
 	}
-	if _, err := execCLI(t, optsA, "--db", dbA, "checklist", "add", "CORE-1", "Confirm sync"); err != nil {
+	if _, err := execCLI(t, optsA, "--db", dbA, "checklist", "add", "INBOX-1", "Confirm sync"); err != nil {
 		t.Fatalf("add checklist on A: %v", err)
 	}
 	if _, err := execCLI(t, optsA, "--db", dbA, "goal", "set", "--daily", "2h", "--break-every", "45m"); err != nil {
@@ -1340,7 +1340,7 @@ func TestCLIGitSyncInitStatusPullPush(t *testing.T) {
 		t.Fatalf("unexpected sync status json: %+v", stPayload)
 	}
 
-	// Device B initializes and receives CORE-1 (with recurrence, checklist) + focus settings.
+	// Device B initializes and receives INBOX-1 (with recurrence, checklist) + focus settings.
 	out, err = execCLI(t, optsB, "--db", dbB, "sync", "init", remoteDir, "--repo-dir", filepath.Join(tmpB, "repo-b"))
 	if err != nil {
 		t.Fatalf("sync init B: %v out=%q", err, out)
@@ -1353,7 +1353,7 @@ func TestCLIGitSyncInitStatusPullPush(t *testing.T) {
 	if err != nil || !strings.Contains(listB, "CLI synced task") || !strings.Contains(listB, "2026-12-20") {
 		t.Fatalf("expected synced task on B, got:\n%s err=%v", listB, err)
 	}
-	checkB, err := execCLI(t, optsB, "--db", dbB, "checklist", "list", "CORE-1")
+	checkB, err := execCLI(t, optsB, "--db", dbB, "checklist", "list", "INBOX-1")
 	if err != nil || !strings.Contains(checkB, "Confirm sync") {
 		t.Fatalf("expected synced checklist on B, got:\n%s err=%v", checkB, err)
 	}
@@ -1362,7 +1362,7 @@ func TestCLIGitSyncInitStatusPullPush(t *testing.T) {
 		t.Fatalf("expected synced focus goals on B, got:\n%s err=%v", goalB, err)
 	}
 
-	// B adds CORE-2 and runs `t3 sync`, A runs `t3 sync pull`.
+	// B adds INBOX-2 and runs `t3 sync`, A runs `t3 sync pull`.
 	now = now.Add(5 * time.Minute)
 	if _, err := execCLI(t, optsB, "--db", dbB, "add", "From CLI B"); err != nil {
 		t.Fatalf("add on B: %v", err)

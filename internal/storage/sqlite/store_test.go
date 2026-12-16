@@ -44,7 +44,7 @@ func TestOpenSeedsDefaultProjectAndIsIdempotent(t *testing.T) {
 		t.Fatalf("unexpected default project: %+v", projects[0])
 	}
 
-	// Replace CORE with OPS to verify reopening does NOT re-seed CORE when projects table is non-empty.
+	// Replace INBOX with OPS to verify reopening does NOT re-seed INBOX when projects table is non-empty.
 	if _, err := store.DB().ExecContext(ctx, `UPDATE projects SET key = 'OPS', name = 'Operations' WHERE id = ?`, projects[0].ID); err != nil {
 		t.Fatalf("update default project: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestOpenSeedsDefaultProjectAndIsIdempotent(t *testing.T) {
 		t.Fatalf("list projects after reopen: %v", err)
 	}
 	if len(projectsAfter) != 1 || projectsAfter[0].Key != "OPS" {
-		t.Fatalf("expected existing project preserved without re-seeding CORE, got %+v", projectsAfter)
+		t.Fatalf("expected existing project preserved without re-seeding INBOX, got %+v", projectsAfter)
 	}
 }
 
@@ -71,9 +71,9 @@ func TestCreateTaskCorrelativeCodesAndMultiProject(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 
-	core, err := store.GetProjectByKey(ctx, "core")
+	core, err := store.GetProjectByKey(ctx, "inbox")
 	if err != nil {
-		t.Fatalf("get CORE project: %v", err)
+		t.Fatalf("get INBOX project: %v", err)
 	}
 	ops, err := store.CreateProject(ctx, domain.Project{Key: "OPS", Name: "Operations"})
 	if err != nil {
@@ -88,13 +88,13 @@ func TestCreateTaskCorrelativeCodesAndMultiProject(t *testing.T) {
 			Priority:  domain.PriorityMedium,
 		})
 		if err != nil {
-			t.Fatalf("create CORE task %d: %v", i, err)
+			t.Fatalf("create INBOX task %d: %v", i, err)
 		}
-		wantCode := "CORE-" + string(rune('0'+i))
+		wantCode := "INBOX-" + string(rune('0'+i))
 		if i == 10 {
-			wantCode = "CORE-10"
+			wantCode = "INBOX-10"
 		} else if i == 11 {
-			wantCode = "CORE-11"
+			wantCode = "INBOX-11"
 		}
 		if task.Code != wantCode {
 			t.Fatalf("task %d: got code %q, want %q", i, task.Code, wantCode)
@@ -124,12 +124,12 @@ func TestCreateTaskCorrelativeCodesAndMultiProject(t *testing.T) {
 	}
 
 	// Verify case-insensitive GetTaskByCode and filtering.
-	fetched, err := store.GetTaskByCode(ctx, "core-10")
+	fetched, err := store.GetTaskByCode(ctx, "inbox-10")
 	if err != nil {
-		t.Fatalf("get CORE-10: %v", err)
+		t.Fatalf("get INBOX-10: %v", err)
 	}
-	if fetched.Code != "CORE-10" {
-		t.Fatalf("got %q, want CORE-10", fetched.Code)
+	if fetched.Code != "INBOX-10" {
+		t.Fatalf("got %q, want INBOX-10", fetched.Code)
 	}
 
 	statusFilter := domain.StatusBacklog
@@ -146,9 +146,9 @@ func TestUpdateTaskStatus(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 	createdAt := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	task, err := store.CreateTask(ctx, domain.Task{
@@ -189,9 +189,9 @@ func TestStartTimerExclusivityAutoTransitionAndRollback(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 
 	t1, err := store.CreateTask(ctx, domain.Task{
@@ -312,9 +312,9 @@ func TestUpdateTaskPriorityAndTotalDurationsByTask(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 
 	t1, err := store.CreateTask(ctx, domain.Task{
@@ -421,9 +421,9 @@ func TestCyclesSingleActiveAndCloseMigration(t *testing.T) {
 	}
 
 	// Create tasks across all 5 statuses in c1.
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 	doneAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	createInC1 := func(title string, st domain.TaskStatus) domain.Task {
@@ -494,9 +494,9 @@ func TestUpdateTaskAndTimeEntryCRUD(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
 
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 	c1, err := store.CreateCycle(ctx, domain.Cycle{
 		Name:      "Sprint 1",
@@ -637,13 +637,13 @@ func TestProjectCycleAndTaskUpdateDelete(t *testing.T) {
 		t.Fatalf("update OPS failed: %+v err=%v", updatedOps, err)
 	}
 
-	// Cannot delete CORE.
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	// Cannot delete INBOX.
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 	if err := store.DeleteProject(ctx, core.ID); !errors.Is(err, domain.ErrInvalidInput) {
-		t.Fatalf("expected ErrInvalidInput deleting CORE, got %v", err)
+		t.Fatalf("expected ErrInvalidInput deleting INBOX, got %v", err)
 	}
 
 	// Cycle update & delete.

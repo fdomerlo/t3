@@ -37,12 +37,12 @@ func TestReportServiceTimezoneOverlapFiltersAndCompliance(t *testing.T) {
 	}
 
 	coreTask, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
-		ProjectKey:      "CORE",
+		ProjectKey:      "INBOX",
 		Title:           "API endpoints",
 		EstimateMinutes: 120,
 	})
 	if err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 	opsTask, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		ProjectKey:      "OPS",
@@ -54,7 +54,7 @@ func TestReportServiceTimezoneOverlapFiltersAndCompliance(t *testing.T) {
 		t.Fatalf("create OPS-1: %v", err)
 	}
 
-	// Entry 1 on CORE-1 crosses local midnight (2026-12-13 23:00 -03:00 .. 2026-12-14 01:00 -03:00).
+	// Entry 1 on INBOX-1 crosses local midnight (2026-12-13 23:00 -03:00 .. 2026-12-14 01:00 -03:00).
 	// Stored in UTC as 2026-12-14T02:00:00Z .. 2026-12-14T04:00:00Z (2h total: 1h yesterday, 1h today).
 	if _, err := store.CreateManualTimeEntry(ctx, domain.TimeEntry{
 		TaskID:    coreTask.ID,
@@ -75,9 +75,9 @@ func TestReportServiceTimezoneOverlapFiltersAndCompliance(t *testing.T) {
 		t.Fatalf("create entry 2: %v", err)
 	}
 
-	// Complete CORE-1 today (15:00Z = 12:00 local).
+	// Complete INBOX-1 today (15:00Z = 12:00 local).
 	if _, err := taskSvc.CompleteTask(ctx, coreTask.Code); err != nil {
-		t.Fatalf("complete CORE-1: %v", err)
+		t.Fatalf("complete INBOX-1: %v", err)
 	}
 
 	// Active timer on OPS-1 started 15m before `now` (14:45Z .. 15:00Z = 15m).
@@ -85,7 +85,7 @@ func TestReportServiceTimezoneOverlapFiltersAndCompliance(t *testing.T) {
 		t.Fatalf("start active timer: %v", err)
 	}
 
-	// Today report: CORE-1 = 1h (50.0% of 120m), OPS-1 = 45m (75.0% of 60m), Total = 1h45m, Completed = 1.
+	// Today report: INBOX-1 = 1h (50.0% of 120m), OPS-1 = 45m (75.0% of 60m), Total = 1h45m, Completed = 1.
 	todayRep, err := reportSvc.Generate(ctx, service.ReportInput{Period: service.PeriodToday})
 	if err != nil {
 		t.Fatalf("generate today report: %v", err)
@@ -93,7 +93,7 @@ func TestReportServiceTimezoneOverlapFiltersAndCompliance(t *testing.T) {
 	if todayRep.TotalDuration != 105*time.Minute {
 		t.Fatalf("today total = %v, want 1h45m", todayRep.TotalDuration)
 	}
-	if len(todayRep.CompletedTasks) != 1 || todayRep.CompletedTasks[0].Code != "CORE-1" {
+	if len(todayRep.CompletedTasks) != 1 || todayRep.CompletedTasks[0].Code != "INBOX-1" {
 		t.Fatalf("unexpected completed tasks today: %+v", todayRep.CompletedTasks)
 	}
 	if len(todayRep.ByProject) != 2 {
@@ -102,9 +102,9 @@ func TestReportServiceTimezoneOverlapFiltersAndCompliance(t *testing.T) {
 	if len(todayRep.ByTask) != 2 {
 		t.Fatalf("expected 2 tasks in today report, got %d", len(todayRep.ByTask))
 	}
-	// Sorted by duration desc: CORE-1 (60m), OPS-1 (45m).
-	if todayRep.ByTask[0].Task.Code != "CORE-1" || todayRep.ByTask[0].CompliancePercent != 50.0 {
-		t.Fatalf("unexpected CORE-1 task report item: %+v", todayRep.ByTask[0])
+	// Sorted by duration desc: INBOX-1 (60m), OPS-1 (45m).
+	if todayRep.ByTask[0].Task.Code != "INBOX-1" || todayRep.ByTask[0].CompliancePercent != 50.0 {
+		t.Fatalf("unexpected INBOX-1 task report item: %+v", todayRep.ByTask[0])
 	}
 	if todayRep.ByTask[1].Task.Code != "OPS-1" || todayRep.ByTask[1].CompliancePercent != 75.0 {
 		t.Fatalf("unexpected OPS-1 task report item: %+v", todayRep.ByTask[1])

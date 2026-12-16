@@ -75,13 +75,13 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 		t.Fatalf("add checklist 2: %v", err)
 	}
 	if _, err := srcTaskSvc.CreateTask(ctx, service.CreateTaskInput{
-		ProjectKey: "CORE",
+		ProjectKey: "INBOX",
 		Title:      "Write docs",
 		Status:     domain.StatusDone,
 		Priority:   domain.PriorityMedium,
 		NoCycle:    true,
 	}); err != nil {
-		t.Fatalf("create CORE-1: %v", err)
+		t.Fatalf("create INBOX-1: %v", err)
 	}
 
 	// 1. Export JSON & Markdown.
@@ -102,7 +102,7 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 		!strings.Contains(mdStr, "`[labels:backup,infra]`") ||
 		!strings.Contains(mdStr, "  - [x] Verify disk space") ||
 		!strings.Contains(mdStr, "  - [ ] Test restore") ||
-		!strings.Contains(mdStr, "- [x] **CORE-1** Write docs") {
+		!strings.Contains(mdStr, "- [x] **INBOX-1** Write docs") {
 		t.Fatalf("unexpected exported markdown:\n%s", mdStr)
 	}
 

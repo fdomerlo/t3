@@ -25,9 +25,9 @@ func TestCreateSnapshotAndVerifyIntegrity(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 
-	core, err := store.GetProjectByKey(ctx, "CORE")
+	core, err := store.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get CORE: %v", err)
+		t.Fatalf("get INBOX: %v", err)
 	}
 	task, err := store.CreateTask(ctx, domain.Task{
 		ProjectID: core.ID,
@@ -64,12 +64,12 @@ func TestCreateSnapshotAndVerifyIntegrity(t *testing.T) {
 	}
 	defer func() { _ = snapStore.Close() }()
 
-	gotTask, err := snapStore.GetTaskByCode(ctx, "CORE-1")
+	gotTask, err := snapStore.GetTaskByCode(ctx, "INBOX-1")
 	if err != nil || gotTask.Title != "Snapshot active work" {
 		t.Fatalf("unexpected task in snapshot: %+v err=%v", gotTask, err)
 	}
 	active, err := snapStore.GetActiveTimer(ctx)
-	if err != nil || active.Task.Code != "CORE-1" {
+	if err != nil || active.Task.Code != "INBOX-1" {
 		t.Fatalf("expected active timer in snapshot, got %+v err=%v", active, err)
 	}
 }
@@ -156,9 +156,9 @@ func TestRestoreSnapshotCreatesBackupCleansWALAndReplacesAtomically(t *testing.T
 	if err != nil {
 		t.Fatalf("open src live: %v", err)
 	}
-	coreSrc, err := srcStore.GetProjectByKey(ctx, "CORE")
+	coreSrc, err := srcStore.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get src CORE: %v", err)
+		t.Fatalf("get src INBOX: %v", err)
 	}
 	if _, err := srcStore.CreateTask(ctx, domain.Task{
 		ProjectID: coreSrc.ID,
@@ -179,9 +179,9 @@ func TestRestoreSnapshotCreatesBackupCleansWALAndReplacesAtomically(t *testing.T
 	if err != nil {
 		t.Fatalf("open target: %v", err)
 	}
-	coreTgt, err := targetStore.GetProjectByKey(ctx, "CORE")
+	coreTgt, err := targetStore.GetProjectByKey(ctx, "INBOX")
 	if err != nil {
-		t.Fatalf("get target CORE: %v", err)
+		t.Fatalf("get target INBOX: %v", err)
 	}
 	if _, err := targetStore.CreateTask(ctx, domain.Task{
 		ProjectID: coreTgt.ID,
@@ -231,7 +231,7 @@ func TestRestoreSnapshotCreatesBackupCleansWALAndReplacesAtomically(t *testing.T
 	if err != nil {
 		t.Fatalf("open restored db: %v", err)
 	}
-	t1, err := restored.GetTaskByCode(ctx, "CORE-1")
+	t1, err := restored.GetTaskByCode(ctx, "INBOX-1")
 	if err != nil || t1.Title != "From snapshot" {
 		t.Fatalf("expected 'From snapshot' in restored DB, got %+v err=%v", t1, err)
 	}
@@ -242,7 +242,7 @@ func TestRestoreSnapshotCreatesBackupCleansWALAndReplacesAtomically(t *testing.T
 	if err != nil {
 		t.Fatalf("open backup db: %v", err)
 	}
-	bakT1, err := bakStore.GetTaskByCode(ctx, "CORE-1")
+	bakT1, err := bakStore.GetTaskByCode(ctx, "INBOX-1")
 	if err != nil || bakT1.Title != "Original local task" {
 		t.Fatalf("expected 'Original local task' in backup DB, got %+v err=%v", bakT1, err)
 	}

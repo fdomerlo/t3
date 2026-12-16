@@ -168,7 +168,7 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 
 	// 3. t3_list_projects
 	projText, isErr := unwrapToolText(resps[2])
-	if isErr || !strings.Contains(projText, `"CORE"`) || !strings.Contains(projText, `"OPS"`) {
+	if isErr || !strings.Contains(projText, `"INBOX"`) || !strings.Contains(projText, `"OPS"`) {
 		t.Fatalf("t3_list_projects unexpected: isErr=%v text=%s", isErr, projText)
 	}
 
@@ -178,15 +178,15 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 		t.Fatalf("t3_create_task unexpected: isErr=%v text=%s", isErr, createText)
 	}
 
-	// 5. t3_create_task backlog default CORE-1
+	// 5. t3_create_task backlog default INBOX-1
 	backlogText, isErr := unwrapToolText(resps[4])
-	if isErr || !strings.Contains(backlogText, `"code":"CORE-1"`) || !strings.Contains(backlogText, `"status":"backlog"`) {
+	if isErr || !strings.Contains(backlogText, `"code":"INBOX-1"`) || !strings.Contains(backlogText, `"status":"backlog"`) {
 		t.Fatalf("t3_create_task backlog unexpected: isErr=%v text=%s", isErr, backlogText)
 	}
 
 	// 6. t3_list_tasks project=OPS cycle=active
 	listActiveText, isErr := unwrapToolText(resps[5])
-	if isErr || !strings.Contains(listActiveText, `"code":"OPS-1"`) || strings.Contains(listActiveText, `"CORE-1"`) {
+	if isErr || !strings.Contains(listActiveText, `"code":"OPS-1"`) || strings.Contains(listActiveText, `"INBOX-1"`) {
 		t.Fatalf("t3_list_tasks active unexpected: isErr=%v text=%s", isErr, listActiveText)
 	}
 	if !strings.Contains(listActiveText, `"cycle_id":`+jsonNumber(cy.ID)) {
@@ -195,7 +195,7 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 
 	// 7. t3_list_tasks cycle=none
 	listNoneText, isErr := unwrapToolText(resps[6])
-	if isErr || !strings.Contains(listNoneText, `"CORE-1"`) || strings.Contains(listNoneText, `"OPS-1"`) {
+	if isErr || !strings.Contains(listNoneText, `"INBOX-1"`) || strings.Contains(listNoneText, `"OPS-1"`) {
 		t.Fatalf("t3_list_tasks none unexpected: isErr=%v text=%s", isErr, listNoneText)
 	}
 
@@ -271,7 +271,7 @@ func TestMCPDueDatesLabelsAndTimerResume(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Due soon","due":"tomorrow","labels":["Backend","bug"]}}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{"due":"upcoming","label":"backend"}}}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_list_labels","arguments":{}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_timer","arguments":{"action":"start","code":"CORE-1"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_timer","arguments":{"action":"start","code":"INBOX-1"}}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_timer","arguments":{"action":"resume"}}}`,
 		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Bad date","due":"nope"}}}`,
 	)
@@ -309,7 +309,7 @@ func TestMCPDueDatesLabelsAndTimerResume(t *testing.T) {
 	}
 
 	listText := text(1)
-	if !strings.Contains(listText, `"code":"CORE-1"`) || !strings.Contains(listText, `"labels":["backend","bug"]`) {
+	if !strings.Contains(listText, `"code":"INBOX-1"`) || !strings.Contains(listText, `"labels":["backend","bug"]`) {
 		t.Fatalf("unexpected list output: %s", listText)
 	}
 
@@ -319,12 +319,12 @@ func TestMCPDueDatesLabelsAndTimerResume(t *testing.T) {
 	}
 
 	startText := text(3)
-	if !strings.Contains(startText, `"task_code":"CORE-1"`) {
+	if !strings.Contains(startText, `"task_code":"INBOX-1"`) {
 		t.Fatalf("unexpected start output: %s", startText)
 	}
 
 	resumeText := text(4)
-	if !strings.Contains(resumeText, `"action":"resume"`) || !strings.Contains(resumeText, `"task_code":"CORE-1"`) || !strings.Contains(resumeText, `"previous_timer_closed":true`) {
+	if !strings.Contains(resumeText, `"action":"resume"`) || !strings.Contains(resumeText, `"task_code":"INBOX-1"`) || !strings.Contains(resumeText, `"previous_timer_closed":true`) {
 		t.Fatalf("unexpected resume output: %s", resumeText)
 	}
 
@@ -391,10 +391,10 @@ func TestMCPChecklistToolAndListRollup(t *testing.T) {
 
 	resps, errOut := runMCPBatch(t, deps,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Deploy release"}}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"add","code":"CORE-1","title":"Tag v0.7.0"}}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"add","code":"CORE-1","title":"Verify CI"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"add","code":"INBOX-1","title":"Tag v0.7.0"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"add","code":"INBOX-1","title":"Verify CI"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"toggle","item_id":1}}}`,
-		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"list","code":"CORE-1"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"list","code":"INBOX-1"}}}`,
 		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"t3_checklist","arguments":{"action":"delete","item_id":2}}}`,
 	)
@@ -451,9 +451,9 @@ func TestMCPRecurrenceAndAgendaTool(t *testing.T) {
 	resps, errOut := runMCPBatch(t, deps,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Weekly review","recurrence":"weekly","due":"today","estimate_minutes":30}}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Ad-hoc task"}}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_agenda","arguments":{"action":"plan","code":"CORE-2","target":"tomorrow"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_agenda","arguments":{"action":"plan","code":"INBOX-2","target":"tomorrow"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_agenda","arguments":{"action":"view","date":"today"}}}`,
-		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_update_task_status","arguments":{"code":"CORE-1","status":"done"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_update_task_status","arguments":{"code":"INBOX-1","status":"done"}}}`,
 		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{"status":"todo"}}}`,
 	)
 	if errOut != "" {
@@ -487,14 +487,14 @@ func TestMCPRecurrenceAndAgendaTool(t *testing.T) {
 		t.Fatalf("expected recurrence in create output: %s", unwrap(0))
 	}
 	if !strings.Contains(unwrap(2), `"due_date":"2026-12-16"`) {
-		t.Fatalf("expected CORE-2 planned for tomorrow: %s", unwrap(2))
+		t.Fatalf("expected INBOX-2 planned for tomorrow: %s", unwrap(2))
 	}
-	if !strings.Contains(unwrap(3), `"planned_minutes":30`) || !strings.Contains(unwrap(3), `"CORE-1"`) {
+	if !strings.Contains(unwrap(3), `"planned_minutes":30`) || !strings.Contains(unwrap(3), `"INBOX-1"`) {
 		t.Fatalf("unexpected agenda view: %s", unwrap(3))
 	}
 	todoTasks := unwrap(5)
-	if !strings.Contains(todoTasks, `"code":"CORE-3"`) || !strings.Contains(todoTasks, `"due_date":"2026-12-22"`) || !strings.Contains(todoTasks, `"recurrence":"weekly"`) {
-		t.Fatalf("expected spawned CORE-3 due 2026-12-22 in todo tasks, got: %s", todoTasks)
+	if !strings.Contains(todoTasks, `"code":"INBOX-3"`) || !strings.Contains(todoTasks, `"due_date":"2026-12-22"`) || !strings.Contains(todoTasks, `"recurrence":"weekly"`) {
+		t.Fatalf("expected spawned INBOX-3 due 2026-12-22 in todo tasks, got: %s", todoTasks)
 	}
 }
 
@@ -509,7 +509,7 @@ func TestMCPMoveTaskBetweenProjects(t *testing.T) {
 	resps, errOut := runMCPBatch(t, deps,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"First quick task"}}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Second quick task"}}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_move_task","arguments":{"codes":["CORE-1","CORE-2"],"project":"OPS","priority":"high"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_move_task","arguments":{"codes":["INBOX-1","INBOX-2"],"project":"OPS","priority":"high"}}}`,
 	)
 	if errOut != "" || len(resps) != 3 || resps[2].Error != nil {
 		t.Fatalf("unexpected batch move MCP outcome: errOut=%q resps=%+v", errOut, resps)

@@ -53,7 +53,7 @@ func (s *Server) registerTools() {
 				"properties": map[string]any{
 					"project": map[string]any{
 						"type":        "string",
-						"description": "Optional project key (e.g. CORE)",
+						"description": "Optional project key (e.g. INBOX)",
 					},
 					"status": map[string]any{
 						"type":        "string",
@@ -78,7 +78,7 @@ func (s *Server) registerTools() {
 		},
 		{
 			Name:        "t3_create_task",
-			Description: "Create a new task in a project (defaults to project CORE and status todo).",
+			Description: "Create a new task in a project (defaults to project INBOX and status todo).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -88,7 +88,7 @@ func (s *Server) registerTools() {
 					},
 					"project": map[string]any{
 						"type":        "string",
-						"description": "Project key (optional, defaults to CORE)",
+						"description": "Project key (optional, defaults to INBOX)",
 					},
 					"description": map[string]any{
 						"type":        "string",
@@ -129,13 +129,13 @@ func (s *Server) registerTools() {
 		},
 		{
 			Name:        "t3_update_task_status",
-			Description: "Update the status of a task identified by its code (e.g. CORE-1).",
+			Description: "Update the status of a task identified by its code (e.g. INBOX-1).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"code": map[string]any{
 						"type":        "string",
-						"description": "Task code (e.g. CORE-1)",
+						"description": "Task code (e.g. INBOX-1)",
 					},
 					"status": map[string]any{
 						"type":        "string",
