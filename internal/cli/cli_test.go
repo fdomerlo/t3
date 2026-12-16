@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fdomerlo/tui-task-traker/internal/cli"
+	"github.com/fdomerlo/tui-task-traker/internal/sync/git"
 	"github.com/fdomerlo/tui-task-traker/internal/tui"
 	"github.com/fdomerlo/tui-task-traker/internal/version"
 )
@@ -1265,5 +1267,114 @@ func TestCLIGoalSetStatusAndStatusJSON(t *testing.T) {
 	}
 	if !strings.Contains(statusJSON, `"break_due":true`) || !strings.Contains(statusJSON, `"daily_goal_minutes":60`) {
 		t.Fatalf("expected break_due and daily_goal_minutes in status json: %s", statusJSON)
+	}
+}
+
+func TestCLIGitSyncInitStatusPullPush(t *testing.T) {
+	remoteDir := filepath.Join(t.TempDir(), "remote.git")
+	if out, err := exec.Command("git", "init", "--bare", "-b", "main", remoteDir).CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v\n%s", err, string(out))
+	}
+
+	emptyHome := t.TempDir()
+	gitClient := git.NewClient(git.WithEnv([]string{
+		"HOME=" + emptyHome,
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_SYSTEM=/dev/null",
+	}))
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+
+	tmpA := t.TempDir()
+	dbA := filepath.Join(tmpA, "a.db")
+	optsA := cli.Options{
+		Clock:          func() time.Time { return now },
+		Location:       time.UTC,
+		SyncConfigPath: filepath.Join(tmpA, "sync-a.json"),
+		SyncViewsPath:  filepath.Join(tmpA, "views-a.json"),
+		SyncGitClient:  gitClient,
+	}
+
+	tmpB := t.TempDir()
+	dbB := filepath.Join(tmpB, "b.db")
+	optsB := cli.Options{
+		Clock:          func() time.Time { return now },
+		Location:       time.UTC,
+		SyncConfigPath: filepath.Join(tmpB, "sync-b.json"),
+		SyncViewsPath:  filepath.Join(tmpB, "views-b.json"),
+		SyncGitClient:  gitClient,
+	}
+
+	if _, err := execCLI(t, optsA, "--db", dbA, "add", "CLI synced task", "--due", "2026-12-20", "--recur", "weekly", "--label", "sync,cli"); err != nil {
+		t.Fatalf("add task on A: %v", err)
+	}
+	if _, err := execCLI(t, optsA, "--db", dbA, "checklist", "add", "CORE-1", "Confirm sync"); err != nil {
+		t.Fatalf("add checklist on A: %v", err)
+	}
+	if _, err := execCLI(t, optsA, "--db", dbA, "goal", "set", "--daily", "2h", "--break-every", "45m"); err != nil {
+		t.Fatalf("set goal on A: %v", err)
+	}
+
+	out, err := execCLI(t, optsA, "--db", dbA, "sync", "init", remoteDir, "--repo-dir", filepath.Join(tmpA, "repo-a"))
+	if err != nil {
+		t.Fatalf("sync init A: %v out=%q", err, out)
+	}
+	if !strings.Contains(out, "pushed") {
+		t.Fatalf("expected pushed in sync init output, got %q", out)
+	}
+
+	out, err = execCLI(t, optsA, "--db", dbA, "sync", "status", "--fetch", "--json")
+	if err != nil {
+		t.Fatalf("sync status --json A: %v", err)
+	}
+	var stPayload struct {
+		Configured bool   `json:"configured"`
+		Backend    string `json:"backend"`
+		Git        struct {
+			State string `json:"state"`
+		} `json:"git"`
+	}
+	if err := json.Unmarshal([]byte(out), &stPayload); err != nil {
+		t.Fatalf("parse sync status json: %v\n%s", err, out)
+	}
+	if !stPayload.Configured || stPayload.Backend != "git" || stPayload.Git.State != "synced" {
+		t.Fatalf("unexpected sync status json: %+v", stPayload)
+	}
+
+	// Device B initializes and receives CORE-1 (with recurrence, checklist) + focus settings.
+	out, err = execCLI(t, optsB, "--db", dbB, "sync", "init", remoteDir, "--repo-dir", filepath.Join(tmpB, "repo-b"))
+	if err != nil {
+		t.Fatalf("sync init B: %v out=%q", err, out)
+	}
+	if !strings.Contains(out, "cloned") {
+		t.Fatalf("expected cloned in B init output, got %q", out)
+	}
+
+	listB, err := execCLI(t, optsB, "--db", dbB, "list")
+	if err != nil || !strings.Contains(listB, "CLI synced task") || !strings.Contains(listB, "2026-12-20") {
+		t.Fatalf("expected synced task on B, got:\n%s err=%v", listB, err)
+	}
+	checkB, err := execCLI(t, optsB, "--db", dbB, "checklist", "list", "CORE-1")
+	if err != nil || !strings.Contains(checkB, "Confirm sync") {
+		t.Fatalf("expected synced checklist on B, got:\n%s err=%v", checkB, err)
+	}
+	goalB, err := execCLI(t, optsB, "--db", dbB, "goal", "--json")
+	if err != nil || !strings.Contains(goalB, `"daily_goal_minutes": 120`) || !strings.Contains(goalB, `"break_every_minutes": 45`) {
+		t.Fatalf("expected synced focus goals on B, got:\n%s err=%v", goalB, err)
+	}
+
+	// B adds CORE-2 and runs `t3 sync`, A runs `t3 sync pull`.
+	now = now.Add(5 * time.Minute)
+	if _, err := execCLI(t, optsB, "--db", dbB, "add", "From CLI B"); err != nil {
+		t.Fatalf("add on B: %v", err)
+	}
+	if out, err := execCLI(t, optsB, "--db", dbB, "sync", "--json"); err != nil || !strings.Contains(out, `"pushed": true`) {
+		t.Fatalf("t3 sync on B: out=%q err=%v", out, err)
+	}
+	if out, err := execCLI(t, optsA, "--db", dbA, "sync", "pull"); err != nil || !strings.Contains(out, "+1 tasks") {
+		t.Fatalf("t3 sync pull on A: out=%q err=%v", out, err)
+	}
+	listA, err := execCLI(t, optsA, "--db", dbA, "list")
+	if err != nil || !strings.Contains(listA, "From CLI B") {
+		t.Fatalf("expected From CLI B on A after pull, got:\n%s err=%v", listA, err)
 	}
 }

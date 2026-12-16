@@ -36,6 +36,7 @@ type Config struct {
 	LabelSvc         *service.LabelService
 	ChecklistSvc     *service.ChecklistService
 	TransferSvc      *service.TransferService
+	SyncSvc          *service.SyncService
 	PomodoroDuration time.Duration
 	BreakDuration    time.Duration
 	Clock            service.Clock

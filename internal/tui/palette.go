@@ -40,6 +40,11 @@ const (
 	paletteActionNewProject  = "new-project"
 	paletteActionSaveView    = "save-view"
 	paletteActionClearFilter = "clear-filters"
+	paletteActionSyncNow     = "sync-now"
+	paletteActionSyncPull    = "sync-pull"
+	paletteActionSyncPush    = "sync-push"
+	paletteActionSyncStatus  = "sync-status"
+	paletteActionSyncInit    = "sync-init"
 	paletteActionView        = "saved-view"
 	paletteActionGotoTask     = "goto-task"
 	paletteActionGotoProject  = "goto-project"
@@ -107,6 +112,11 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Metas de foco y pausas", Hint: "O", Action: paletteActionGoals},
 		{Title: "Nuevo ciclo", Hint: "C", Action: paletteActionNewCycle},
 		{Title: "Nuevo proyecto", Hint: "N", Action: paletteActionNewProject},
+		{Title: "Sync: Sincronizar ahora (pull + push)", Hint: "S", Action: paletteActionSyncNow},
+		{Title: "Sync: Pull desde remoto", Hint: "pull", Action: paletteActionSyncPull},
+		{Title: "Sync: Push hacia remoto", Hint: "push", Action: paletteActionSyncPush},
+		{Title: "Sync: Ver estado", Hint: "status", Action: paletteActionSyncStatus},
+		{Title: "Sync: Configurar repositorio Git", Hint: "init", Action: paletteActionSyncInit},
 		{Title: "Guardar vista actual", Hint: "saved", Action: paletteActionSaveView},
 		{Title: "Limpiar filtros", Hint: "esc", Action: paletteActionClearFilter},
 	}...)
@@ -314,6 +324,25 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		return m, nil
 	case paletteActionClearFilter:
 		m.clearFilters()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionSyncNow:
+		return m.triggerSyncNow()
+	case paletteActionSyncPull:
+		return m.triggerSyncPull()
+	case paletteActionSyncPush:
+		return m.triggerSyncPush()
+	case paletteActionSyncStatus:
+		if m.syncSvc == nil {
+			m.setFeedback("Sync no disponible", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.setFeedback("Consultando estado de sync...", false)
+		m.syncWidgets()
+		return m, m.syncStatusCmd(true, true)
+	case paletteActionSyncInit:
+		m.startSyncInitForm()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionSaveView:

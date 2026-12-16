@@ -75,10 +75,23 @@ type ChecklistRepository interface {
 	ToggleChecklistItem(ctx context.Context, id int64) (ChecklistItem, error)
 	UpdateChecklistItem(ctx context.Context, id int64, title string, done bool) (ChecklistItem, error)
 	DeleteChecklistItem(ctx context.Context, id int64) error
+	ReplaceTaskChecklist(ctx context.Context, taskID int64, items []ChecklistItem) error
 	ChecklistProgressForTasks(ctx context.Context, taskIDs []int64) (map[int64]ChecklistProgress, error)
 }
 
 type FocusGoalRepository interface {
 	GetFocusSettings(ctx context.Context) (FocusSettings, error)
 	SaveFocusSettings(ctx context.Context, settings FocusSettings) (FocusSettings, error)
+}
+
+type SyncRepository interface {
+	GetTaskBySyncID(ctx context.Context, syncID string) (Task, error)
+	GetCycleBySyncID(ctx context.Context, syncID string) (Cycle, error)
+	GetTimeEntryBySyncID(ctx context.Context, syncID string) (TimeEntry, error)
+	UpsertTaskBySyncID(ctx context.Context, task Task) (Task, error)
+	UpsertCycleBySyncID(ctx context.Context, cycle Cycle) (Cycle, error)
+	UpsertTimeEntryBySyncID(ctx context.Context, entry TimeEntry) (TimeEntry, error)
+	ListTombstones(ctx context.Context) ([]Tombstone, error)
+	RecordTombstone(ctx context.Context, tombstone Tombstone) error
+	ApplyTombstone(ctx context.Context, tombstone Tombstone) error
 }

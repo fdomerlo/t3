@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,8 @@ import (
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
 	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
+	"github.com/fdomerlo/tui-task-traker/internal/sync/config"
+	"github.com/fdomerlo/tui-task-traker/internal/sync/git"
 )
 
 type testTUIEnv struct {
@@ -2591,4 +2594,228 @@ func TestTUITaskOrderingAndDetailMouseInteraction(t *testing.T) {
 	if m.mode != modeEditEntry {
 		t.Fatalf("expected modeEditEntry on double-click of time entry, got %v", m.mode)
 	}
+}
+
+func TestTUISyncInitRunAndErrorHandling(t *testing.T) {
+	ctx := context.Background()
+	remoteDir := filepath.Join(t.TempDir(), "remote.git")
+	if out, err := exec.Command("git", "init", "--bare", "-b", "main", remoteDir).CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v\n%s", err, string(out))
+	}
+
+	emptyHome := t.TempDir()
+	gitClient := git.NewClient(git.WithEnv([]string{
+		"HOME=" + emptyHome,
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_SYSTEM=/dev/null",
+	}))
+	start := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return start }
+
+	// Seed remote repo from Device A with checklist, recurrence, and focus goals.
+	storeA, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open storeA: %v", err)
+	}
+	t.Cleanup(func() { _ = storeA.Close() })
+	taskA := service.NewTaskService(storeA, storeA, storeA, service.WithTaskClock(clock), service.WithCycleRepository(storeA), service.WithLabelRepository(storeA), service.WithTaskChecklistRepository(storeA))
+	checkA := service.NewChecklistService(storeA, storeA, service.WithChecklistClock(clock))
+	seeded, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "CORE", Title: "Remote seed task", Recurrence: "daily"})
+	if err != nil {
+		t.Fatalf("seed task on A: %v", err)
+	}
+	if _, err := checkA.Add(ctx, seeded.Code, "Verify remote checklist"); err != nil {
+		t.Fatalf("seed checklist on A: %v", err)
+	}
+	if _, err := storeA.SaveFocusSettings(ctx, domain.FocusSettings{DailyGoalMinutes: 90, BreakEveryMinutes: 30, UpdatedAt: start}); err != nil {
+		t.Fatalf("seed goals on A: %v", err)
+	}
+	snapA := service.NewSyncSnapshotStore(storeA, storeA, storeA, storeA, storeA, storeA, clock,
+		service.WithSyncSnapshotChecklists(storeA),
+		service.WithSyncSnapshotGoals(storeA),
+	)
+	syncA := service.NewSyncService(
+		snapA,
+		service.WithSyncGitClient(gitClient),
+		service.WithSyncConfigPath(filepath.Join(t.TempDir(), "sync-a.json")),
+		service.WithSyncViewsPath(filepath.Join(t.TempDir(), "views-a.json")),
+		service.WithSyncClock(clock),
+	)
+	if _, err := syncA.Init(ctx, service.InitSyncInput{
+		Backend:  config.BackendGit,
+		Remote:   remoteDir,
+		Branch:   "main",
+		LocalDir: filepath.Join(t.TempDir(), "repo-a"),
+	}); err != nil {
+		t.Fatalf("init A: %v", err)
+	}
+
+	// Setup TUI Model on Device B without sync.json yet.
+	storeB, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open storeB: %v", err)
+	}
+	t.Cleanup(func() { _ = storeB.Close() })
+	taskB := service.NewTaskService(storeB, storeB, storeB, service.WithTaskClock(clock), service.WithCycleRepository(storeB), service.WithLabelRepository(storeB), service.WithTaskChecklistRepository(storeB))
+	timerB := service.NewTimerService(storeB, storeB, service.WithTimerClock(clock))
+	projectB := service.NewProjectService(storeB, service.WithProjectClock(clock))
+	cycleB := service.NewCycleService(storeB, storeB, service.WithCycleClock(clock))
+	reportB := service.NewReportService(storeB, service.WithReportClock(clock), service.WithReportLocation(time.UTC))
+	labelB := service.NewLabelService(storeB)
+	checkB := service.NewChecklistService(storeB, storeB, service.WithChecklistClock(clock))
+	agendaB := service.NewAgendaService(storeB, storeB, storeB, storeB, service.WithAgendaClock(clock), service.WithAgendaLocation(time.UTC))
+	goalB := service.NewGoalService(storeB, reportB, service.WithGoalClock(clock), service.WithGoalLocation(time.UTC))
+	reviewB := service.NewReviewService(reportB, storeB, storeB, storeB, service.WithReviewClock(clock), service.WithReviewLocation(time.UTC))
+	snapB := service.NewSyncSnapshotStore(storeB, storeB, storeB, storeB, storeB, storeB, clock,
+		service.WithSyncSnapshotChecklists(storeB),
+		service.WithSyncSnapshotGoals(storeB),
+	)
+	tmpB := t.TempDir()
+	t.Setenv(config.EnvXDGData, tmpB)
+	syncB := service.NewSyncService(
+		snapB,
+		service.WithSyncGitClient(gitClient),
+		service.WithSyncConfigPath(filepath.Join(tmpB, "sync-b.json")),
+		service.WithSyncViewsPath(filepath.Join(tmpB, "views-b.json")),
+		service.WithSyncInProcessDB(true),
+		service.WithSyncClock(clock),
+	)
+
+	m := NewModel(ctx, Config{
+		TaskSvc:       taskB,
+		TimerSvc:      timerB,
+		ProjectSvc:    projectB,
+		CycleSvc:      cycleB,
+		ReportSvc:     reportB,
+		ReviewSvc:     reviewB,
+		AgendaSvc:     agendaB,
+		GoalSvc:       goalB,
+		LabelSvc:      labelB,
+		ChecklistSvc:  checkB,
+		SyncSvc:       syncB,
+		Clock:         clock,
+		Location:      time.UTC,
+		ViewStore:     newMemoryViewStore(nil),
+		IdleThreshold: 8 * time.Hour,
+	}, withDisableAutoTick())
+	nxt, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 28})
+	m = runModelCmd(t, nxt.(Model), nxt.(Model).RefreshCmd())
+
+	// 1. Top bar exposes the [S Sync] button; pressing 'S' or clicking it opens modeSyncMenu,
+	// and selecting "Configurar repositorio Git" opens modeSyncInit (which ignores stray mouse clicks).
+	syncBtnHit, hasSyncBtn := findHeaderHitByKind(m, headerTargetSync)
+	if !hasSyncBtn {
+		t.Fatalf("expected [S Sync] button in top header bar, view:\n%s", m.View())
+	}
+	nxt, _ = m.Update(tea.MouseMsg{X: syncBtnHit.startX + 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.mode != modeSyncMenu {
+		t.Fatalf("expected modeSyncMenu after clicking [S Sync], got %v", m.mode)
+	}
+	if !strings.Contains(m.View(), "Sincronización") || !strings.Contains(m.View(), "Configurar repositorio Git") {
+		t.Fatalf("expected sync submenu modal rendered, got:\n%s", m.View())
+	}
+	// Clicking [S Sync] again toggles the submenu closed; pressing 'S' opens it again.
+	nxt, _ = m.Update(tea.MouseMsg{X: syncBtnHit.startX + 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.mode != modeNormal {
+		t.Fatalf("expected modeNormal when toggling [S Sync] off, got %v", m.mode)
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'S')
+	if m.mode != modeSyncMenu {
+		t.Fatalf("expected modeSyncMenu after 'S', got %v", m.mode)
+	}
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeSyncInit {
+		t.Fatalf("expected modeSyncInit after confirming Configurar in submenu, got %v", m.mode)
+	}
+	if !strings.Contains(m.View(), "Configurar Sync (Git)") {
+		t.Fatalf("expected sync init modal rendered, got:\n%s", m.View())
+	}
+	nxt, _ = m.Update(tea.MouseMsg{X: 10, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.mode != modeSyncInit {
+		t.Fatalf("expected mouse click ignored while in modeSyncInit, got %v", m.mode)
+	}
+
+	// 2. Submit remote URL -> clones remote, loads tasks/checklist/recurrence/goals, and updates header & footer badges.
+	m = sendRunesAndExec(t, m, remoteDir)
+	m, cmd := sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeNormal || !m.syncBusy {
+		t.Fatalf("expected modeNormal with syncBusy=true after submit, mode=%v busy=%v", m.mode, m.syncBusy)
+	}
+	m = runModelCmd(t, m, cmd)
+	if m.syncBusy || m.feedbackIsErr {
+		t.Fatalf("expected sync init success, busy=%v feedback=%q err=%v", m.syncBusy, m.feedback, m.feedbackIsErr)
+	}
+	if len(m.allTasks) != 1 || m.allTasks[0].Title != "Remote seed task" || m.allTasks[0].Recurrence != "daily" || m.allTasks[0].Checklist.Total != 1 {
+		t.Fatalf("expected remote task with recurrence & checklist loaded into TUI, got %+v", m.allTasks)
+	}
+	if m.focusProgress.Settings.DailyGoalMinutes != 90 {
+		t.Fatalf("expected synced daily focus goal 90m loaded into TUI, got %+v", m.focusProgress.Settings)
+	}
+	viewStr := m.View()
+	if !strings.Contains(viewStr, "sync: ok") || !strings.Contains(viewStr, "S Sync ✓") {
+		t.Fatalf("expected sync: ok footer badge and S Sync ✓ header button, got:\n%s", viewStr)
+	}
+
+	// 3. Device A adds another task and pushes; clicking [S Sync] and clicking item 0 ("Sincronizar ahora") pulls it.
+	start = start.Add(5 * time.Minute)
+	if _, err := taskA.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "CORE", Title: "Second remote task"}); err != nil {
+		t.Fatalf("create second task on A: %v", err)
+	}
+	if _, err := syncA.Push(ctx, service.SyncOptions{}); err != nil {
+		t.Fatalf("push second task from A: %v", err)
+	}
+
+	syncBtnHit, hasSyncBtn = findHeaderHitByKind(m, headerTargetSync)
+	if !hasSyncBtn {
+		t.Fatalf("expected [S Sync ✓] hit target in header")
+	}
+	nxt, _ = m.Update(tea.MouseMsg{X: syncBtnHit.startX + 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.mode != modeSyncMenu {
+		t.Fatalf("expected modeSyncMenu on click, got %v", m.mode)
+	}
+	firstItemY := m.syncMenuFirstItemY()
+	nxt, cmd = m.Update(tea.MouseMsg{X: 8, Y: firstItemY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, nxt.(Model), cmd)
+	if len(m.allTasks) != 2 {
+		t.Fatalf("expected 2 tasks in TUI after clicking Sincronizar ahora in submenu, got %+v", m.allTasks)
+	}
+
+	// 4. Ctrl+K palette sync still executes directly, and 80-column header keeps [S Sync] visible.
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	m = sendRunesAndExec(t, m, "Sincronizar ahora")
+	if len(m.paletteItems) == 0 || m.paletteItems[0].Action != paletteActionSyncNow {
+		t.Fatalf("expected Sync: Sincronizar ahora in palette, got %+v", m.paletteItems)
+	}
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if m.mode != modeNormal || m.feedbackIsErr {
+		t.Fatalf("expected palette sync to succeed, mode=%v feedback=%q err=%v", m.mode, m.feedback, m.feedbackIsErr)
+	}
+
+	narrowM := m
+	narrowM.width = 80
+	if _, ok := findHeaderHitByKind(narrowM, headerTargetSync); !ok {
+		t.Fatalf("expected [S Sync] button to stay visible on 80-column terminal, header:\n%s", narrowM.renderHeader(80))
+	}
+
+	// 5. Unreachable remote error sets feedbackIsErr without crashing or losing focus.
+	nextModel, _ := m.Update(syncDoneMsg{err: git.ErrRemoteUnreachable})
+	errM := nextModel.(Model)
+	if errM.syncBusy || !errM.feedbackIsErr || !strings.Contains(errM.feedback, "Sync error") || errM.mode != modeNormal {
+		t.Fatalf("unexpected error handling state: busy=%v isErr=%v feedback=%q mode=%v", errM.syncBusy, errM.feedbackIsErr, errM.feedback, errM.mode)
+	}
+}
+
+func findHeaderHitByKind(m Model, kind headerTargetKind) (headerHit, bool) {
+	_, hits := m.buildHeader(m.effectiveWidth())
+	for _, h := range hits {
+		if h.kind == kind {
+			return h, true
+		}
+	}
+	return headerHit{}, false
 }

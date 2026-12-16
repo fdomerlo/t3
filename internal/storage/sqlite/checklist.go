@@ -71,6 +71,9 @@ func (s *Store) AddChecklistItem(ctx context.Context, item domain.ChecklistItem)
 	if err != nil {
 		return domain.ChecklistItem{}, fmt.Errorf("read checklist item id: %w", err)
 	}
+	if err := bumpTaskUpdatedAtTx(ctx, tx, item.TaskID, createdAt); err != nil {
+		return domain.ChecklistItem{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return domain.ChecklistItem{}, fmt.Errorf("commit add checklist item: %w", err)
 	}
@@ -129,20 +132,33 @@ func (s *Store) ToggleChecklistItem(ctx context.Context, id int64) (domain.Check
 	if id <= 0 {
 		return domain.ChecklistItem{}, domain.ErrChecklistItemNotFound
 	}
-	res, err := s.db.ExecContext(
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.ChecklistItem{}, fmt.Errorf("begin toggle checklist item tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var taskID int64
+	err = tx.QueryRowContext(ctx, `SELECT task_id FROM task_checklists WHERE id = ?`, id).Scan(&taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ChecklistItem{}, domain.ErrChecklistItemNotFound
+	}
+	if err != nil {
+		return domain.ChecklistItem{}, fmt.Errorf("lookup checklist item for toggle: %w", err)
+	}
+
+	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE task_checklists SET done = CASE WHEN done = 0 THEN 1 ELSE 0 END WHERE id = ?`,
 		id,
-	)
-	if err != nil {
+	); err != nil {
 		return domain.ChecklistItem{}, fmt.Errorf("toggle checklist item: %w", err)
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return domain.ChecklistItem{}, fmt.Errorf("read toggled checklist rows: %w", err)
+	if err := bumpTaskUpdatedAtTx(ctx, tx, taskID, time.Now().UTC()); err != nil {
+		return domain.ChecklistItem{}, err
 	}
-	if affected == 0 {
-		return domain.ChecklistItem{}, domain.ErrChecklistItemNotFound
+	if err := tx.Commit(); err != nil {
+		return domain.ChecklistItem{}, fmt.Errorf("commit toggle checklist item: %w", err)
 	}
 	return s.GetChecklistItemByID(ctx, id)
 }
@@ -159,22 +175,36 @@ func (s *Store) UpdateChecklistItem(ctx context.Context, id int64, title string,
 	if done {
 		doneVal = 1
 	}
-	res, err := s.db.ExecContext(
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.ChecklistItem{}, fmt.Errorf("begin update checklist item tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var taskID int64
+	err = tx.QueryRowContext(ctx, `SELECT task_id FROM task_checklists WHERE id = ?`, id).Scan(&taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ChecklistItem{}, domain.ErrChecklistItemNotFound
+	}
+	if err != nil {
+		return domain.ChecklistItem{}, fmt.Errorf("lookup checklist item for update: %w", err)
+	}
+
+	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE task_checklists SET title = ?, done = ? WHERE id = ?`,
 		title,
 		doneVal,
 		id,
-	)
-	if err != nil {
+	); err != nil {
 		return domain.ChecklistItem{}, fmt.Errorf("update checklist item: %w", err)
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return domain.ChecklistItem{}, fmt.Errorf("read updated checklist rows: %w", err)
+	if err := bumpTaskUpdatedAtTx(ctx, tx, taskID, time.Now().UTC()); err != nil {
+		return domain.ChecklistItem{}, err
 	}
-	if affected == 0 {
-		return domain.ChecklistItem{}, domain.ErrChecklistItemNotFound
+	if err := tx.Commit(); err != nil {
+		return domain.ChecklistItem{}, fmt.Errorf("commit update checklist item: %w", err)
 	}
 	return s.GetChecklistItemByID(ctx, id)
 }
@@ -183,16 +213,113 @@ func (s *Store) DeleteChecklistItem(ctx context.Context, id int64) error {
 	if id <= 0 {
 		return domain.ErrChecklistItemNotFound
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM task_checklists WHERE id = ?`, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return fmt.Errorf("begin delete checklist item tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var taskID int64
+	err = tx.QueryRowContext(ctx, `SELECT task_id FROM task_checklists WHERE id = ?`, id).Scan(&taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ErrChecklistItemNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lookup checklist item for delete: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM task_checklists WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("delete checklist item: %w", err)
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read deleted checklist rows: %w", err)
+	if err := bumpTaskUpdatedAtTx(ctx, tx, taskID, time.Now().UTC()); err != nil {
+		return err
 	}
-	if affected == 0 {
-		return domain.ErrChecklistItemNotFound
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete checklist item: %w", err)
+	}
+	return nil
+}
+
+// ReplaceTaskChecklist replaces all checklist items for taskID inside one transaction
+// without modifying tasks.updated_at (used by sync imports to preserve LWW timestamps).
+func (s *Store) ReplaceTaskChecklist(ctx context.Context, taskID int64, items []domain.ChecklistItem) error {
+	if taskID <= 0 {
+		return domain.ErrTaskNotFound
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin replace task checklist tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var taskExists int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE id = ?`, taskID).Scan(&taskExists); err != nil {
+		return fmt.Errorf("check task for replace checklist: %w", err)
+	}
+	if taskExists == 0 {
+		return domain.ErrTaskNotFound
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM task_checklists WHERE task_id = ?`, taskID); err != nil {
+		return fmt.Errorf("clear task checklist: %w", err)
+	}
+
+	now := time.Now().UTC()
+	for i, item := range items {
+		title := strings.TrimSpace(item.Title)
+		if title == "" {
+			continue
+		}
+		pos := item.Position
+		if pos <= 0 {
+			pos = i + 1
+		}
+		createdAt := item.CreatedAt
+		if createdAt.IsZero() {
+			createdAt = now
+		} else {
+			createdAt = createdAt.UTC()
+		}
+		doneVal := 0
+		if item.Done {
+			doneVal = 1
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO task_checklists (task_id, title, done, position, created_at) VALUES (?, ?, ?, ?, ?)`,
+			taskID,
+			title,
+			doneVal,
+			pos,
+			formatTime(createdAt),
+		); err != nil {
+			return fmt.Errorf("insert replaced checklist item %d: %w", i, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit replace task checklist: %w", err)
+	}
+	return nil
+}
+
+func bumpTaskUpdatedAtTx(ctx context.Context, tx *sql.Tx, taskID int64, candidate time.Time) error {
+	var curStr string
+	if err := tx.QueryRowContext(ctx, `SELECT updated_at FROM tasks WHERE id = ?`, taskID).Scan(&curStr); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("read task updated_at for checklist bump: %w", err)
+	}
+	bumped := candidate.UTC()
+	if bumped.IsZero() {
+		bumped = time.Now().UTC()
+	}
+	if cur, err := parseTime(curStr); err == nil && !bumped.After(cur) {
+		bumped = cur.Add(time.Millisecond)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET updated_at = ? WHERE id = ?`, formatTime(bumped), taskID); err != nil {
+		return fmt.Errorf("bump task updated_at: %w", err)
 	}
 	return nil
 }

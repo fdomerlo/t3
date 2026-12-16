@@ -1,0 +1,303 @@
+package sqlite_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
+)
+
+func TestMigration008BackfillsExistingV081Rows(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "v081.db")
+
+	// Simulate an existing v0.8.1 database (migrations 001-007 applied, pre-populated rows).
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
+	}
+	pre008Schema := `
+CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+INSERT INTO schema_migrations VALUES ('001_init.sql', '2026-12-14T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('002_cycles_and_indexes.sql', '2026-12-14T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('003_task_due_dates.sql', '2026-12-14T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('004_labels.sql', '2026-12-14T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('005_task_checklists.sql', '2026-12-15T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('006_task_recurrence.sql', '2026-12-15T00:00:00Z');
+INSERT INTO schema_migrations VALUES ('007_focus_goals.sql', '2026-12-15T00:00:00Z');
+
+CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE cycles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, cycle_id INTEGER NULL,
+    code TEXT NOT NULL UNIQUE, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo', priority INTEGER NOT NULL DEFAULT 0,
+    estimate_minutes INTEGER NOT NULL DEFAULT 0, due_date TEXT NULL, recurrence TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT NULL
+);
+CREATE TABLE time_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, started_at TEXT NOT NULL, ended_at TEXT NULL, note TEXT NOT NULL DEFAULT '');
+CREATE TABLE labels (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+CREATE TABLE task_labels (task_id INTEGER NOT NULL, label_id INTEGER NOT NULL, PRIMARY KEY (task_id, label_id));
+CREATE TABLE task_checklists (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE focus_settings (id INTEGER PRIMARY KEY CHECK (id = 1), daily_goal_minutes INTEGER NOT NULL DEFAULT 0, weekly_goal_minutes INTEGER NOT NULL DEFAULT 0, break_every_minutes INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+
+INSERT INTO projects (id, key, name, created_at) VALUES (1, 'CORE', 'Default', '2026-12-14T08:00:00Z');
+INSERT INTO cycles (id, name, start_date, end_date, status) VALUES (1, 'Sprint 1', '2026-12-01', '2026-12-14', 'active');
+INSERT INTO tasks (id, project_id, cycle_id, code, title, status, recurrence, created_at, updated_at)
+VALUES (1, 1, 1, 'CORE-1', 'Legacy v081 task', 'todo', 'weekly', '2026-12-14T08:00:00Z', '2026-12-14T08:00:00Z');
+INSERT INTO task_checklists (id, task_id, title, done, position, created_at)
+VALUES (1, 1, 'Step 1', 1, 1, '2026-12-14T08:05:00Z');
+INSERT INTO time_entries (id, task_id, started_at, ended_at, note)
+VALUES (1, 1, '2026-12-14T08:00:00Z', '2026-12-14T08:30:00Z', 'legacy work');
+INSERT INTO focus_settings (id, daily_goal_minutes, weekly_goal_minutes, break_every_minutes, updated_at)
+VALUES (1, 180, 900, 50, '2026-12-15T10:00:00Z');
+`
+	if _, err := rawDB.ExecContext(ctx, pre008Schema); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("seed v081 db: %v", err)
+	}
+	_ = rawDB.Close()
+
+	store, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open migrated store: %v", err)
+	}
+	defer store.Close()
+
+	cycle, err := store.GetCycleByID(ctx, 1)
+	if err != nil || cycle.SyncID == "" {
+		t.Fatalf("expected backfilled cycle sync_id, got %+v err=%v", cycle, err)
+	}
+	task, err := store.GetTaskByCode(ctx, "CORE-1")
+	if err != nil || task.SyncID == "" || task.Recurrence != "weekly" || task.Checklist.Total != 1 || task.Checklist.Done != 1 {
+		t.Fatalf("expected backfilled task sync_id with recurrence & checklist, got %+v err=%v", task, err)
+	}
+	bySync, err := store.GetTaskBySyncID(ctx, task.SyncID)
+	if err != nil || bySync.Recurrence != "weekly" || bySync.Checklist.Total != 1 || bySync.Checklist.Done != 1 {
+		t.Fatalf("expected GetTaskBySyncID to preserve recurrence & checklist, got %+v err=%v", bySync, err)
+	}
+	entries, err := store.ListTimeEntriesByTask(ctx, task.ID)
+	if err != nil || len(entries) != 1 || entries[0].SyncID == "" {
+		t.Fatalf("expected backfilled time entry sync_id, got %+v err=%v", entries, err)
+	}
+	goals, err := store.GetFocusSettings(ctx)
+	if err != nil || goals.DailyGoalMinutes != 180 || goals.BreakEveryMinutes != 50 {
+		t.Fatalf("expected focus settings preserved, got %+v err=%v", goals, err)
+	}
+}
+
+func TestSyncRepositoryUpsertUniquenessAndTombstones(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	proj, err := store.GetProjectByKey(ctx, "CORE")
+	if err != nil {
+		t.Fatalf("get CORE: %v", err)
+	}
+
+	cycleSyncID := domain.NewSyncID()
+	cycle, err := store.UpsertCycleBySyncID(ctx, domain.Cycle{
+		SyncID:    cycleSyncID,
+		Name:      "Sprint Sync",
+		StartDate: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC),
+		Status:    domain.CycleStatusActive,
+	})
+	if err != nil {
+		t.Fatalf("upsert cycle insert: %v", err)
+	}
+	cycle.Name = "Sprint Sync Renamed"
+	updatedCycle, err := store.UpsertCycleBySyncID(ctx, cycle)
+	if err != nil || updatedCycle.ID != cycle.ID || updatedCycle.Name != "Sprint Sync Renamed" {
+		t.Fatalf("upsert cycle update: got %+v err=%v", updatedCycle, err)
+	}
+
+	taskSyncID := domain.NewSyncID()
+	due := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	task, err := store.UpsertTaskBySyncID(ctx, domain.Task{
+		SyncID:          taskSyncID,
+		ProjectID:       proj.ID,
+		CycleID:         &cycle.ID,
+		Title:           "Synced task",
+		Description:     "First version",
+		Status:          domain.StatusTodo,
+		Priority:        domain.PriorityHigh,
+		EstimateMinutes: 45,
+		DueDate:         &due,
+	})
+	if err != nil || task.Code != "CORE-1" || task.SyncID != taskSyncID {
+		t.Fatalf("upsert task insert: got %+v err=%v", task, err)
+	}
+	if err := store.SetTaskLabels(ctx, task.ID, []string{"sync", "backend"}); err != nil {
+		t.Fatalf("set labels: %v", err)
+	}
+
+	task.Title = "Synced task v2"
+	task.Status = domain.StatusInProgress
+	updatedTask, err := store.UpsertTaskBySyncID(ctx, task)
+	if err != nil || updatedTask.ID != task.ID || updatedTask.Title != "Synced task v2" || len(updatedTask.Labels) != 2 {
+		t.Fatalf("upsert task update: got %+v err=%v", updatedTask, err)
+	}
+
+	// Duplicate code with different sync_id is rejected by unique constraint.
+	if _, err := store.UpsertTaskBySyncID(ctx, domain.Task{
+		SyncID:    domain.NewSyncID(),
+		ProjectID: proj.ID,
+		Code:      "CORE-1",
+		Title:     "Colliding code",
+		Status:    domain.StatusTodo,
+		Priority:  domain.PriorityNone,
+	}); !errors.Is(err, domain.ErrDuplicateKey) {
+		t.Fatalf("expected ErrDuplicateKey on colliding code, got %v", err)
+	}
+
+	entrySyncID := domain.NewSyncID()
+	start := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	end := start.Add(20 * time.Minute)
+	entry, err := store.UpsertTimeEntryBySyncID(ctx, domain.TimeEntry{
+		SyncID:    entrySyncID,
+		DeviceID:  "laptop-1",
+		TaskID:    task.ID,
+		StartedAt: start,
+		EndedAt:   &end,
+		Note:      "first pass",
+	})
+	if err != nil || entry.DeviceID != "laptop-1" {
+		t.Fatalf("upsert time entry insert: got %+v err=%v", entry, err)
+	}
+
+	// Deleting entities records tombstones automatically.
+	if err := store.DeleteTimeEntry(ctx, entry.ID); err != nil {
+		t.Fatalf("delete time entry: %v", err)
+	}
+	if err := store.DeleteTask(ctx, task.ID); err != nil {
+		t.Fatalf("delete task: %v", err)
+	}
+	if err := store.DeleteCycle(ctx, cycle.ID); err != nil {
+		t.Fatalf("delete cycle: %v", err)
+	}
+	if err := store.DeleteLabel(ctx, "sync"); err != nil {
+		t.Fatalf("delete label: %v", err)
+	}
+
+	tombstones, err := store.ListTombstones(ctx)
+	if err != nil {
+		t.Fatalf("list tombstones: %v", err)
+	}
+	if len(tombstones) != 4 {
+		t.Fatalf("expected 4 tombstones (cycle, label, task, time_entry), got %d: %+v", len(tombstones), tombstones)
+	}
+
+	// Recording an older tombstone must not overwrite a newer deleted_at.
+	older := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := store.RecordTombstone(ctx, domain.Tombstone{
+		EntityType: domain.SyncEntityTask,
+		SyncID:     taskSyncID,
+		DeletedAt:  older,
+		DeviceID:   "old-device",
+	}); err != nil {
+		t.Fatalf("record older tombstone: %v", err)
+	}
+	tombstonesAfter, err := store.ListTombstones(ctx)
+	if err != nil {
+		t.Fatalf("list tombstones after: %v", err)
+	}
+	for _, ts := range tombstonesAfter {
+		if ts.EntityType == domain.SyncEntityTask && ts.SyncID == taskSyncID && ts.DeletedAt.Equal(older) {
+			t.Fatalf("older tombstone should not overwrite newer deletion timestamp")
+		}
+	}
+}
+
+func TestChecklistMutationsBumpTaskUpdatedAtAndReplacePreservesIt(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	proj, err := store.GetProjectByKey(ctx, "CORE")
+	if err != nil {
+		t.Fatalf("get CORE: %v", err)
+	}
+	baseTime := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	task, err := store.UpsertTaskBySyncID(ctx, domain.Task{
+		SyncID:     domain.NewSyncID(),
+		ProjectID:  proj.ID,
+		Title:      "Checklist sync task",
+		Status:     domain.StatusTodo,
+		Recurrence: "daily",
+		CreatedAt:  baseTime,
+		UpdatedAt:  baseTime,
+	})
+	if err != nil {
+		t.Fatalf("upsert task: %v", err)
+	}
+	if task.Recurrence != "daily" {
+		t.Fatalf("expected recurrence preserved in UpsertTaskBySyncID, got %q", task.Recurrence)
+	}
+
+	item, err := store.AddChecklistItem(ctx, domain.ChecklistItem{
+		TaskID:    task.ID,
+		Title:     "Step A",
+		CreatedAt: baseTime.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("add checklist: %v", err)
+	}
+	afterAdd, _ := store.GetTaskByID(ctx, task.ID)
+	if !afterAdd.UpdatedAt.After(task.UpdatedAt) {
+		t.Fatalf("expected AddChecklistItem to bump task updated_at: before=%v after=%v", task.UpdatedAt, afterAdd.UpdatedAt)
+	}
+
+	if _, err := store.ToggleChecklistItem(ctx, item.ID); err != nil {
+		t.Fatalf("toggle checklist: %v", err)
+	}
+	afterToggle, _ := store.GetTaskByID(ctx, task.ID)
+	if !afterToggle.UpdatedAt.After(afterAdd.UpdatedAt) {
+		t.Fatalf("expected ToggleChecklistItem to bump task updated_at: before=%v after=%v", afterAdd.UpdatedAt, afterToggle.UpdatedAt)
+	}
+
+	if _, err := store.UpdateChecklistItem(ctx, item.ID, "Step A renamed", true); err != nil {
+		t.Fatalf("update checklist: %v", err)
+	}
+	afterUpdate, _ := store.GetTaskByID(ctx, task.ID)
+	if !afterUpdate.UpdatedAt.After(afterToggle.UpdatedAt) {
+		t.Fatalf("expected UpdateChecklistItem to bump task updated_at: before=%v after=%v", afterToggle.UpdatedAt, afterUpdate.UpdatedAt)
+	}
+
+	if err := store.DeleteChecklistItem(ctx, item.ID); err != nil {
+		t.Fatalf("delete checklist: %v", err)
+	}
+	afterDelete, _ := store.GetTaskByID(ctx, task.ID)
+	if !afterDelete.UpdatedAt.After(afterUpdate.UpdatedAt) {
+		t.Fatalf("expected DeleteChecklistItem to bump task updated_at: before=%v after=%v", afterUpdate.UpdatedAt, afterDelete.UpdatedAt)
+	}
+
+	// ReplaceTaskChecklist must replace items without touching tasks.updated_at.
+	if err := store.ReplaceTaskChecklist(ctx, task.ID, []domain.ChecklistItem{
+		{Title: "Imported 1", Done: true, Position: 1, CreatedAt: baseTime},
+		{Title: "Imported 2", Done: false, Position: 2, CreatedAt: baseTime.Add(time.Second)},
+	}); err != nil {
+		t.Fatalf("replace checklist: %v", err)
+	}
+	afterReplace, _ := store.GetTaskByID(ctx, task.ID)
+	if !afterReplace.UpdatedAt.Equal(afterDelete.UpdatedAt) {
+		t.Fatalf("expected ReplaceTaskChecklist to preserve task updated_at: want=%v got=%v", afterDelete.UpdatedAt, afterReplace.UpdatedAt)
+	}
+	if afterReplace.Checklist.Total != 2 || afterReplace.Checklist.Done != 1 {
+		t.Fatalf("unexpected checklist progress after replace: %+v", afterReplace.Checklist)
+	}
+}

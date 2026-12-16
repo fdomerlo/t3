@@ -12,6 +12,8 @@ import (
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
+	"github.com/fdomerlo/tui-task-traker/internal/sync/config"
+	"github.com/fdomerlo/tui-task-traker/internal/sync/git"
 )
 
 type tickMsg time.Time
@@ -46,6 +48,17 @@ type dailyReviewLoadedMsg struct {
 
 type pomodoroAlertMsg struct{}
 
+type syncStatusMsg struct {
+	status service.SyncStatus
+	err    error
+	notify bool
+}
+
+type syncDoneMsg struct {
+	result service.SyncResult
+	err    error
+}
+
 func (m Model) needsFastTick() bool {
 	return m.activeTimer.Active || m.pomodoroEnabled || m.feedbackTTL > 0
 }
@@ -68,7 +81,11 @@ func (m Model) scheduleTickCmd() tea.Cmd {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.loadDataCmd(0, ""), m.scheduleTickCmd())
+	cmds := []tea.Cmd{m.loadDataCmd(0, ""), m.scheduleTickCmd()}
+	if m.syncSvc != nil {
+		cmds = append(cmds, m.syncStatusCmd(false, false))
+	}
+	return tea.Batch(cmds...)
 }
 
 // RefreshCmd triggers an asynchronous reload of projects, cycles, tasks, active timer, and totals.
@@ -500,6 +517,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.checklistInput.Width = detailInputW
 		m.cycleNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.projectNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
+		m.syncRemoteInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.exportPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.importPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.batchLabelInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
@@ -597,6 +615,53 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case pomodoroAlertMsg:
 		return m, nil
+
+	case syncStatusMsg:
+		if msg.err != nil {
+			if msg.notify {
+				m.setFeedback("Sync estado: "+msg.err.Error(), true)
+				m.syncWidgets()
+			}
+			return m, nil
+		}
+		st := msg.status
+		m.syncStatus = &st
+		if msg.notify {
+			m.setFeedback(formatSyncStatusFeedback(st), false)
+			m.syncWidgets()
+		}
+		return m, nil
+
+	case syncDoneMsg:
+		m.syncBusy = false
+		if msg.err != nil {
+			m.setFeedback("Sync error: "+msg.err.Error(), true)
+			m.syncWidgets()
+			if m.syncSvc != nil {
+				return m, m.syncStatusCmd(false, false)
+			}
+			return m, nil
+		}
+		if m.viewStore != nil {
+			if views, err := m.viewStore.Load(); err == nil {
+				m.savedViews = views
+			}
+		}
+		feedback := formatSyncResultFeedback(msg.result)
+		cmds := []tea.Cmd{m.loadDataCmd(0, feedback)}
+		if m.syncSvc != nil {
+			cmds = append(cmds, m.syncStatusCmd(false, false))
+		}
+		if m.agendaOpen {
+			cmds = append(cmds, m.loadAgendaCmd(m.agendaDate, ""))
+		}
+		if m.reportOpen {
+			cmds = append(cmds, m.loadReportCmd(m.reportPeriod))
+		}
+		if m.reviewOpen {
+			cmds = append(cmds, m.loadDailyReviewCmd())
+		}
+		return m, tea.Batch(cmds...)
 
 	case dataLoadedMsg:
 		if msg.err != nil {
@@ -744,6 +809,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateBatchProjectMode(msg)
 		case modeFocusGoals:
 			return m.updateFocusGoalsMode(msg)
+		case modeSyncMenu:
+			return m.updateSyncMenuMode(msg)
+		case modeSyncInit:
+			return m.updateSyncInitMode(msg)
 		default:
 			if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
 				return m.updateDetailBrowseMode(msg)
@@ -1861,6 +1930,9 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Agenda):
 		return m, m.openAgenda("")
 
+	case key.Matches(msg, m.keys.Sync):
+		return m.toggleSyncMenu()
+
 	case key.Matches(msg, m.keys.CycleStatus):
 		return m, m.cycleStatusCmd(task)
 
@@ -2079,6 +2151,9 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.startNewProjectForm()
 		m.syncWidgets()
 		return m, nil
+
+	case key.Matches(msg, m.keys.Sync):
+		return m.toggleSyncMenu()
 
 	case key.Matches(msg, m.keys.DeleteTask):
 		if len(m.selectedTaskIDs) > 0 {
@@ -2500,4 +2575,446 @@ func (m Model) handleTick(t time.Time) (tea.Model, tea.Cmd) {
 		return m, cmds[0]
 	}
 	return m, tea.Batch(cmds...)
+}
+
+type syncMenuItem struct {
+	Title  string
+	Hint   string
+	Action string
+}
+
+const (
+	syncMenuActionNow    = "sync-now"
+	syncMenuActionPull   = "sync-pull"
+	syncMenuActionPush   = "sync-push"
+	syncMenuActionStatus = "sync-status"
+	syncMenuActionInit   = "sync-init"
+)
+
+func (m Model) syncMenuItems() []syncMenuItem {
+	if m.syncStatus != nil && m.syncStatus.Configured {
+		return []syncMenuItem{
+			{Title: "Sincronizar ahora (pull + push)", Hint: "S", Action: syncMenuActionNow},
+			{Title: "Pull desde remoto", Hint: "l", Action: syncMenuActionPull},
+			{Title: "Push hacia remoto", Hint: "p", Action: syncMenuActionPush},
+			{Title: "Actualizar estado (fetch)", Hint: "f", Action: syncMenuActionStatus},
+			{Title: "Configurar repositorio Git", Hint: "c", Action: syncMenuActionInit},
+		}
+	}
+	return []syncMenuItem{
+		{Title: "Configurar repositorio Git", Hint: "c", Action: syncMenuActionInit},
+	}
+}
+
+func (m Model) syncHeaderLabel() (string, string) {
+	if m.syncBusy {
+		return "S Sync ⟳", "S ⟳"
+	}
+	if m.syncSvc != nil && m.syncStatus != nil && m.syncStatus.Configured && m.syncStatus.Backend == config.BackendGit {
+		switch m.syncStatus.Git.State {
+		case git.StateSynced:
+			return "S Sync ✓", "S ✓"
+		case git.StateAhead:
+			return "S Sync ↑", "S ↑"
+		case git.StateBehind:
+			return "S Sync ↓", "S ↓"
+		case git.StateDiverged:
+			return "S Sync !", "S !"
+		}
+	}
+	return "S Sync", "S Syn"
+}
+
+func (m Model) toggleSyncMenu() (Model, tea.Cmd) {
+	if m.mode == modeSyncMenu {
+		m.mode = modeNormal
+		m.syncWidgets()
+		return m, nil
+	}
+	return m.openSyncMenu()
+}
+
+func (m Model) openSyncMenu() (Model, tea.Cmd) {
+	if m.syncSvc == nil {
+		m.setFeedback("Sync no disponible", true)
+		m.syncWidgets()
+		return m, nil
+	}
+	m.closeViewOverlays()
+	if m.syncStatus == nil {
+		if st, err := m.syncSvc.Status(m.ctx, config.Overrides{}, false); err == nil {
+			m.syncStatus = &st
+		}
+	}
+	m.mode = modeSyncMenu
+	m.syncMenuCursor = 0
+	m.syncWidgets()
+	return m, nil
+}
+
+func (m Model) updateSyncMenuMode(msg tea.KeyMsg) (Model, tea.Cmd) {
+	items := m.syncMenuItems()
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyUp, tea.KeyShiftTab:
+		if len(items) > 0 {
+			m.syncMenuCursor = (m.syncMenuCursor + len(items) - 1) % len(items)
+		}
+		return m, nil
+	case tea.KeyDown, tea.KeyTab:
+		if len(items) > 0 {
+			m.syncMenuCursor = (m.syncMenuCursor + 1) % len(items)
+		}
+		return m, nil
+	case tea.KeyEnter:
+		if len(items) > 0 && m.syncMenuCursor >= 0 && m.syncMenuCursor < len(items) {
+			return m.execSyncMenuAction(items[m.syncMenuCursor].Action)
+		}
+		return m, nil
+	}
+
+	switch msg.String() {
+	case "k":
+		if len(items) > 0 {
+			m.syncMenuCursor = (m.syncMenuCursor + len(items) - 1) % len(items)
+		}
+	case "j":
+		if len(items) > 0 {
+			m.syncMenuCursor = (m.syncMenuCursor + 1) % len(items)
+		}
+	case "S", "s":
+		if m.syncStatus != nil && m.syncStatus.Configured {
+			return m.execSyncMenuAction(syncMenuActionNow)
+		}
+		return m.execSyncMenuAction(syncMenuActionInit)
+	case "l":
+		if m.syncStatus != nil && m.syncStatus.Configured {
+			return m.execSyncMenuAction(syncMenuActionPull)
+		}
+	case "p":
+		if m.syncStatus != nil && m.syncStatus.Configured {
+			return m.execSyncMenuAction(syncMenuActionPush)
+		}
+	case "f":
+		if m.syncStatus != nil && m.syncStatus.Configured {
+			return m.execSyncMenuAction(syncMenuActionStatus)
+		}
+	case "c":
+		return m.execSyncMenuAction(syncMenuActionInit)
+	case "1", "2", "3", "4", "5":
+		idx := int(msg.String()[0] - '1')
+		if idx >= 0 && idx < len(items) {
+			return m.execSyncMenuAction(items[idx].Action)
+		}
+	}
+	return m, nil
+}
+
+func (m Model) execSyncMenuAction(action string) (Model, tea.Cmd) {
+	switch action {
+	case syncMenuActionNow:
+		m.mode = modeNormal
+		return m.triggerSyncNow()
+	case syncMenuActionPull:
+		m.mode = modeNormal
+		return m.triggerSyncPull()
+	case syncMenuActionPush:
+		m.mode = modeNormal
+		return m.triggerSyncPush()
+	case syncMenuActionStatus:
+		m.mode = modeNormal
+		if m.syncSvc == nil {
+			m.setFeedback("Sync no disponible", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.setFeedback("Consultando estado remoto...", false)
+		m.syncWidgets()
+		return m, m.syncStatusCmd(true, true)
+	case syncMenuActionInit:
+		m.startSyncInitForm()
+		m.syncWidgets()
+		return m, nil
+	default:
+		m.mode = modeNormal
+		m.syncWidgets()
+		return m, nil
+	}
+}
+
+func (m *Model) startSyncInitForm() {
+	m.closeViewOverlays()
+	m.mode = modeSyncInit
+	m.syncFieldIdx = 0
+	remote := ""
+	branch := config.DefaultBranch
+	includeViews := true
+	if m.syncStatus != nil {
+		if m.syncStatus.Remote != "" && m.syncStatus.Backend == config.BackendGit {
+			remote = m.syncStatus.Remote
+		}
+		if m.syncStatus.Branch != "" {
+			branch = m.syncStatus.Branch
+		}
+		if m.syncStatus.Configured {
+			includeViews = m.syncStatus.IncludeViews
+		}
+	}
+	m.syncRemoteInput.SetValue(remote)
+	m.syncRemoteInput.CursorEnd()
+	m.syncBranchInput.SetValue(branch)
+	m.syncBranchInput.CursorEnd()
+	m.syncIncludeViews = includeViews
+	m.focusSyncInitField(0)
+}
+
+func (m *Model) focusSyncInitField(idx int) {
+	m.syncFieldIdx = idx
+	if idx == 0 {
+		m.syncRemoteInput.Focus()
+	} else {
+		m.syncRemoteInput.Blur()
+	}
+	if idx == 1 {
+		m.syncBranchInput.Focus()
+	} else {
+		m.syncBranchInput.Blur()
+	}
+}
+
+func (m Model) updateSyncInitMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	const fieldCount = 3
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.focusSyncInitField(-1)
+		m.syncWidgets()
+		return m, nil
+
+	case tea.KeyTab, tea.KeyDown:
+		m.focusSyncInitField((m.syncFieldIdx + 1) % fieldCount)
+		m.syncWidgets()
+		return m, nil
+
+	case tea.KeyShiftTab, tea.KeyUp:
+		m.focusSyncInitField((m.syncFieldIdx + fieldCount - 1) % fieldCount)
+		m.syncWidgets()
+		return m, nil
+
+	case tea.KeyLeft, tea.KeyRight:
+		if m.syncFieldIdx == 2 {
+			m.syncIncludeViews = !m.syncIncludeViews
+			m.syncWidgets()
+			return m, nil
+		}
+
+	case tea.KeySpace:
+		if m.syncFieldIdx == 2 {
+			m.syncIncludeViews = !m.syncIncludeViews
+			m.syncWidgets()
+			return m, nil
+		}
+
+	case tea.KeyEnter:
+		if m.syncSvc == nil {
+			m.mode = modeNormal
+			m.focusSyncInitField(-1)
+			m.setFeedback("Sync no disponible", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		remote := strings.TrimSpace(m.syncRemoteInput.Value())
+		if remote == "" {
+			m.setFeedback("La URL del repositorio remoto es obligatoria", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		branch := strings.TrimSpace(m.syncBranchInput.Value())
+		if branch == "" {
+			branch = config.DefaultBranch
+		}
+		includeViews := m.syncIncludeViews
+		m.mode = modeNormal
+		m.focusSyncInitField(-1)
+		m.syncBusy = true
+		m.setFeedback("Conectando repositorio...", false)
+		m.syncWidgets()
+		return m, m.syncInitCmd(remote, branch, includeViews)
+	}
+
+	if m.syncFieldIdx == 0 || m.syncFieldIdx == 1 {
+		var cmd tea.Cmd
+		if m.syncFieldIdx == 0 {
+			m.syncRemoteInput, cmd = m.syncRemoteInput.Update(msg)
+		} else {
+			m.syncBranchInput, cmd = m.syncBranchInput.Update(msg)
+		}
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m Model) triggerSyncNow() (Model, tea.Cmd) {
+	return m.triggerSyncOp("sync")
+}
+
+func (m Model) triggerSyncPull() (Model, tea.Cmd) {
+	return m.triggerSyncOp("pull")
+}
+
+func (m Model) triggerSyncPush() (Model, tea.Cmd) {
+	return m.triggerSyncOp("push")
+}
+
+func (m Model) triggerSyncOp(op string) (Model, tea.Cmd) {
+	if m.syncSvc == nil {
+		m.setFeedback("Sync no disponible", true)
+		m.syncWidgets()
+		return m, nil
+	}
+	if m.syncBusy {
+		m.setFeedback("Sincronización en curso...", false)
+		m.syncWidgets()
+		return m, nil
+	}
+	if m.syncStatus == nil {
+		if st, err := m.syncSvc.Status(m.ctx, config.Overrides{}, false); err == nil {
+			m.syncStatus = &st
+		}
+	}
+	if m.syncStatus == nil || !m.syncStatus.Configured {
+		m.startSyncInitForm()
+		m.syncWidgets()
+		return m, nil
+	}
+
+	m.syncBusy = true
+	switch op {
+	case "pull":
+		m.setFeedback("Sync pull en curso...", false)
+	case "push":
+		m.setFeedback("Sync push en curso...", false)
+	default:
+		m.setFeedback("Sincronizando...", false)
+	}
+	m.syncWidgets()
+	return m, m.syncOpCmd(op)
+}
+
+func (m Model) syncStatusCmd(fetch, notify bool) tea.Cmd {
+	return func() tea.Msg {
+		if m.syncSvc == nil {
+			return nil
+		}
+		st, err := m.syncSvc.Status(m.ctx, config.Overrides{}, fetch)
+		return syncStatusMsg{status: st, err: err, notify: notify}
+	}
+}
+
+func (m Model) syncInitCmd(remote, branch string, includeViews bool) tea.Cmd {
+	return func() tea.Msg {
+		if m.syncSvc == nil {
+			return syncDoneMsg{err: fmt.Errorf("sync service not configured")}
+		}
+		res, err := m.syncSvc.Init(m.ctx, service.InitSyncInput{
+			Backend:      config.BackendGit,
+			Remote:       remote,
+			Branch:       branch,
+			IncludeViews: &includeViews,
+		})
+		return syncDoneMsg{result: res, err: err}
+	}
+}
+
+func (m Model) syncOpCmd(op string) tea.Cmd {
+	return func() tea.Msg {
+		if m.syncSvc == nil {
+			return syncDoneMsg{err: fmt.Errorf("sync service not configured")}
+		}
+		var (
+			res service.SyncResult
+			err error
+		)
+		switch op {
+		case "pull":
+			res, err = m.syncSvc.Pull(m.ctx, service.SyncOptions{})
+		case "push":
+			res, err = m.syncSvc.Push(m.ctx, service.SyncOptions{})
+		default:
+			res, err = m.syncSvc.Sync(m.ctx, service.SyncOptions{})
+		}
+		return syncDoneMsg{result: res, err: err}
+	}
+}
+
+func formatSyncStatusFeedback(st service.SyncStatus) string {
+	if !st.Configured {
+		return "Sync sin configurar (pulsa S para conectar)"
+	}
+	if st.Backend != config.BackendGit {
+		return fmt.Sprintf("Sync (%s): %s", st.Backend, st.Remote)
+	}
+	return fmt.Sprintf("Sync git (%s): %s · ↑%d ↓%d", st.Git.Branch, st.Git.State, st.Git.Ahead, st.Git.Behind)
+}
+
+func formatSyncResultFeedback(res service.SyncResult) string {
+	var parts []string
+	if res.Cloned {
+		parts = append(parts, "clonado")
+	}
+	if res.Pulled {
+		parts = append(parts, "pull")
+	}
+	if res.Committed {
+		parts = append(parts, "commit "+res.CommitSHA)
+	}
+	if res.Pushed {
+		parts = append(parts, "push")
+	}
+	s := res.Summary
+	changes := s.TasksCreated + s.TasksUpdated + s.TasksDeleted + s.TimeEntriesCreated + s.TimeEntriesDeleted
+	if changes > 0 {
+		parts = append(parts, fmt.Sprintf("+%d/~%d/-%d tareas", s.TasksCreated, s.TasksUpdated, s.TasksDeleted))
+	}
+	if s.FocusSettingsUpdated {
+		parts = append(parts, "metas")
+	}
+	if len(res.ResolvedConflicts) > 0 {
+		parts = append(parts, fmt.Sprintf("%d conflictos LWW", len(res.ResolvedConflicts)))
+	}
+	if len(parts) == 0 {
+		return "Sync OK: al día"
+	}
+	msg := "Sync OK: " + strings.Join(parts, " · ")
+	if len(res.Warnings) > 0 {
+		msg += " (" + res.Warnings[0] + ")"
+	}
+	return msg
+}
+
+func (m Model) syncStatusBadge() string {
+	if m.syncBusy {
+		return "sync: ⟳"
+	}
+	if m.syncStatus == nil || !m.syncStatus.Configured {
+		return ""
+	}
+	if m.syncStatus.Backend != config.BackendGit {
+		return "sync: " + m.syncStatus.Backend
+	}
+	switch m.syncStatus.Git.State {
+	case git.StateSynced:
+		return "sync: ok"
+	case git.StateAhead:
+		return "sync: ↑"
+	case git.StateBehind:
+		return "sync: ↓"
+	case git.StateDiverged:
+		return "sync: !"
+	default:
+		return "sync: git"
+	}
 }

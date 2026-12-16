@@ -18,7 +18,7 @@ Gestor de tareas, ciclos/sprints y seguimiento de tiempo (*time tracking*) **loc
 - **Labels reutilizables**: catálogo compartido de etiquetas y tags por tarea con tokens de captura rápida (`label:` / `+tag`), filtros por label en la TUI y `t3 label add|list|delete` en la CLI.
 - **TUI responsiva en Bubble Tea**: tabla con colores semánticos, alerta visual de sobre-estimación, paginación y pestañas tipo botón (`Activas`, `Todas`, `Backlog`); vista dividida (*Split View*) con foco por panel y vista previa en vivo; captura rápida con tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`, `due:mañana`, `label:bug`), barra inferior tipo *statusline*, ayuda contextual (`?`), paleta de comandos (`Ctrl+K`) con vistas guardadas, detección de inactividad del timer, modo Pomodoro (`--pomodoro`, `--break`), Resumen Diario interactivo (`r`) y formularios de alta de ciclos (`C`) y proyectos (`N`).
 - **Salidas `--json` para scripts**: `t3 status --json` en una única línea sin códigos ANSI con detección de sesión excedida (`--warn-after`) para Waybar/tmux, además de `--json` en `list`, `report`, `review`, `import` y `version`.
-- **Respaldos seguros y sincronización remota**: snapshots consistentes en caliente vía `VACUUM INTO` (`t3 snapshot`) con verificación de integridad y sincronización con `rclone` (`t3 sync push` / `pull`).
+- **Respaldos seguros y sincronización multi-dispositivo**: snapshots consistentes en caliente vía `VACUUM INTO` (`t3 snapshot`) con verificación de integridad, sincronización multi-dispositivo vía Git (`t3 sync init|status|pull|push` y `S` / `Ctrl+K` en la TUI) con snapshots JSON/JSONL deterministas particionados, tombstones y resolución automática de conflictos LWW, además de sincronización legacy con `rclone` (`--backend rclone`).
 - **Servidor MCP nativo por stdio**: servidor JSON-RPC 2.0 sin dependencias externas (`t3 mcp`) que expone proyectos, tareas, cambios de estado y cronómetro a asistentes de IA.
 
 ---
@@ -45,7 +45,8 @@ make install
 ```
 
 > **Herramientas opcionales en tiempo de ejecución:**
-> - `rclone` en `$PATH` para usar `t3 sync push` / `t3 sync pull`.
+> - `git` en `$PATH` para sincronización multi-dispositivo vía Git (`t3 sync` y `S` / `Ctrl+K` en la TUI).
+> - `rclone` en `$PATH` para sincronización legacy de archivo único (`t3 sync push|pull --backend rclone`).
 > - `notify-send` en `$PATH` para notificaciones de escritorio al completar bloques Pomodoro en la TUI.
 
 ---
@@ -146,13 +147,21 @@ t3 review close --carry-all --json
 t3 snapshot create ./backups/t3.db --overwrite
 t3 snapshot restore ./backups/t3.db
 
-# Exportar / importar en JSON o Markdown
+# Exportar / importar en JSON (v2 preserva labels globales, vencimientos, recurrencia y checklists) o Markdown
+t3 export -f json -o tasks.json
 t3 export -f md -o tasks.md
 t3 import tasks.md --on-conflict skip
 
-# Sincronización remota con rclone
-t3 sync push --remote gdrive:apps/t3/data.db
-t3 sync pull --remote gdrive:apps/t3/data.db
+# Sincronización multi-dispositivo vía Git (repo privado, JSON/JSONL particionado, merge LWW)
+t3 sync init git@github.com:tu-usuario/t3-data.git
+t3 sync status --fetch
+t3 sync                  # export -> pull --rebase -> apply -> push
+t3 sync pull             # bajar cambios remotos a SQLite local
+t3 sync push             # exportar y subir cambios locales
+
+# Sincronización legacy de archivo único SQLite con rclone
+t3 sync push --backend rclone --remote gdrive:apps/t3/data.db
+t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
 ```
 
 ### Integración con barras de estado (`t3 status --json`)
@@ -204,6 +213,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `r` | Abrir modal de Resumen Diario |
 | `a` | Abrir vista de Agenda diaria y Timeline (`Hoy` / `Mañana` / `Ayer`) |
 | `T` | Abrir vista de Reportes de tiempo (`Hoy`, `Ayer`, `Semana`) |
+| `S` | Abrir el submenú de Sync en la barra superior (Sincronizar ahora, Pull, Push, Ver estado, Configurar repo Git; pulsar `S` adentro sincroniza directo) |
 | `Esc` | Limpiar búsqueda activa o cerrar panel abierto |
 | `?` | Mostrar/ocultar ayuda completa |
 | `q` / `Ctrl+C` | Salir de la TUI (el cronómetro activo sigue corriendo en SQLite) |
@@ -272,7 +282,12 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | `--db <ruta>` / `T3_DB_PATH` | 1. `--db`, 2. `T3_DB_PATH`, 3. `$XDG_DATA_HOME` | `~/.local/share/tui-task-traker/data.db` | Ruta al archivo SQLite local |
 | `XDG_DATA_HOME` | Usada si `--db` y `T3_DB_PATH` están vacías | `~/.local/share` | Directorio base XDG (`$XDG_DATA_HOME/tui-task-traker/data.db`) |
 | `$XDG_CONFIG_HOME/tui-task-traker/views.json` | Se crea on demand | `~/.config/tui-task-traker/views.json` | Vistas guardadas usadas por la paleta de comandos |
-| `--remote <destino>` / `T3_RCLONE_REMOTE` | 1. `--remote`, 2. `T3_RCLONE_REMOTE` | `gdrive:apps/t3/data.db` | Destino remoto para `t3 sync push` / `pull` |
+| `$XDG_CONFIG_HOME/tui-task-traker/sync.json` | Creado por `t3 sync init` | `~/.config/tui-task-traker/sync.json` | Configuración persistente de sync (`backend`, `remote`, `branch`, `local_dir`, `device_id`, `include_views`) |
+| `--backend` / `T3_SYNC_BACKEND` | 1. `--backend`, 2. `T3_SYNC_BACKEND`, 3. `sync.json` | `git` (o `rclone` si se usa `T3_RCLONE_REMOTE`) | Backend de sincronización (`git` o `rclone`) |
+| `--remote` / `T3_SYNC_REMOTE` | 1. `--remote`, 2. `T3_SYNC_REMOTE`, 3. `sync.json` | *(ninguno)* | URL o ruta de repositorio Git para `t3 sync` |
+| `--branch` / `T3_SYNC_BRANCH` | 1. `--branch`, 2. `T3_SYNC_BRANCH`, 3. `sync.json` | `main` | Rama Git utilizada por `t3 sync` |
+| `--repo-dir` / `T3_SYNC_DIR` | 1. `--repo-dir`, 2. `T3_SYNC_DIR`, 3. `sync.json` | `~/.local/share/tui-task-traker/sync-repo` | Working tree local de Git para snapshots particionados |
+| `--remote <destino>` / `T3_RCLONE_REMOTE` | 1. `--remote`, 2. `T3_RCLONE_REMOTE` | `gdrive:apps/t3/data.db` | Destino remoto para el backend `rclone` (`t3 sync push\|pull --backend rclone`) |
 
 ---
 

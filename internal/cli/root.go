@@ -11,6 +11,7 @@ import (
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
 	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
+	"github.com/fdomerlo/tui-task-traker/internal/sync/git"
 	"github.com/fdomerlo/tui-task-traker/internal/tui"
 	"github.com/fdomerlo/tui-task-traker/internal/version"
 )
@@ -18,34 +19,41 @@ import (
 type TUIRunner func(ctx context.Context, cfg tui.Config, out io.Writer) error
 
 type Options struct {
-	Clock     service.Clock
-	Location  *time.Location
-	TUIRunner TUIRunner
-	Version   *version.Info
+	Clock          service.Clock
+	Location       *time.Location
+	TUIRunner      TUIRunner
+	Version        *version.Info
+	SyncConfigPath string
+	SyncViewsPath  string
+	SyncGitClient  *git.Client
 }
 
 type appRuntime struct {
-	dbFlag      string
-	pomodoroDur time.Duration
-	breakDur    time.Duration
-	clock       service.Clock
-	location    *time.Location
-	tuiRunner   TUIRunner
-	version     string
+	dbFlag         string
+	pomodoroDur    time.Duration
+	breakDur       time.Duration
+	clock          service.Clock
+	location       *time.Location
+	tuiRunner      TUIRunner
+	version        string
+	syncConfigPath string
+	syncViewsPath  string
+	syncGitClient  *git.Client
 }
 
 type runtimeServices struct {
-	task     *service.TaskService
-	timer    *service.TimerService
-	project  *service.ProjectService
-	cycle    *service.CycleService
-	report   *service.ReportService
+	task      *service.TaskService
+	timer     *service.TimerService
+	project   *service.ProjectService
+	cycle     *service.CycleService
+	report    *service.ReportService
 	review    *service.ReviewService
 	agenda    *service.AgendaService
 	goal      *service.GoalService
 	transfer  *service.TransferService
 	label     *service.LabelService
 	checklist *service.ChecklistService
+	sync      *service.SyncService
 }
 
 func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() error, error) {
@@ -83,6 +91,25 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		service.WithGoalLocation(r.location),
 	)
 
+	snapStore := service.NewSyncSnapshotStore(
+		store, store, store, store, store, store, r.clock,
+		service.WithSyncSnapshotChecklists(store),
+		service.WithSyncSnapshotGoals(store),
+	)
+	syncOpts := []service.SyncOption{
+		service.WithSyncDBPath(dbPath),
+		service.WithSyncClock(r.clock),
+	}
+	if r.syncConfigPath != "" {
+		syncOpts = append(syncOpts, service.WithSyncConfigPath(r.syncConfigPath))
+	}
+	if r.syncViewsPath != "" {
+		syncOpts = append(syncOpts, service.WithSyncViewsPath(r.syncViewsPath))
+	}
+	if r.syncGitClient != nil {
+		syncOpts = append(syncOpts, service.WithSyncGitClient(r.syncGitClient))
+	}
+
 	svcs := runtimeServices{
 		task: service.NewTaskService(
 			store, store, store,
@@ -92,16 +119,17 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 			service.WithTaskChecklistRepository(store),
 			service.WithTaskLocation(r.location),
 		),
-		timer:    service.NewTimerService(store, store, service.WithTimerClock(r.clock)),
-		project:  service.NewProjectService(store, service.WithProjectClock(r.clock)),
-		cycle:    service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
-		report:   reportSvc,
-		review:   reviewSvc,
-		agenda:   agendaSvc,
-		goal:     goalSvc,
+		timer:     service.NewTimerService(store, store, service.WithTimerClock(r.clock)),
+		project:   service.NewProjectService(store, service.WithProjectClock(r.clock)),
+		cycle:     service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
+		report:    reportSvc,
+		review:    reviewSvc,
+		agenda:    agendaSvc,
+		goal:      goalSvc,
 		transfer:  service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store)),
 		label:     service.NewLabelService(store),
 		checklist: service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
+		sync:      service.NewSyncService(snapStore, syncOpts...),
 	}
 	return svcs, store.Close, nil
 }
@@ -118,12 +146,15 @@ func NewRootCmd(opts Options) *cobra.Command {
 	}
 
 	rt := &appRuntime{
-		pomodoroDur: tui.DefaultPomodoroDuration,
-		breakDur:    tui.DefaultBreakDuration,
-		clock:       opts.Clock,
-		location:    opts.Location,
-		tuiRunner:   runner,
-		version:     verInfo.Version,
+		pomodoroDur:    tui.DefaultPomodoroDuration,
+		breakDur:       tui.DefaultBreakDuration,
+		clock:          opts.Clock,
+		location:       opts.Location,
+		tuiRunner:      runner,
+		version:        verInfo.Version,
+		syncConfigPath: opts.SyncConfigPath,
+		syncViewsPath:  opts.SyncViewsPath,
+		syncGitClient:  opts.SyncGitClient,
 	}
 
 	rootCmd := &cobra.Command{
@@ -147,6 +178,23 @@ func NewRootCmd(opts Options) *cobra.Command {
 			}
 			defer func() { _ = closeFn() }()
 
+			tuiSyncOpts := []service.SyncOption{
+				service.WithSyncInProcessDB(true),
+				service.WithSyncClock(rt.clock),
+			}
+			if rt.syncConfigPath != "" {
+				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncConfigPath(rt.syncConfigPath))
+			}
+			if rt.syncViewsPath != "" {
+				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncViewsPath(rt.syncViewsPath))
+			}
+			if rt.syncGitClient != nil {
+				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncGitClient(rt.syncGitClient))
+			}
+			if dbPath, err := sqlite.ResolveDBPath(rt.dbFlag); err == nil && dbPath != "" {
+				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncDBPath(dbPath))
+			}
+
 			cfg := tui.Config{
 				TaskSvc:          svcs.task,
 				TimerSvc:         svcs.timer,
@@ -159,6 +207,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 				LabelSvc:         svcs.label,
 				ChecklistSvc:     svcs.checklist,
 				TransferSvc:      svcs.transfer,
+				SyncSvc:          service.NewSyncService(svcs.sync.Snapshot(), tuiSyncOpts...),
 				PomodoroDuration: rt.pomodoroDur,
 				BreakDuration:    rt.breakDur,
 				Clock:            rt.clock,

@@ -77,6 +77,8 @@ const (
 	modeBatchLabel
 	modeBatchProject
 	modeFocusGoals
+	modeSyncMenu
+	modeSyncInit
 )
 
 type pomodoroPhase string
@@ -166,7 +168,8 @@ type Model struct {
 	labelSvc     *service.LabelService
 	checklistSvc *service.ChecklistService
 	transferSvc  *service.TransferService
-	clock       service.Clock
+	syncSvc      *service.SyncService
+	clock        service.Clock
 	location   *time.Location
 	notifier   Notifier
 	bell       BellFunc
@@ -283,6 +286,14 @@ type Model struct {
 	projectKeyInput  textinput.Model
 	projectNameInput textinput.Model
 	projectFieldIdx  int
+
+	syncStatus       *service.SyncStatus
+	syncBusy         bool
+	syncMenuCursor   int
+	syncRemoteInput  textinput.Model
+	syncBranchInput  textinput.Model
+	syncIncludeViews bool
+	syncFieldIdx     int
 
 	lastActivity  time.Time
 	idleThreshold time.Duration
@@ -475,6 +486,18 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	goalBreakIn.CharLimit = 20
 	goalBreakIn.Width = 24
 
+	syncRemoteIn := textinput.New()
+	syncRemoteIn.Placeholder = "git@github.com:usuario/t3-data.git"
+	syncRemoteIn.Prompt = ""
+	syncRemoteIn.CharLimit = 200
+	syncRemoteIn.Width = 44
+
+	syncBranchIn := textinput.New()
+	syncBranchIn.Placeholder = "main"
+	syncBranchIn.Prompt = ""
+	syncBranchIn.CharLimit = 60
+	syncBranchIn.Width = 20
+
 	styles := DefaultStyles()
 
 	h := help.New()
@@ -532,6 +555,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		labelSvc:          cfg.LabelSvc,
 		checklistSvc:      cfg.ChecklistSvc,
 		transferSvc:       cfg.TransferSvc,
+		syncSvc:           cfg.SyncSvc,
 		clock:             cfg.Clock,
 		location:          loc,
 		notifier:          cfg.Notifier,
@@ -576,6 +600,9 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		cycleEndInput:     cycleEndIn,
 		projectKeyInput:   projectKeyIn,
 		projectNameInput:  projectNameIn,
+		syncRemoteInput:   syncRemoteIn,
+		syncBranchInput:   syncBranchIn,
+		syncIncludeViews:  true,
 		paletteInput:      paletteIn,
 		saveViewInput:     saveViewIn,
 		exportPathInput:   exportPathIn,
@@ -853,6 +880,14 @@ func (m Model) visibleTaskRows() int {
 	}
 	if m.mode == modeFocusGoals {
 		// Modal box: 5 content lines + 2 border lines.
+		reserved += 7
+	}
+	if m.mode == modeSyncMenu {
+		// Modal box: title + status + items + hint + 2 border lines.
+		reserved += len(m.syncMenuItems()) + 5
+	}
+	if m.mode == modeSyncInit {
+		// Modal box: title + 3 fields + hint + 2 border lines.
 		reserved += 7
 	}
 	if m.mode == modeBatchStatus || m.mode == modeBatchPriority || m.mode == modeBatchCycle || m.mode == modeBatchLabel || m.mode == modeBatchProject {

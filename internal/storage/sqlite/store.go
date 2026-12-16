@@ -81,6 +81,11 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		return nil, err
 	}
 
+	if err := backfillSyncIDs(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
 	return &Store{db: db}, nil
 }
 
@@ -271,6 +276,10 @@ func (s *Store) DeleteProject(ctx context.Context, id int64) error {
 // CycleRepository
 
 func (s *Store) CreateCycle(ctx context.Context, cycle domain.Cycle) (domain.Cycle, error) {
+	cycle.SyncID = strings.TrimSpace(cycle.SyncID)
+	if cycle.SyncID == "" {
+		cycle.SyncID = domain.NewSyncID()
+	}
 	cycle.Name = strings.TrimSpace(cycle.Name)
 	if cycle.Status == "" {
 		cycle.Status = domain.CycleStatusUpcoming
@@ -281,7 +290,8 @@ func (s *Store) CreateCycle(ctx context.Context, cycle domain.Cycle) (domain.Cyc
 
 	res, err := s.db.ExecContext(
 		ctx,
-		`INSERT INTO cycles (name, start_date, end_date, status) VALUES (?, ?, ?, ?)`,
+		`INSERT INTO cycles (sync_id, name, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)`,
+		cycle.SyncID,
 		cycle.Name,
 		formatDate(cycle.StartDate),
 		formatDate(cycle.EndDate),
@@ -303,21 +313,21 @@ func (s *Store) CreateCycle(ctx context.Context, cycle domain.Cycle) (domain.Cyc
 }
 
 func (s *Store) GetCycleByID(ctx context.Context, id int64) (domain.Cycle, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, name, start_date, end_date, status FROM cycles WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT `+cycleSelectCols+` FROM cycles WHERE id = ?`, id)
 	return scanCycle(row)
 }
 
 func (s *Store) GetActiveCycle(ctx context.Context) (domain.Cycle, error) {
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT id, name, start_date, end_date, status FROM cycles WHERE status = ? LIMIT 1`,
+		`SELECT `+cycleSelectCols+` FROM cycles WHERE status = ? LIMIT 1`,
 		string(domain.CycleStatusActive),
 	)
 	return scanCycle(row)
 }
 
 func (s *Store) ListCycles(ctx context.Context) ([]domain.Cycle, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, start_date, end_date, status FROM cycles ORDER BY start_date ASC, id ASC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+cycleSelectCols+` FROM cycles ORDER BY start_date ASC, id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list cycles: %w", err)
 	}
@@ -384,7 +394,7 @@ func (s *Store) CloseCycle(
 
 	cycleRow := tx.QueryRowContext(
 		ctx,
-		`SELECT id, name, start_date, end_date, status FROM cycles WHERE id = ?`,
+		`SELECT `+cycleSelectCols+` FROM cycles WHERE id = ?`,
 		id,
 	)
 	cycle, err := scanCycle(cycleRow)
@@ -398,7 +408,7 @@ func (s *Store) CloseCycle(
 		}
 		nextRow := tx.QueryRowContext(
 			ctx,
-			`SELECT id, name, start_date, end_date, status FROM cycles WHERE id = ?`,
+			`SELECT `+cycleSelectCols+` FROM cycles WHERE id = ?`,
 			*nextCycleID,
 		)
 		nextCycle, err := scanCycle(nextRow)
@@ -494,16 +504,35 @@ func (s *Store) DeleteCycle(ctx context.Context, id int64) error {
 	if id <= 0 {
 		return domain.ErrCycleNotFound
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM cycles WHERE id = ?`, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return fmt.Errorf("begin delete cycle tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var syncID string
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(sync_id, '') FROM cycles WHERE id = ?`, id).Scan(&syncID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ErrCycleNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lookup cycle for delete: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM cycles WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("delete cycle: %w", err)
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read deleted cycle rows: %w", err)
+	if strings.TrimSpace(syncID) != "" {
+		if err := recordTombstoneTx(ctx, tx, domain.Tombstone{
+			EntityType: domain.SyncEntityCycle,
+			SyncID:     syncID,
+			DeletedAt:  time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
 	}
-	if affected == 0 {
-		return domain.ErrCycleNotFound
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete cycle: %w", err)
 	}
 	return nil
 }
@@ -511,6 +540,10 @@ func (s *Store) DeleteCycle(ctx context.Context, id int64) error {
 // TaskRepository
 
 func (s *Store) CreateTask(ctx context.Context, task domain.Task) (domain.Task, error) {
+	task.SyncID = strings.TrimSpace(task.SyncID)
+	if task.SyncID == "" {
+		task.SyncID = domain.NewSyncID()
+	}
 	task.Title = strings.TrimSpace(task.Title)
 	task.Code = strings.ToUpper(strings.TrimSpace(task.Code))
 	if err := task.Validate(); err != nil {
@@ -583,10 +616,11 @@ func (s *Store) CreateTask(ctx context.Context, task domain.Task) (domain.Task, 
 	res, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO tasks (
-			project_id, cycle_id, code, title, description,
+			sync_id, project_id, cycle_id, code, title, description,
 			status, priority, estimate_minutes, due_date, recurrence,
 			created_at, updated_at, completed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		task.SyncID,
 		task.ProjectID,
 		cycleVal,
 		task.Code,
@@ -623,8 +657,7 @@ func (s *Store) CreateTask(ctx context.Context, task domain.Task) (domain.Task, 
 func (s *Store) GetTaskByID(ctx context.Context, id int64) (domain.Task, error) {
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT id, project_id, cycle_id, code, title, description,
-		        status, priority, estimate_minutes, due_date, recurrence, created_at, updated_at, completed_at
+		`SELECT `+taskSelectCols+`
 		 FROM tasks
 		 WHERE id = ?`,
 		id,
@@ -649,8 +682,7 @@ func (s *Store) GetTaskByCode(ctx context.Context, code string) (domain.Task, er
 	}
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT id, project_id, cycle_id, code, title, description,
-		        status, priority, estimate_minutes, due_date, recurrence, created_at, updated_at, completed_at
+		`SELECT `+taskSelectCols+`
 		 FROM tasks
 		 WHERE code = ?`,
 		norm,
@@ -670,7 +702,7 @@ func (s *Store) GetTaskByCode(ctx context.Context, code string) (domain.Task, er
 
 func (s *Store) ListTasks(ctx context.Context, filter domain.TaskFilter) ([]domain.Task, error) {
 	query := `
-		SELECT t.id, t.project_id, t.cycle_id, t.code, t.title, t.description,
+		SELECT t.id, COALESCE(t.sync_id, ''), t.project_id, t.cycle_id, t.code, t.title, t.description,
 		       t.status, t.priority, t.estimate_minutes, t.due_date, t.recurrence, t.created_at, t.updated_at, t.completed_at
 		FROM tasks t
 		JOIN projects p ON p.id = t.project_id
@@ -1048,16 +1080,35 @@ func (s *Store) DeleteTask(ctx context.Context, id int64) error {
 	if id <= 0 {
 		return domain.ErrTaskNotFound
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return fmt.Errorf("begin delete task tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var syncID string
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(sync_id, '') FROM tasks WHERE id = ?`, id).Scan(&syncID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ErrTaskNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lookup task for delete: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("delete task: %w", err)
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read deleted task rows: %w", err)
+	if strings.TrimSpace(syncID) != "" {
+		if err := recordTombstoneTx(ctx, tx, domain.Tombstone{
+			EntityType: domain.SyncEntityTask,
+			SyncID:     syncID,
+			DeletedAt:  time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
 	}
-	if affected == 0 {
-		return domain.ErrTaskNotFound
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete task: %w", err)
 	}
 	return nil
 }
@@ -1080,8 +1131,7 @@ func (s *Store) StartTimer(ctx context.Context, taskID int64, note string, now t
 
 	taskRow := tx.QueryRowContext(
 		ctx,
-		`SELECT id, project_id, cycle_id, code, title, description,
-		        status, priority, estimate_minutes, due_date, recurrence, created_at, updated_at, completed_at
+		`SELECT `+taskSelectCols+`
 		 FROM tasks
 		 WHERE id = ?`,
 		taskID,
@@ -1094,7 +1144,7 @@ func (s *Store) StartTimer(ctx context.Context, taskID int64, note string, now t
 	var prevPtr *domain.TimeEntry
 	prevRow := tx.QueryRowContext(
 		ctx,
-		`SELECT id, task_id, started_at, ended_at, note
+		`SELECT `+timeEntrySelectCols+`
 		 FROM time_entries
 		 WHERE ended_at IS NULL
 		 LIMIT 1`,
@@ -1117,9 +1167,11 @@ func (s *Store) StartTimer(ctx context.Context, taskID int64, note string, now t
 		return domain.StartTimerOutcome{}, fmt.Errorf("close active timer: %w", err)
 	}
 
+	entrySyncID := domain.NewSyncID()
 	res, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO time_entries (task_id, started_at, ended_at, note) VALUES (?, ?, NULL, ?)`,
+		`INSERT INTO time_entries (sync_id, device_id, task_id, started_at, ended_at, note) VALUES (?, '', ?, ?, NULL, ?)`,
+		entrySyncID,
 		task.ID,
 		nowStr,
 		strings.TrimSpace(note),
@@ -1154,6 +1206,7 @@ func (s *Store) StartTimer(ctx context.Context, taskID int64, note string, now t
 	return domain.StartTimerOutcome{
 		Entry: domain.TimeEntry{
 			ID:        entryID,
+			SyncID:    entrySyncID,
 			TaskID:    task.ID,
 			StartedAt: now,
 			EndedAt:   nil,
@@ -1180,7 +1233,7 @@ func (s *Store) StopActiveTimer(ctx context.Context, now time.Time) (domain.Acti
 
 	entryRow := tx.QueryRowContext(
 		ctx,
-		`SELECT id, task_id, started_at, ended_at, note
+		`SELECT `+timeEntrySelectCols+`
 		 FROM time_entries
 		 WHERE ended_at IS NULL
 		 LIMIT 1`,
@@ -1203,8 +1256,7 @@ func (s *Store) StopActiveTimer(ctx context.Context, now time.Time) (domain.Acti
 
 	taskRow := tx.QueryRowContext(
 		ctx,
-		`SELECT id, project_id, cycle_id, code, title, description,
-		        status, priority, estimate_minutes, due_date, recurrence, created_at, updated_at, completed_at
+		`SELECT `+taskSelectCols+`
 		 FROM tasks
 		 WHERE id = ?`,
 		entry.TaskID,
@@ -1240,7 +1292,7 @@ func (s *Store) StopActiveTimerForTask(ctx context.Context, taskID int64, now ti
 
 	entryRow := tx.QueryRowContext(
 		ctx,
-		`SELECT id, task_id, started_at, ended_at, note
+		`SELECT `+timeEntrySelectCols+`
 		 FROM time_entries
 		 WHERE task_id = ? AND ended_at IS NULL
 		 LIMIT 1`,
@@ -1274,8 +1326,8 @@ func (s *Store) StopActiveTimerForTask(ctx context.Context, taskID int64, now ti
 func (s *Store) GetActiveTimer(ctx context.Context) (domain.ActiveTimer, error) {
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT e.id, e.task_id, e.started_at, e.ended_at, e.note,
-		        t.id, t.project_id, t.cycle_id, t.code, t.title, t.description,
+		`SELECT e.id, COALESCE(e.sync_id, ''), e.device_id, e.task_id, e.started_at, e.ended_at, e.note,
+		        t.id, COALESCE(t.sync_id, ''), t.project_id, t.cycle_id, t.code, t.title, t.description,
 		        t.status, t.priority, t.estimate_minutes, t.due_date, t.recurrence, t.created_at, t.updated_at, t.completed_at
 		 FROM time_entries e
 		 JOIN tasks t ON t.id = e.task_id
@@ -1298,8 +1350,8 @@ func (s *Store) GetActiveTimer(ctx context.Context) (domain.ActiveTimer, error) 
 	)
 
 	err := row.Scan(
-		&e.ID, &e.TaskID, &startedStr, &endedStr, &e.Note,
-		&t.ID, &t.ProjectID, &cycleID, &t.Code, &t.Title, &t.Description,
+		&e.ID, &e.SyncID, &e.DeviceID, &e.TaskID, &startedStr, &endedStr, &e.Note,
+		&t.ID, &t.SyncID, &t.ProjectID, &cycleID, &t.Code, &t.Title, &t.Description,
 		&statusStr, &priorityInt, &t.EstimateMinutes, &dueStr, &t.Recurrence, &createdStr, &updatedStr, &completedStr,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1337,7 +1389,7 @@ func (s *Store) GetTimeEntryByID(ctx context.Context, id int64) (domain.TimeEntr
 	}
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT id, task_id, started_at, ended_at, note
+		`SELECT `+timeEntrySelectCols+`
 		 FROM time_entries
 		 WHERE id = ?`,
 		id,
@@ -1353,6 +1405,11 @@ func (s *Store) CreateManualTimeEntry(ctx context.Context, entry domain.TimeEntr
 	if entry.EndedAt == nil || entry.EndedAt.IsZero() {
 		return domain.TimeEntry{}, fmt.Errorf("%w: manual time entry requires ended_at", domain.ErrInvalidInput)
 	}
+	entry.SyncID = strings.TrimSpace(entry.SyncID)
+	if entry.SyncID == "" {
+		entry.SyncID = domain.NewSyncID()
+	}
+	entry.DeviceID = strings.TrimSpace(entry.DeviceID)
 	entry.StartedAt = entry.StartedAt.UTC()
 	endedUTC := entry.EndedAt.UTC()
 	entry.EndedAt = &endedUTC
@@ -1378,7 +1435,9 @@ func (s *Store) CreateManualTimeEntry(ctx context.Context, entry domain.TimeEntr
 
 	res, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO time_entries (task_id, started_at, ended_at, note) VALUES (?, ?, ?, ?)`,
+		`INSERT INTO time_entries (sync_id, device_id, task_id, started_at, ended_at, note) VALUES (?, ?, ?, ?, ?, ?)`,
+		entry.SyncID,
+		entry.DeviceID,
 		entry.TaskID,
 		formatTime(entry.StartedAt),
 		formatTime(*entry.EndedAt),
@@ -1420,7 +1479,7 @@ func (s *Store) UpdateTimeEntry(ctx context.Context, entry domain.TimeEntry) (do
 
 	row := tx.QueryRowContext(
 		ctx,
-		`SELECT id, task_id, started_at, ended_at, note
+		`SELECT `+timeEntrySelectCols+`
 		 FROM time_entries
 		 WHERE id = ?`,
 		entry.ID,
@@ -1440,6 +1499,8 @@ func (s *Store) UpdateTimeEntry(ctx context.Context, entry domain.TimeEntry) (do
 	}
 
 	entry.TaskID = existing.TaskID
+	entry.SyncID = existing.SyncID
+	entry.DeviceID = existing.DeviceID
 	if err := entry.Validate(); err != nil {
 		return domain.TimeEntry{}, err
 	}
@@ -1474,7 +1535,7 @@ func (s *Store) DeleteTimeEntry(ctx context.Context, id int64) error {
 
 	row := tx.QueryRowContext(
 		ctx,
-		`SELECT id, task_id, started_at, ended_at, note
+		`SELECT `+timeEntrySelectCols+`
 		 FROM time_entries
 		 WHERE id = ?`,
 		id,
@@ -1496,6 +1557,16 @@ func (s *Store) DeleteTimeEntry(ctx context.Context, id int64) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM time_entries WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("delete time entry: %w", err)
 	}
+	if strings.TrimSpace(existing.SyncID) != "" {
+		if err := recordTombstoneTx(ctx, tx, domain.Tombstone{
+			EntityType: domain.SyncEntityTimeEntry,
+			SyncID:     existing.SyncID,
+			DeletedAt:  time.Now().UTC(),
+			DeviceID:   existing.DeviceID,
+		}); err != nil {
+			return err
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit delete time entry: %w", err)
@@ -1506,7 +1577,7 @@ func (s *Store) DeleteTimeEntry(ctx context.Context, id int64) error {
 func (s *Store) ListTimeEntriesByTask(ctx context.Context, taskID int64) ([]domain.TimeEntry, error) {
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT id, task_id, started_at, ended_at, note
+		`SELECT `+timeEntrySelectCols+`
 		 FROM time_entries
 		 WHERE task_id = ?
 		 ORDER BY started_at ASC, id ASC`,
@@ -1557,7 +1628,7 @@ func (s *Store) TotalDurationsByTask(ctx context.Context, now time.Time) (map[in
 
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT id, task_id, started_at, ended_at, note
+		`SELECT `+timeEntrySelectCols+`
 		 FROM time_entries
 		 ORDER BY id ASC`,
 	)
@@ -1584,8 +1655,8 @@ func (s *Store) TotalDurationsByTask(ctx context.Context, now time.Time) (map[in
 
 func (s *Store) ListTimeEntriesInRange(ctx context.Context, filter domain.ReportFilter) ([]domain.ReportTimeRow, error) {
 	query := `
-		SELECT e.id, e.task_id, e.started_at, e.ended_at, e.note,
-		       t.id, t.project_id, t.cycle_id, t.code, t.title, t.description,
+		SELECT e.id, COALESCE(e.sync_id, ''), e.device_id, e.task_id, e.started_at, e.ended_at, e.note,
+		       t.id, COALESCE(t.sync_id, ''), t.project_id, t.cycle_id, t.code, t.title, t.description,
 		       t.status, t.priority, t.estimate_minutes, t.due_date, t.recurrence, t.created_at, t.updated_at, t.completed_at,
 		       p.key, p.name
 		FROM time_entries e
@@ -1633,8 +1704,8 @@ func (s *Store) ListTimeEntriesInRange(ctx context.Context, filter domain.Report
 			projName     string
 		)
 		if err := rows.Scan(
-			&e.ID, &e.TaskID, &startedStr, &endedStr, &e.Note,
-			&t.ID, &t.ProjectID, &cycleID, &t.Code, &t.Title, &t.Description,
+			&e.ID, &e.SyncID, &e.DeviceID, &e.TaskID, &startedStr, &endedStr, &e.Note,
+			&t.ID, &t.SyncID, &t.ProjectID, &cycleID, &t.Code, &t.Title, &t.Description,
 			&statusStr, &priorityInt, &t.EstimateMinutes, &dueStr, &t.Recurrence, &createdStr, &updatedStr, &completedStr,
 			&projKey, &projName,
 		); err != nil {
@@ -1678,7 +1749,7 @@ func (s *Store) ListTimeEntriesInRange(ctx context.Context, filter domain.Report
 
 func (s *Store) ListCompletedTasksInRange(ctx context.Context, filter domain.ReportFilter) ([]domain.Task, error) {
 	query := `
-		SELECT t.id, t.project_id, t.cycle_id, t.code, t.title, t.description,
+		SELECT t.id, COALESCE(t.sync_id, ''), t.project_id, t.cycle_id, t.code, t.title, t.description,
 		       t.status, t.priority, t.estimate_minutes, t.due_date, t.recurrence, t.created_at, t.updated_at, t.completed_at
 		FROM tasks t
 		JOIN projects p ON p.id = t.project_id
@@ -1756,7 +1827,7 @@ func scanProject(row rowScanner) (domain.Project, error) {
 func scanCycle(row rowScanner) (domain.Cycle, error) {
 	var c domain.Cycle
 	var startStr, endStr, statusStr string
-	err := row.Scan(&c.ID, &c.Name, &startStr, &endStr, &statusStr)
+	err := row.Scan(&c.ID, &c.SyncID, &c.Name, &startStr, &endStr, &statusStr)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Cycle{}, domain.ErrCycleNotFound
 	}
@@ -1787,7 +1858,7 @@ func scanTask(row rowScanner) (domain.Task, error) {
 		completedStr sql.NullString
 	)
 	err := row.Scan(
-		&t.ID, &t.ProjectID, &cycleID, &t.Code, &t.Title, &t.Description,
+		&t.ID, &t.SyncID, &t.ProjectID, &cycleID, &t.Code, &t.Title, &t.Description,
 		&statusStr, &priorityInt, &t.EstimateMinutes, &dueStr, &t.Recurrence, &createdStr, &updatedStr, &completedStr,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1849,7 +1920,7 @@ func scanTimeEntry(row rowScanner) (domain.TimeEntry, error) {
 	var e domain.TimeEntry
 	var startedStr string
 	var endedStr sql.NullString
-	err := row.Scan(&e.ID, &e.TaskID, &startedStr, &endedStr, &e.Note)
+	err := row.Scan(&e.ID, &e.SyncID, &e.DeviceID, &e.TaskID, &startedStr, &endedStr, &e.Note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.TimeEntry{}, domain.ErrNoActiveTimer
 	}
@@ -1902,7 +1973,7 @@ func isUniqueViolation(err error) bool {
 func (s *Store) GetLatestTimeEntry(ctx context.Context) (domain.TimeEntry, error) {
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT id, task_id, started_at, ended_at, note
+		`SELECT `+timeEntrySelectCols+`
 		 FROM time_entries
 		 ORDER BY COALESCE(ended_at, started_at) DESC, id DESC
 		 LIMIT 1`,

@@ -11,7 +11,9 @@ cmd/t3/main.go (entrypoint)
 └── internal/cli (Cobra commands, --json outputs, flags, runtime wiring)
     ├── internal/tui (Bubble Tea Model-Update-View, keymap, styles, Pomodoro)
     ├── internal/mcp (JSON-RPC 2.0 stdio server & tool adapters)
-    ├── internal/sync/rclone (remote snapshot push/pull via rclone CLI)
+    ├── internal/sync/config (XDG sync.json resolution & device_id generation)
+    ├── internal/sync/git (Git CLI wrapper: clone, pull --rebase, push, conflicts)
+    ├── internal/sync/rclone (legacy remote DB snapshot push/pull via rclone CLI)
     ├── internal/version (ldflags + runtime/debug.BuildInfo metadata)
     └── internal/service (application use cases & transactional orchestration)
         ├── TaskService
@@ -24,18 +26,20 @@ cmd/t3/main.go (entrypoint)
         ├── LabelService
         ├── ChecklistService
         ├── GoalService
-        └── TransferService
+        ├── TransferService
+        └── SyncService (+ SyncSnapshotStore & LWW conflict resolver)
             └── internal/storage/sqlite (SQLite repositories, migrations, snapshots)
                 └── internal/domain (entities, invariants, sentinel errors, repository interfaces)
 ```
 
 ### Package Responsibilities
 
-- **`internal/domain`**: Pure Go entities (`Project`, `Cycle`, `Task`, `Label`, `ChecklistItem`, `TimeEntry`, `FocusSettings`), due-date and recurrence rules, status/priority enums, validation rules, sentinel errors (`ErrNotFound`, `ErrNoActiveTimer`, `ErrActiveCycleExists`, `ErrInvalidInput`, `ErrDuplicateKey`), and repository interfaces.
-- **`internal/storage/sqlite`**: Concrete SQLite implementation of all repository interfaces, XDG database path resolution (`--db` > `T3_DB_PATH` > `$XDG_DATA_HOME` > `~/.local/share`), 7 embedded SQL migrations (`001_init.sql` through `007_focus_goals.sql`), and snapshot/restore primitives.
-- **`internal/service`**: Application services coordinating business logic, clock injection (`service.Clock` for deterministic UTC testing), local-timezone report slicing, daily review & agenda planning, recurring occurrence spawning, focus goals & progress calculation, and JSON/Markdown export/import.
-- **`internal/cli`**: Thin Cobra adapters translating flags and arguments into service calls, formatting tables or clean JSON payloads (`--json`).
-- **`internal/tui`**: Interactive Elm-architecture terminal UI using `bubbletea`, `bubbles` (`viewport`, `textinput`, `help`), and `lipgloss`, with a custom semantic-colored task table renderer, split-view pane focus, mouse row selection/wheel scrolling, inline quick-capture token parsing, Pomodoro/break notifications, and adaptive tick scheduling. Leaving the TUI does not stop active timers in SQLite.
+- **`internal/domain`**: Pure Go entities (`Project`, `Cycle`, `Task`, `Label`, `ChecklistItem`, `TimeEntry`, `FocusSettings`, `Tombstone`), globally unique `sync_id` generation (`NewSyncID`), due-date and recurrence rules, status/priority enums, validation rules, sentinel errors (`ErrNotFound`, `ErrNoActiveTimer`, `ErrActiveCycleExists`, `ErrInvalidInput`, `ErrDuplicateKey`), and repository interfaces (including `SyncRepository`).
+- **`internal/storage/sqlite`**: Concrete SQLite implementation of all repository interfaces, XDG database path resolution (`--db` > `T3_DB_PATH` > `$XDG_DATA_HOME` > `~/.local/share`), 8 embedded SQL migrations (`001_init.sql` through `008_sync_identity.sql`) with automatic `sync_id` backfill on open, transactional checklist `updated_at` bumping, and snapshot/restore primitives.
+- **`internal/service`**: Application services coordinating business logic, clock injection (`service.Clock` for deterministic UTC testing), local-timezone report slicing, daily review & agenda planning, recurring occurrence spawning, focus goals & progress calculation, JSON v2 / Markdown export/import, and Git multi-device sync (`SyncService`, `SyncSnapshotStore`, LWW conflict resolution).
+- **`internal/sync/config` & `internal/sync/git`**: XDG configuration (`sync.json`) with flag > env > config > default precedence and a stdlib-only `os/exec` wrapper around the system `git` binary (no `go-git` dependency).
+- **`internal/cli`**: Thin Cobra adapters translating flags and arguments into service calls, formatting tables or clean JSON payloads (`--json`), including `t3 sync` (`init`, `status`, `pull`, `push`).
+- **`internal/tui`**: Interactive Elm-architecture terminal UI using `bubbletea`, `bubbles` (`viewport`, `textinput`, `help`), and `lipgloss`, with a custom semantic-colored task table renderer, split-view pane focus, mouse row selection/wheel scrolling, inline quick-capture token parsing, Pomodoro/break notifications, integrated Git sync (`S`, `Ctrl+K`, setup modal, status badge), and adaptive tick scheduling. Leaving the TUI does not stop active timers in SQLite.
 - **`internal/mcp`**: Stdlib-only Model Context Protocol server over `stdin`/`stdout` (`encoding/json` + `bufio.Scanner`), exposing 10 tool adapters (`t3_list_projects`, `t3_list_tasks`, `t3_create_task`, `t3_update_task_status`, `t3_move_task`, `t3_list_labels`, `t3_checklist`, `t3_agenda`, `t3_goal`, `t3_timer`) backed directly by the application services.
 
 ## Key Design Decisions
@@ -74,6 +78,15 @@ Because WAL-mode SQLite databases span multiple files (`data.db`, `data.db-wal`,
 - **Snapshot & `sync push`**: Runs `VACUUM INTO '<dest>'` to produce a standalone, compacted, transactionally consistent single-file SQLite snapshot without blocking readers, then uploads that temporary snapshot via `rclone copyto`.
 - **Integrity verification & `sync pull`**: Downloads the remote file to a temporary path, opens it read-only (`mode=ro`) to run `PRAGMA integrity_check` and verify required base tables (`projects`, `tasks`, `time_entries`, `schema_migrations`), creates a timestamped `.bak.<YYYYMMDD-HHMMSS>` backup of the local database if present, deletes residual `-wal` and `-shm` sidecar files, and atomically replaces the target file via `os.Rename`.
 
-### 4. Zero-Dependency MCP Server (`internal/mcp`)
+### 4. Multi-Device Git Sync (`internal/sync/git` & `SyncService`)
+
+To synchronize multiple workstations safely without overwriting binary SQLite files, `t3 sync` exports local state into a deterministic, partitioned Git working tree (`$XDG_DATA_HOME/tui-task-traker/sync-repo`) while keeping SQLite as the single source of truth:
+
+- **Stable identity & tombstones (`008_sync_identity.sql`)**: `cycles`, `tasks`, and `time_entries` carry a unique immutable `sync_id` (UUIDv4, backfilled automatically on existing DBs). Deletes record rows in `sync_tombstones` so removals propagate deterministically across devices. Checklist mutations strictly bump the parent task's `tasks.updated_at` so task-level LWW preserves checklist changes.
+- **Partitioned deterministic layout**: `projects.json`, `labels.json`, `cycles.json`, `focus_settings.json`, `views.json` (optional), `tombstones.json`, one JSON file per task (`tasks/<sync_id>.json`, embedding `labels`, `recurrence`, and `checklist`), and append-friendly monthly JSONL logs for closed time entries (`time_entries/YYYY-MM.jsonl`). Running timers (`ended_at == NULL`) remain strictly local until stopped.
+- **Rebase & automatic LWW conflict resolution**: `SyncService` executes `export -> commit -> git pull --rebase -> apply -> push`. If two devices edit the same file concurrently, `sync_conflict.go` resolves conflicts automatically (LWW by `updated_at` for tasks and `focus_settings.json`, set-union/deduplication for `projects.json`, `labels.json`, `tombstones.json`, and `time_entries/*.jsonl`). Code collisions (e.g., two devices creating `CORE-5` offline) are resolved deterministically by reassigning the newer task to the next free correlative code in its project.
+- **Safe in-process TUI sync**: When invoked from the TUI (`S` or `Ctrl+K`), `SyncService` creates a safety backup snapshot via `VACUUM INTO` and applies imported changes in-process through `SyncSnapshotStore` so open SQLite connections remain valid and active views reload cleanly.
+
+### 5. Zero-Dependency MCP Server (`internal/mcp`)
 
 `t3 mcp` implements JSON-RPC 2.0 line-delimited messaging over `os.Stdin` and `os.Stdout` using only `encoding/json` and `bufio.Scanner` (10 MiB token buffer). No external MCP SDK is added to `go.mod`. Diagnostic messages are strictly routed to `os.Stderr` so `os.Stdout` remains a clean JSON-RPC channel.

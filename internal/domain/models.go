@@ -184,6 +184,7 @@ func (p Project) Validate() error {
 
 type Cycle struct {
 	ID        int64
+	SyncID    string
 	Name      string
 	StartDate time.Time
 	EndDate   time.Time
@@ -208,6 +209,7 @@ func (c Cycle) Validate() error {
 
 type Task struct {
 	ID              int64
+	SyncID          string
 	ProjectID       int64
 	CycleID         *int64
 	Code            string
@@ -246,6 +248,8 @@ func (t Task) Validate() error {
 
 type TimeEntry struct {
 	ID        int64
+	SyncID    string
+	DeviceID  string
 	TaskID    int64
 	StartedAt time.Time
 	EndedAt   *time.Time

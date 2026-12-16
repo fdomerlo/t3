@@ -101,6 +101,7 @@ type ExportBundle struct {
 	ExportedAt  time.Time         `json:"exported_at"`
 	Projects    []ExportProject   `json:"projects"`
 	Cycles      []ExportCycle     `json:"cycles"`
+	Labels      []string          `json:"labels,omitempty"`
 	Tasks       []ExportTask      `json:"tasks"`
 	TimeEntries []ExportTimeEntry `json:"time_entries"`
 }
@@ -262,8 +263,19 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 	}
 
 	bundle := ExportBundle{
-		Version:    1,
+		Version:    2,
 		ExportedAt: s.now().UTC(),
+	}
+
+	usedLabels := make([]string, 0)
+	if !hasFilter && s.labels != nil {
+		globalLabels, err := s.labels.ListLabels(ctx)
+		if err != nil {
+			return ExportBundle{}, nil, err
+		}
+		for _, l := range globalLabels {
+			usedLabels = append(usedLabels, l.Name)
+		}
 	}
 
 	for _, p := range projects {
@@ -309,9 +321,11 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 			ds := domain.FormatDueDate(t.DueDate)
 			duePtr = &ds
 		}
-		var labelsCopy []string
-		if len(t.Labels) > 0 {
-			labelsCopy = append([]string(nil), t.Labels...)
+		taskLabels := domain.NormalizeLabels(t.Labels)
+		if len(taskLabels) == 0 {
+			taskLabels = nil
+		} else if hasFilter {
+			usedLabels = append(usedLabels, taskLabels...)
 		}
 		var checklistItems []ExportChecklistItem
 		if s.checklists != nil {
@@ -337,7 +351,7 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 			EstimateMinutes: t.EstimateMinutes,
 			DueDate:         duePtr,
 			Recurrence:      t.Recurrence,
-			Labels:          labelsCopy,
+			Labels:          taskLabels,
 			Checklist:       checklistItems,
 			CreatedAt:       t.CreatedAt.UTC(),
 			UpdatedAt:       t.UpdatedAt.UTC(),
@@ -363,6 +377,10 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 				})
 			}
 		}
+	}
+
+	if normalizedGlobal := domain.NormalizeLabels(usedLabels); len(normalizedGlobal) > 0 {
+		bundle.Labels = normalizedGlobal
 	}
 
 	var encoded []byte
@@ -528,6 +546,15 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 			activeCycleID = created.ID
 		}
 		outcome.CyclesCreated++
+	}
+
+	// 2.5. Ensure global labels exist (when present in bundle).
+	if s.labels != nil && len(bundle.Labels) > 0 {
+		for _, name := range domain.NormalizeLabels(bundle.Labels) {
+			if _, err := s.labels.GetOrCreateLabel(ctx, name); err != nil {
+				return outcome, err
+			}
+		}
 	}
 
 	// 3. Import tasks and map original task_code -> imported Task.

@@ -24,6 +24,7 @@ Completado en P1:
 Completado en P2:
 
 - **7. Metas de tiempo y pausas:** configuración singleton en SQLite (`focus_settings`, migración `007_focus_goals.sql`), `GoalService`, configuración y seguimiento en TUI (`O`, `Ctrl+K`, barra de contexto, vista de reportes y alertas de pausa continua), CLI (`t3 goal`, `t3 goal set`, campos opcionales en `t3 status --json`) y MCP (`t3_goal`).
+- **Sincronización multi-dispositivo vía Git (CLI + TUI):** identidad estable `sync_id` y `sync_tombstones` (migración `008_sync_identity.sql` con backfill automático), exportación/importación determinista particionada (`projects.json`, `labels.json`, `cycles.json`, `focus_settings.json`, `tasks/<sync_id>.json` con `recurrence` y `checklist` embebidos, `time_entries/YYYY-MM.jsonl`, `tombstones.json`, `views.json`), JSON v2 con labels globales en `TransferService`, resolución automática LWW y de colisiones de `code`, configuración XDG (`sync.json`), CLI (`t3 sync`, `init`, `status`, `pull`, `push` + `--backend rclone` legacy) e integración TUI (`S`, `Ctrl+K`, formulario de configuración y badge de estado). Ver diseño en [`docs/PLAN.md`](PLAN.md).
 
 Todo lo que sigue son capacidades **pendientes**, ordenadas por valor esperado y esfuerzo.
 
@@ -49,7 +50,7 @@ Todo lo que sigue son capacidades **pendientes**, ordenadas por valor esperado y
 - Assignees, equipos y permisos: la app es local-first y de un solo usuario.
 - Workflows/estados personalizados por proyecto: los estados fijos cubren el flujo actual.
 - Comentarios/actividad social: bajo valor en uso individual.
-- Sync en tiempo real multi-dispositivo y conectores GitHub/Linear: snapshots + rclone e import/export ya cubren el caso local.
+- Sync en tiempo real por servidor propio y conectores GitHub/Linear: la sincronización multi-dispositivo vía Git (`t3 sync`), snapshots + `rclone` e import/export ya cubren el trabajo offline-first sin infraestructura centralizada.
 
 ## Principios de priorización
 

@@ -198,3 +198,111 @@ func TestTransferServiceJSONAndMarkdownRoundTripAndConflicts(t *testing.T) {
 		t.Fatalf("expected 2 new tasks created under ConflictNew, got %+v", res4)
 	}
 }
+
+func TestTransferServiceGlobalLabelsV2AndV1Compat(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	srcStore, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open src: %v", err)
+	}
+	t.Cleanup(func() { _ = srcStore.Close() })
+
+	srcTasks := service.NewTaskService(srcStore, srcStore, srcStore,
+		service.WithTaskClock(clock),
+		service.WithCycleRepository(srcStore),
+		service.WithLabelRepository(srcStore),
+		service.WithTaskChecklistRepository(srcStore),
+	)
+	srcChecklists := service.NewChecklistService(srcStore, srcStore, service.WithChecklistClock(clock))
+	srcTransfer := service.NewTransferService(srcStore, srcStore, srcStore, srcStore,
+		service.WithTransferClock(clock),
+		service.WithTransferLabelRepository(srcStore),
+		service.WithTransferChecklistRepository(srcStore),
+	)
+
+	// Create an unused global label and a recurring task with checklist + due date.
+	if _, err := srcStore.GetOrCreateLabel(ctx, "orphaned-tag"); err != nil {
+		t.Fatalf("create unused label: %v", err)
+	}
+	due := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	task, err := srcTasks.CreateTask(ctx, service.CreateTaskInput{
+		Title:      "Weekly audit",
+		DueDate:    &due,
+		Recurrence: "weekly",
+		Labels:     []string{"ops"},
+	})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	if _, err := srcChecklists.Add(ctx, task.Code, "Verify logs"); err != nil {
+		t.Fatalf("add checklist: %v", err)
+	}
+
+	bundle, rawJSON, err := srcTransfer.Export(ctx, service.ExportInput{Format: service.FormatJSON})
+	if err != nil {
+		t.Fatalf("export v2: %v", err)
+	}
+	if bundle.Version != 2 {
+		t.Fatalf("expected bundle version 2, got %d", bundle.Version)
+	}
+	if len(bundle.Labels) != 2 || bundle.Labels[0] != "ops" || bundle.Labels[1] != "orphaned-tag" {
+		t.Fatalf("expected global labels [ops orphaned-tag], got %v", bundle.Labels)
+	}
+
+	// Import into clean destination and verify unused label, recurrence and checklist are preserved.
+	dstStore, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open dst: %v", err)
+	}
+	t.Cleanup(func() { _ = dstStore.Close() })
+	dstTransfer := service.NewTransferService(dstStore, dstStore, dstStore, dstStore,
+		service.WithTransferClock(clock),
+		service.WithTransferLabelRepository(dstStore),
+		service.WithTransferChecklistRepository(dstStore),
+	)
+	if _, err := dstTransfer.Import(ctx, service.ImportInput{
+		Format:     service.FormatJSON,
+		Data:       rawJSON,
+		OnConflict: service.ConflictSkip,
+	}); err != nil {
+		t.Fatalf("import v2: %v", err)
+	}
+	gotLabels, err := dstStore.ListLabels(ctx)
+	if err != nil || len(gotLabels) != 2 || gotLabels[0].Name != "ops" || gotLabels[1].Name != "orphaned-tag" {
+		t.Fatalf("expected unused global label preserved, got %+v err=%v", gotLabels, err)
+	}
+	gotTask, err := dstStore.GetTaskByCode(ctx, task.Code)
+	if err != nil || gotTask.Recurrence != "weekly" || gotTask.Checklist.Total != 1 {
+		t.Fatalf("expected recurrence and checklist preserved, got %+v err=%v", gotTask, err)
+	}
+
+	// Verify backward compatibility with Version 1 JSON bundle (no top-level labels field).
+	v1Raw := []byte(`{
+  "version": 1,
+  "exported_at": "2026-12-16T10:00:00Z",
+  "projects": [{"key": "CORE", "name": "Default", "created_at": "2026-12-16T09:00:00Z"}],
+  "cycles": [],
+  "tasks": [{
+    "code": "CORE-2",
+    "project_key": "CORE",
+    "title": "Legacy v1 task",
+    "status": "todo",
+    "priority": 2,
+    "estimate_minutes": 15,
+    "created_at": "2026-12-16T09:00:00Z",
+    "updated_at": "2026-12-16T09:00:00Z"
+  }],
+  "time_entries": []
+}`)
+	v1Res, err := dstTransfer.Import(ctx, service.ImportInput{
+		Format:     service.FormatJSON,
+		Data:       v1Raw,
+		OnConflict: service.ConflictSkip,
+	})
+	if err != nil || v1Res.TasksCreated != 1 {
+		t.Fatalf("expected v1 bundle import success, res=%+v err=%v", v1Res, err)
+	}
+}

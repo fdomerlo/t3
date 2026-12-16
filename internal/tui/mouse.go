@@ -11,7 +11,7 @@ import (
 const doubleClickWindow = 400 * time.Millisecond
 
 func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if m.mode != modeNormal && m.mode != modeIdlePrompt {
+	if m.mode != modeNormal && m.mode != modeIdlePrompt && m.mode != modeSyncMenu {
 		return m, nil
 	}
 	if m.mode == modeIdlePrompt {
@@ -35,20 +35,42 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if hit, ok := m.hitTestHeader(msg.X); ok {
 			switch hit.kind {
 			case headerTargetFilter:
+				if m.mode == modeSyncMenu {
+					m.mode = modeNormal
+				}
 				m.closeViewOverlays()
 				m.filterMode = hit.filterMode
 				m.applyFilter(0)
 				m.syncWidgets()
 				return m, nil
 			case headerTargetAgenda:
+				if m.mode == modeSyncMenu {
+					m.mode = modeNormal
+				}
 				return m, m.toggleAgendaView()
 			case headerTargetReview:
+				if m.mode == modeSyncMenu {
+					m.mode = modeNormal
+				}
 				return m, m.toggleDailyReviewView()
 			case headerTargetReports:
+				if m.mode == modeSyncMenu {
+					m.mode = modeNormal
+				}
 				return m, m.toggleReportsView()
+			case headerTargetSync:
+				return m.toggleSyncMenu()
 			}
 		}
+		if m.mode == modeSyncMenu {
+			m.mode = modeNormal
+			m.syncWidgets()
+		}
 		return m, nil
+	}
+
+	if m.mode == modeSyncMenu {
+		return m.handleSyncMenuMouse(msg)
 	}
 
 	if m.agendaOpen {
@@ -382,6 +404,32 @@ func (m Model) handleMouseWheel(msg tea.MouseMsg, up bool) (tea.Model, tea.Cmd) 
 		m.adjustScroll()
 		return m, m.syncSplitPreviewAfterMove()
 	}
+	return m, nil
+}
+
+func (m Model) syncMenuFirstItemY() int {
+	// header (0) + blank (1) + contextBar (2) + optional search pill + ModalBox top border + title + status.
+	y := 6
+	if m.searchQuery != "" && !m.detailOpen {
+		y++
+	}
+	return y
+}
+
+func (m Model) handleSyncMenuMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if msg.Button != tea.MouseButtonLeft {
+		return m, nil
+	}
+	items := m.syncMenuItems()
+	firstY := m.syncMenuFirstItemY()
+	idx := msg.Y - firstY
+	if idx >= 0 && idx < len(items) {
+		m.syncMenuCursor = idx
+		return m.execSyncMenuAction(items[idx].Action)
+	}
+	// Clicking outside the submenu items closes the submenu cleanly.
+	m.mode = modeNormal
+	m.syncWidgets()
 	return m, nil
 }
 

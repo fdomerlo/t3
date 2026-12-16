@@ -89,6 +89,12 @@ func (m Model) renderTopChrome(w int) []string {
 	if m.mode == modeFocusGoals {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderFocusGoalsForm(maxInt(w-6, 16))))
 	}
+	if m.mode == modeSyncMenu {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderSyncMenu(maxInt(w-6, 16))))
+	}
+	if m.mode == modeSyncInit {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderSyncInitForm(maxInt(w-6, 16))))
+	}
 
 	sections = append(sections, m.styles.Divider.Render(strings.Repeat("─", w)))
 	return sections
@@ -161,6 +167,7 @@ const (
 	headerTargetAgenda
 	headerTargetReview
 	headerTargetReports
+	headerTargetSync
 )
 
 type headerHit struct {
@@ -202,45 +209,49 @@ func (m Model) buildHeader(w int) (string, []headerHit) {
 	}
 
 	compact := w < 64
-	leadSep := "  "
-	if compact {
-		leadSep = " "
-	}
 	overlayOpen := m.agendaOpen || m.reviewOpen || m.reportOpen
 
-	var parts []string
-	var hits []headerHit
-
-	prefix := m.styles.AppTitle.Render("t3") + leadSep
-	parts = append(parts, prefix)
-	curX := lipgloss.Width(prefix)
-
-	for i, tab := range tabs {
-		if i > 0 {
-			parts = append(parts, " ")
-			curX++
+	buildTabs := func(useCompact bool) (string, []headerHit, int) {
+		var tParts []string
+		var tHits []headerHit
+		sepLead := "  "
+		if useCompact {
+			sepLead = " "
 		}
-		label := tab.full
-		if compact {
-			label = tab.short
+		prefix := m.styles.AppTitle.Render("t3") + sepLead
+		tParts = append(tParts, prefix)
+		tX := lipgloss.Width(prefix)
+		for i, tab := range tabs {
+			if i > 0 {
+				tParts = append(tParts, " ")
+				tX++
+			}
+			label := tab.full
+			if useCompact {
+				label = tab.short
+			}
+			var rendered string
+			if !overlayOpen && m.mode != modeSyncMenu && m.mode != modeSyncInit && m.filterMode == tab.mode {
+				rendered = m.styles.TabActive.Render(label)
+			} else {
+				rendered = m.styles.TabInactive.Render(label)
+			}
+			tabW := lipgloss.Width(rendered)
+			tParts = append(tParts, rendered)
+			tHits = append(tHits, headerHit{
+				startX:     tX,
+				endX:       tX + tabW,
+				kind:       headerTargetFilter,
+				filterMode: tab.mode,
+			})
+			tX += tabW
 		}
-		var rendered string
-		if !overlayOpen && m.filterMode == tab.mode {
-			rendered = m.styles.TabActive.Render(label)
-		} else {
-			rendered = m.styles.TabInactive.Render(label)
-		}
-		tabW := lipgloss.Width(rendered)
-		parts = append(parts, rendered)
-		hits = append(hits, headerHit{
-			startX:     curX,
-			endX:       curX + tabW,
-			kind:       headerTargetFilter,
-			filterMode: tab.mode,
-		})
-		curX += tabW
+		return strings.Join(tParts, ""), tHits, tX
 	}
 
+	tabsStr, hits, curX := buildTabs(compact)
+
+	syncFull, syncShort := m.syncHeaderLabel()
 	viewButtons := []struct {
 		kind   headerTargetKind
 		full   string
@@ -250,6 +261,7 @@ func (m Model) buildHeader(w int) (string, []headerHit) {
 		{headerTargetAgenda, "a Agenda", "a Agd", m.agendaOpen},
 		{headerTargetReview, "r Resumen", "r Res", m.reviewOpen},
 		{headerTargetReports, "T Reportes", "T Rep", m.reportOpen},
+		{headerTargetSync, syncFull, syncShort, m.mode == modeSyncMenu || m.mode == modeSyncInit},
 	}
 
 	renderViewSet := func(useShort bool) (string, []headerHit, int) {
@@ -283,12 +295,28 @@ func (m Model) buildHeader(w int) (string, []headerHit) {
 		return strings.Join(vParts, ""), vHits, vX
 	}
 
+	parts := []string{tabsStr}
 	sep := "   "
 	sepW := lipgloss.Width(sep)
 
 	viewStr, viewHits, viewW := renderViewSet(false)
 	if curX+sepW+viewW > w {
 		viewStr, viewHits, viewW = renderViewSet(true)
+		if curX+sepW+viewW > w && curX+2+viewW <= w {
+			sep = "  "
+			sepW = 2
+		}
+	}
+	if curX+sepW+viewW > w && !compact {
+		// Fall back to compact filter tabs so all top-bar view/sync buttons stay visible on 80-col terminals.
+		tabsStr, hits, curX = buildTabs(true)
+		parts = []string{tabsStr}
+		sep = "  "
+		sepW = 2
+		viewStr, viewHits, viewW = renderViewSet(false)
+		if curX+sepW+viewW > w {
+			viewStr, viewHits, viewW = renderViewSet(true)
+		}
 	}
 	if curX+sepW+viewW <= w {
 		parts = append(parts, sep, viewStr)
@@ -934,6 +962,78 @@ func (m Model) renderNewProjectForm(innerW int) string {
 	return strings.Join(lines, "\n")
 }
 
+func (m Model) syncMenuStatusLine(innerW int) string {
+	if m.syncBusy {
+		return m.styles.FeedbackOK.Render(truncateText("Estado: sincronización en curso...", innerW))
+	}
+	if m.syncSvc == nil {
+		return m.styles.Muted.Render(truncateText("Estado: servicio de sincronización no disponible", innerW))
+	}
+	if m.syncStatus == nil || !m.syncStatus.Configured {
+		return m.styles.Muted.Render(truncateText("Estado: sin configurar (conecta un repositorio Git)", innerW))
+	}
+	if m.syncStatus.Backend != "git" {
+		return m.styles.HeaderMeta.Render(truncateText(fmt.Sprintf("Estado: %s · %s", m.syncStatus.Backend, m.syncStatus.Remote), innerW))
+	}
+	statusText := fmt.Sprintf(
+		"Estado: %s (%s) · ↑%d ↓%d · %s",
+		m.syncStatus.Git.State,
+		m.syncStatus.Git.Branch,
+		m.syncStatus.Git.Ahead,
+		m.syncStatus.Git.Behind,
+		m.syncStatus.Remote,
+	)
+	return m.styles.HeaderMeta.Render(truncateText(statusText, innerW))
+}
+
+func (m Model) renderSyncMenu(innerW int) string {
+	items := m.syncMenuItems()
+	lines := []string{
+		m.styles.ModalTitle.Render("Sincronización"),
+		m.syncMenuStatusLine(innerW),
+	}
+	for i, item := range items {
+		label := fmt.Sprintf("  [%d] %s", i+1, item.Title)
+		if item.Hint != "" {
+			label = fmt.Sprintf("  [%d] %-36s %s", i+1, item.Title, item.Hint)
+		}
+		line := truncateText(label, innerW)
+		if i == m.syncMenuCursor {
+			line = m.styles.RowSelected.Render(padRight(line, innerW))
+		}
+		lines = append(lines, line)
+	}
+	hint := "↑/↓ mover · 1-5/Enter ejecutar · S sync · Esc cerrar"
+	if m.syncStatus == nil || !m.syncStatus.Configured {
+		hint = "Enter configurar · Esc cerrar"
+	}
+	lines = append(lines, m.styles.ModalHint.Render(truncateText(hint, innerW)))
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) renderSyncInitForm(innerW int) string {
+	fieldLabel := func(idx int, label, value string) string {
+		prefix := "  "
+		if m.syncFieldIdx == idx {
+			prefix = "▶ "
+		}
+		return truncateText(fmt.Sprintf("%s%-8s %s", prefix, label, value), innerW)
+	}
+	toggle := "No"
+	if m.syncIncludeViews {
+		toggle = "Sí"
+	}
+
+	lines := []string{
+		m.styles.ModalTitle.Render("Configurar Sync (Git)"),
+		fieldLabel(0, "Remote", m.syncRemoteInput.View()),
+		fieldLabel(1, "Branch", m.syncBranchInput.View()),
+		fieldLabel(2, "Vistas", toggle+"  (←/→ incluir views.json)"),
+		m.styles.ModalHint.Render(truncateText("Tab/↑↓ mover · ←/→ cambiar · Enter conectar · Esc cancelar", innerW)),
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (m Model) renderNewCycleForm(innerW int) string {
 	fieldLabel := func(idx int, label, value string) string {
 		prefix := "  "
@@ -1168,23 +1268,27 @@ func formatCarryOverBadge(action service.CarryOverAction) string {
 }
 
 func (m Model) renderFooter(w int) string {
-	var pomoBadge string
+	var rightParts []string
+	if syncText := m.syncStatusBadge(); syncText != "" {
+		rightParts = append(rightParts, m.styles.StatusMetaPill.Render(syncText))
+	}
 	if m.pomodoroEnabled {
 		rem := formatMMSS(m.pomodoroRemaining)
 		if m.pomodoroPhase == pomodoroBreak {
-			pomoBadge = m.styles.PomodoroBreak.Render(fmt.Sprintf("☕ DESCANSO %s", rem))
+			rightParts = append(rightParts, m.styles.PomodoroBreak.Render(fmt.Sprintf("☕ DESCANSO %s", rem)))
 		} else if m.activeTimer.Active {
-			pomoBadge = m.styles.PomodoroFocus.Render(fmt.Sprintf("🍅 FOCO %s", rem))
+			rightParts = append(rightParts, m.styles.PomodoroFocus.Render(fmt.Sprintf("🍅 FOCO %s", rem)))
 		} else {
-			pomoBadge = m.styles.PomodoroFocus.Render(fmt.Sprintf("🍅 FOCO %s (pausa)", rem))
+			rightParts = append(rightParts, m.styles.PomodoroFocus.Render(fmt.Sprintf("🍅 FOCO %s (pausa)", rem)))
 		}
 	}
+	rightBadge := strings.Join(rightParts, " ")
 
 	var left string
-	pomoW := lipgloss.Width(pomoBadge)
+	rightW := lipgloss.Width(rightBadge)
 	availLeft := w
-	if pomoW > 0 {
-		availLeft = w - pomoW - 2
+	if rightW > 0 {
+		availLeft = w - rightW - 2
 	}
 	if availLeft < 10 {
 		availLeft = w
@@ -1225,14 +1329,14 @@ func (m Model) renderFooter(w int) string {
 		left = m.styles.FooterActive.Render(line) + estPill
 	}
 
-	if pomoBadge == "" {
+	if rightBadge == "" {
 		return left
 	}
-	if lipgloss.Width(left)+2+pomoW > w {
-		return lipgloss.NewStyle().MaxWidth(w).Render(pomoBadge + " " + left)
+	if lipgloss.Width(left)+2+rightW > w {
+		return lipgloss.NewStyle().MaxWidth(w).Render(rightBadge + " " + left)
 	}
-	gap := strings.Repeat(" ", w-lipgloss.Width(left)-pomoW)
-	return left + gap + pomoBadge
+	gap := strings.Repeat(" ", w-lipgloss.Width(left)-rightW)
+	return left + gap + rightBadge
 }
 
 func maxInt(a, b int) int {

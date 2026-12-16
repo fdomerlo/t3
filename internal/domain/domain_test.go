@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -339,5 +340,33 @@ func TestRecurrenceParsingAndNextOccurrence(t *testing.T) {
 	nextMonth, err := domain.NextOccurrenceDate("monthly", jan31, nil, loc)
 	if err != nil || nextMonth.Format(time.DateOnly) != "2027-02-28" {
 		t.Fatalf("expected 2027-02-28, got %v err=%v", nextMonth, err)
+	}
+}
+
+func TestSyncIDAndTombstoneValidation(t *testing.T) {
+	uuidV4Re := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	seen := make(map[string]bool)
+	for range 64 {
+		id := domain.NewSyncID()
+		if !uuidV4Re.MatchString(id) {
+			t.Fatalf("expected UUIDv4 sync_id, got %q", id)
+		}
+		if seen[id] {
+			t.Fatalf("duplicate sync_id generated: %q", id)
+		}
+		seen[id] = true
+	}
+
+	if _, err := domain.ParseSyncEntityType("TASK"); err != nil {
+		t.Fatalf("expected valid entity type, got %v", err)
+	}
+	if _, err := domain.ParseSyncEntityType("unknown"); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for unknown entity type, got %v", err)
+	}
+	if err := (domain.Tombstone{EntityType: domain.SyncEntityTask, SyncID: "abc"}).Validate(); err != nil {
+		t.Fatalf("expected valid tombstone, got %v", err)
+	}
+	if err := (domain.Tombstone{EntityType: domain.SyncEntityTask, SyncID: "  "}).Validate(); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for empty tombstone sync_id, got %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 )
@@ -57,7 +58,13 @@ func (s *Store) DeleteLabel(ctx context.Context, name string) error {
 	if norm == "" {
 		return fmt.Errorf("%w: label name is required", domain.ErrInvalidInput)
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM labels WHERE name = ?`, norm)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete label tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM labels WHERE name = ?`, norm)
 	if err != nil {
 		return fmt.Errorf("delete label: %w", err)
 	}
@@ -67,6 +74,16 @@ func (s *Store) DeleteLabel(ctx context.Context, name string) error {
 	}
 	if affected == 0 {
 		return fmt.Errorf("%w: label %q", domain.ErrNotFound, name)
+	}
+	if err := recordTombstoneTx(ctx, tx, domain.Tombstone{
+		EntityType: domain.SyncEntityLabel,
+		SyncID:     norm,
+		DeletedAt:  time.Now().UTC(),
+	}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete label: %w", err)
 	}
 	return nil
 }

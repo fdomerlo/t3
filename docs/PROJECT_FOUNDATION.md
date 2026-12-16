@@ -5,10 +5,10 @@
 
 ## 2. Principios de Arquitectura
 - **Binario único y portable (`t3`):** compilado en Go sin dependencias externas en tiempo de ejecución (driver SQLite en Go puro para evitar CGO y facilitar compilación cruzada).
-- **Local-First:** toda operación de lectura/escritura ocurre contra una base de datos SQLite local (`$XDG_DATA_HOME/tui-task-traker/data.db` o ruta configurable vía `--db` / `T3_DB_PATH`), con snapshots consistentes y sincronización opcional vía `rclone`.
+- **Local-First:** toda operación de lectura/escritura ocurre contra una base de datos SQLite local (`$XDG_DATA_HOME/tui-task-traker/data.db` o ruta configurable vía `--db` / `T3_DB_PATH`), con snapshots consistentes y sincronización multi-dispositivo vía Git (`t3 sync`) o `rclone` (`--backend rclone`).
 - **Dualidad TUI + CLI + MCP:**
   - Ejecutar `t3` sin argumentos abre la interfaz interactiva (**TUI**).
-  - Los subcomandos (`t3 add`, `t3 list`, `t3 move`, `t3 edit`, `t3 start`, `t3 stop`, `t3 status`, `t3 done`, `t3 checklist`, `t3 agenda`, `t3 goal`, `t3 report`, `t3 review`, `t3 cycle`, `t3 project`, `t3 label`, `t3 export`, `t3 import`, `t3 snapshot`, `t3 sync`) permiten automatización desde scripts, hooks o barras de estado (Waybar, tmux, etc.).
+  - Los subcomandos (`t3 add`, `t3 list`, `t3 move`, `t3 edit`, `t3 start`, `t3 stop`, `t3 status`, `t3 done`, `t3 checklist`, `t3 agenda`, `t3 goal`, `t3 report`, `t3 review`, `t3 cycle`, `t3 project`, `t3 label`, `t3 export`, `t3 import`, `t3 snapshot`, `t3 sync [init|status|pull|push]`) permiten automatización desde scripts, hooks o barras de estado (Waybar, tmux, etc.).
   - `t3 mcp` expone proyectos, tareas, estados y timers a asistentes de IA mediante JSON-RPC 2.0 sobre stdio.
 - **Separación estricta de capas:** la lógica de dominio y persistencia no importa paquetes de Bubble Tea ni Lip Gloss.
 - **Distribución reproducible:** releases publicadas automáticamente al pushear un tag `v*`, con binarios compilados mediante `make dist` y checksums.
@@ -21,7 +21,7 @@
 - **CLI Parsing:** `github.com/spf13/cobra`
 - **Persistencia:** SQLite local mediante `modernc.org/sqlite` (sin CGO) + migraciones SQL embebidas (`embed`).
 - **MCP:** servidor JSON-RPC 2.0 sobre stdin/stdout usando solo la biblioteca estándar.
-- **Sincronización opcional:** `rclone` en `$PATH` para `t3 sync push` / `pull`.
+- **Sincronización opcional:** `git` en `$PATH` para sincronización multi-dispositivo (`t3 sync`) y `rclone` para backend legacy de archivo único (`--backend rclone`).
 - **Notificaciones opcionales:** `notify-send` en `$PATH` para alertas Pomodoro.
 
 ## 4. Modelo de Dominio
@@ -35,6 +35,7 @@
 
 2. **`Cycle` (Sprint / Iteración)**
    - `id` (INTEGER PK)
+   - `sync_id` (TEXT UNIQUE) — identidad estable multi-dispositivo (UUIDv4)
    - `name` (TEXT, ej: `"Sprint 1"`)
    - `start_date` (DATE)
    - `end_date` (DATE)
@@ -42,6 +43,7 @@
 
 3. **`Task` (Issue)**
    - `id` (INTEGER PK)
+   - `sync_id` (TEXT UNIQUE) — identidad estable multi-dispositivo (UUIDv4)
    - `project_id` (FK -> `projects.id`)
    - `cycle_id` (FK nullable -> `cycles.id`)
    - `code` (TEXT UNIQUE, ej: `"CORE-1"`)
@@ -62,9 +64,11 @@
 
 5. **`TimeEntry`**
    - `id` (INTEGER PK)
+   - `sync_id` (TEXT UNIQUE) — identidad estable multi-dispositivo (UUIDv4)
+   - `device_id` (TEXT) — origen del dispositivo para diagnóstico en sync
    - `task_id` (FK -> `tasks.id`)
    - `started_at` (DATETIME NOT NULL)
-   - `ended_at` (DATETIME NULL) — si es `NULL`, es el timer activo.
+   - `ended_at` (DATETIME NULL) — si es `NULL`, es el timer activo (no se exporta a sync hasta detenerse).
    - `note` (TEXT)
 
 6. **`ChecklistItem`**
@@ -80,8 +84,14 @@
    - `daily_goal_minutes`, `weekly_goal_minutes`, `break_every_minutes` (INTEGER >= 0, `0` desactiva la regla)
    - `updated_at` (DATETIME)
 
+8. **`Tombstone` (`sync_tombstones`)**
+   - `entity_type` (`task`, `cycle`, `time_entry`, `project`, `label`)
+   - `entity_key` (`sync_id`, `project.key` o `label.name`)
+   - `deleted_at` (DATETIME UTC) — propaga eliminaciones entre dispositivos sin perder coherencia.
+
 ### Reglas de Negocio Invariantes
-- **Checklists embebidas:** cada tarea puede tener pasos en `task_checklists` (sin contaminar la vista principal como subtareas sueltas), con progreso roll-up `done/total` calculado en consulta y preservado al exportar/importar JSON o Markdown.
+- **Checklists embebidas:** cada tarea puede tener pasos en `task_checklists` (sin contaminar la vista principal como subtareas sueltas), con progreso roll-up `done/total` calculado en consulta y preservado al exportar/importar JSON, Markdown y snapshots de sync Git. Toda mutación de checklist actualiza `tasks.updated_at` para preservar la semántica LWW en sincronización.
+- **Identidad estable y sincronización Git:** migración `008_sync_identity.sql` asigna `sync_id` inmutable a ciclos, tareas y sesiones cerradas y registra `sync_tombstones` al eliminar entidades. El árbol de sincronización particionado (`projects.json`, `labels.json`, `cycles.json`, `focus_settings.json`, `tasks/<sync_id>.json`, `time_entries/YYYY-MM.jsonl`, `tombstones.json`, `views.json`) evita conflictos binarios y resuelve colisiones de `code` o ediciones concurrentes de forma determinista.
 - **Recurrencia automática:** al completar (`done`) una tarea recurrente por primera vez, se genera automáticamente la siguiente ocurrencia (`todo`) preservando proyecto, ciclo, labels, checklists (reiniciados) y calculando su próximo `due_date`.
 - **Agenda diaria:** `AgendaService` combina tareas vencidas, planificadas para el día, abiertas sin fecha y el timeline cronológico real del día trabajado en zona horaria local.
 - **Reasignación entre proyectos:** mover una o varias tareas a otro proyecto recalcula su `code` correlativo en el proyecto destino dentro de una transacción preservando `id`, sesiones de tiempo, labels y checklists.
@@ -112,7 +122,9 @@ tui-task-traker/
 │   ├── tui/                # Model-Update-View, keymap y estilos
 │   ├── mcp/                # Servidor JSON-RPC 2.0 sobre stdio
 │   ├── sync/
-│   │   └── rclone/         # Push/pull de snapshots vía rclone
+│   │   ├── config/         # Configuración XDG (sync.json) y device_id
+│   │   ├── git/            # Cliente Git CLI (clone, pull --rebase, push, conflictos)
+│   │   └── rclone/         # Push/pull legacy de snapshots SQLite vía rclone
 │   └── version/            # Metadatos de versión
 ├── docs/                   # Visión, arquitectura y roadmap
 ├── assets/                 # Demo y recursos del README
