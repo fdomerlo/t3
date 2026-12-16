@@ -403,10 +403,14 @@ func TestCLIReportTableJSONAndTimezones(t *testing.T) {
 
 func TestCLISnapshotAndSyncWorkflow(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "xdg-config"))
 	dbPath := filepath.Join(dir, "t3.db")
 	snapPath := filepath.Join(dir, "snaps", "backup.db")
 	now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
-	opts := cli.Options{Clock: func() time.Time { return now }}
+	opts := cli.Options{
+		Clock:          func() time.Time { return now },
+		SyncConfigPath: filepath.Join(dir, "sync.json"),
+	}
 
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Task in snapshot"); err != nil {
 		t.Fatalf("add INBOX-1: %v", err)
@@ -466,8 +470,8 @@ fi
 	}
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 
-	// t3 sync push --remote
-	out, err = execCLI(t, opts, "--db", dbPath, "sync", "push", "--remote", "gdrive:apps/t3/cli.db")
+	// t3 sync push --backend rclone --remote
+	out, err = execCLI(t, opts, "--db", dbPath, "sync", "push", "--backend", "rclone", "--remote", "gdrive:apps/t3/cli.db")
 	if err != nil {
 		t.Fatalf("sync push: %v", err)
 	}
@@ -475,11 +479,11 @@ fi
 		t.Fatalf("unexpected sync push output: %q", out)
 	}
 
-	// Add INBOX-2 locally again, then t3 sync pull --remote.
+	// Add INBOX-2 locally again, then t3 sync pull --backend rclone --remote.
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Before pull"); err != nil {
 		t.Fatalf("add before pull: %v", err)
 	}
-	out, err = execCLI(t, opts, "--db", dbPath, "sync", "pull", "--remote", "gdrive:apps/t3/cli.db")
+	out, err = execCLI(t, opts, "--db", dbPath, "sync", "pull", "--backend", "rclone", "--remote", "gdrive:apps/t3/cli.db")
 	if err != nil {
 		t.Fatalf("sync pull: %v", err)
 	}
