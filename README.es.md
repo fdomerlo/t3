@@ -94,6 +94,11 @@ t3 checklist toggle 1
 t3 checklist done 1
 t3 checklist delete 1
 
+# Registrar bitácora estructurada en una tarea (note | decision | blocker | handoff)
+t3 note add INBOX-1 "Decidimos mantener sync explícito bajo demanda" --kind decision --author antigravity
+t3 note list INBOX-1 --json
+t3 note delete 1
+
 # Tareas recurrentes y Agenda diaria (planificación "Hoy" / "Mañana")
 t3 add "Daily standup" --due today --recur daily -e 15m
 t3 agenda --date today
@@ -223,13 +228,13 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | Contexto | Atajo | Acción |
 | :--- | :--- | :--- |
 | Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación, fecha límite, recurrencia, labels, ciclo, estado, prioridad y proyecto |
-| Panel de detalle | `c` / `v` / `Tab` | Agregar paso a checklist / marcar paso / alternar entre Checklist y Time Entries |
+| Panel de detalle | `c` / `v` / `b` / `Tab` | Agregar paso a checklist / marcar paso / agregar nota en Bitácora (`Tab` rota el tipo dentro del alta) / alternar entre `Checklist` → `Bitácora` → `Time Entries` |
 | Aviso de inactividad | `s` / `Enter` / `Esc` | Mantener el timer corriendo |
 | Aviso de inactividad | `t` | Recortar la sesión hasta la última actividad |
 | Paleta de comandos | `↑` / `↓`, `Enter`, `Esc` | Mover, ejecutar, cancelar |
 | Panel de detalle | `a` | Agregar registro manual de tiempo |
 | Panel de detalle | `e` | Editar registro de tiempo seleccionado |
-| Panel de detalle | `x` | Eliminar paso de checklist o registro de tiempo seleccionado |
+| Panel de detalle | `x` | Eliminar paso de checklist, nota de Bitácora o registro de tiempo seleccionado |
 | Panel de detalle | `Esc` | Volver a la lista principal |
 | Resumen Diario (`r`) | `Space` / `Enter` / `a` | Rotar acción de arrastre (`carry_over`, `backlog`, `done`, `keep`) |
 | Resumen Diario (`r`) | `d` / `b` | Marcar `done` / enviar a `backlog` |
@@ -266,7 +271,7 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | `t3_project` | Gestiona proyectos (`list`, `create`, `rename`, `delete`) | `action` (`list\|create\|rename\|delete`), `key`, `name` |
 | `t3_cycle` | Gestiona ciclos/sprints (`list`, `active`, `create`, `update`, `activate`, `close`, `delete`) | `action`, `id`, `name`, `start_date`, `end_date`, `active`, `next_cycle_id` |
 | `t3_list_tasks` | Lista tareas con filtros opcionales y búsqueda | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |
-| `t3_get_task` | Consulta el detalle completo de una tarea (descripción, checklist, logs de tiempo) | `code` *(requerido)* |
+| `t3_get_task` | Consulta el detalle completo de una tarea (descripción, checklist, bitácora, logs de tiempo) | `code` *(requerido)* |
 | `t3_create_task` | Crea una nueva tarea (por defecto `INBOX` / `backlog`, o `todo` si tiene `due`, proyecto o ciclo) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels`, `cycle`, `checklist` |
 | `t3_update_task` | Edita campos de una tarea (incluye `append_description`) | `code` *(requerido)*, `title`, `description`, `append_description`, `estimate_minutes`, `priority`, `status`, `due`, `recurrence`, `labels`, `project`, `cycle` |
 | `t3_update_task_status` | Cambia el estado de una tarea por su código | `code` *(requerido)*, `status` *(requerido: `backlog\|todo\|in_progress\|done\|canceled`)* |
@@ -274,10 +279,24 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | `t3_delete_task` | Elimina una o varias tareas | `code` o `codes` |
 | `t3_list_labels` | Lista los labels reutilizables | *(ninguno)* |
 | `t3_checklist` | Gestiona pasos de checklist de una tarea | `action` *(requerido: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
+| `t3_note` | Gestiona entradas de bitácora estructurada en una tarea | `action` *(requerido: `add\|list\|delete`)*, `code`, `kind` (`note\|decision\|blocker\|handoff`), `author`, `body`, `note_id` |
 | `t3_agenda` | Consulta timeline/agenda diaria o planifica tareas | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_goal` | Consulta progreso de metas o configura objetivos y pausas | `action` (`status\|set`), `daily_minutes`, `weekly_minutes`, `break_every_minutes` |
+| `t3_report` | Genera reporte de tiempo y completadas por período | `period` (`today\|yesterday\|week\|custom`), `from`, `to`, `project`, `cycle` |
+| `t3_review` | Consulta revisión diaria o cierra la jornada con decisiones de arrastre | `action` (`status\|close`), `project`, `cycle`, `decisions`, `carry_all_pending`, `stop_active_timer` |
+| `t3_sync` | Sincronización multi-dispositivo explícita bajo demanda | `action` (`status\|pull\|push\|sync`), `fetch` |
 | `t3_timer` | Controla el cronómetro activo | `action` *(requerido: `start\|resume\|stop\|status`)*, `code` *(requerido cuando `action == "start"`)*, `note` |
 | `t3_log` | Gestiona registros manuales de tiempo | `action` *(requerido: `add\|list\|edit\|delete`)*, `code`, `entry_id`, `duration`, `minutes`, `note` |
+
+### MCP Resources expuestos
+
+- `resources/list` y `resources/read` exponen **`t3://context/active`**, un snapshot JSON liviano con el ciclo activo, cronómetro en curso, tareas `in_progress`, progreso de metas de foco y últimas notas `handoff` recientes.
+
+### Protocolo recomendado para agentes
+
+1. **Al arrancar:** leer `t3://context/active` (o `t3_list_tasks`) y `t3_get_task` sobre la tarea objetivo para recuperar checklist y notas `decision`/`handoff` previas.
+2. **Durante la ejecución:** iniciar `t3_timer` cuando corresponda tracking real, actualizar `t3_checklist` y registrar decisiones relevantes con `t3_note` (`kind: "decision"`).
+3. **Al cerrar o quedar bloqueado:** dejar un `t3_note` (`kind: "handoff"` o `"blocker"`) con archivos modificados, checks ejecutados y siguiente paso concreto antes de detener el timer. Ejecutar `t3_sync` explícitamente cuando se requiera sincronizar entre equipos.
 
 ---
 

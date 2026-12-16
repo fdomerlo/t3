@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -1376,5 +1377,61 @@ func TestCLIGitSyncInitStatusPullPush(t *testing.T) {
 	listA, err := execCLI(t, optsA, "--db", dbA, "list")
 	if err != nil || !strings.Contains(listA, "From CLI B") {
 		t.Fatalf("expected From CLI B on A after pull, got:\n%s err=%v", listA, err)
+	}
+}
+
+func TestCLINoteAddListAndDelete(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "t3.db")
+	now := time.Date(2026, 12, 16, 14, 0, 0, 0, time.UTC)
+	opts := cli.Options{
+		Clock:    func() time.Time { return now },
+		Location: time.UTC,
+	}
+
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Work log target"); err != nil {
+		t.Fatalf("add task: %v", err)
+	}
+
+	out, err := execCLI(t, opts, "--db", dbPath, "note", "add", "INBOX-1", "Decided", "to", "use", "Body", "--kind", "decision", "--author", "antigravity")
+	if err != nil {
+		t.Fatalf("note add: %v", err)
+	}
+	if !strings.Contains(out, "[decision]") || !strings.Contains(out, "INBOX-1") || !strings.Contains(out, "antigravity") {
+		t.Fatalf("unexpected note add output: %q", out)
+	}
+
+	jsonOut, err := execCLI(t, opts, "--db", dbPath, "note", "list", "INBOX-1", "--json")
+	if err != nil {
+		t.Fatalf("note list --json: %v", err)
+	}
+	var notes []struct {
+		ID     int64  `json:"id"`
+		Kind   string `json:"kind"`
+		Author string `json:"author"`
+		Body   string `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(jsonOut), &notes); err != nil {
+		t.Fatalf("parse note list json: %v\n%s", err, jsonOut)
+	}
+	if len(notes) != 1 || notes[0].Kind != "decision" || notes[0].Author != "antigravity" || notes[0].Body != "Decided to use Body" {
+		t.Fatalf("unexpected notes json: %+v", notes)
+	}
+
+	textOut, err := execCLI(t, opts, "--db", dbPath, "note", "list", "INBOX-1")
+	if err != nil {
+		t.Fatalf("note list text: %v", err)
+	}
+	if strings.Contains(textOut, "\x1b[") || !strings.Contains(textOut, "INBOX-1 Notes (1)") || !strings.Contains(textOut, "Decided to use Body") {
+		t.Fatalf("unexpected text note list output: %q", textOut)
+	}
+
+	delOut, err := execCLI(t, opts, "--db", dbPath, "note", "delete", fmt.Sprintf("#%d", notes[0].ID))
+	if err != nil || !strings.Contains(delOut, "Deleted note #") {
+		t.Fatalf("note delete: out=%q err=%v", delOut, err)
+	}
+
+	emptyOut, err := execCLI(t, opts, "--db", dbPath, "note", "list", "INBOX-1")
+	if err != nil || !strings.Contains(emptyOut, "No notes for INBOX-1.") {
+		t.Fatalf("expected empty notes message, got %q err=%v", emptyOut, err)
 	}
 }

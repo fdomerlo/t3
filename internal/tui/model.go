@@ -19,6 +19,27 @@ import (
 
 const splitViewMinWidth = 110
 
+const (
+	detailSecChecklist = 0
+	detailSecNotes     = 1
+	detailSecEntries   = 2
+	detailSecCount     = 3
+)
+
+var noteKindOrder = []domain.NoteKind{
+	domain.NoteKindNote,
+	domain.NoteKindDecision,
+	domain.NoteKindBlocker,
+	domain.NoteKindHandoff,
+}
+
+func noteKindByIndex(idx int) domain.NoteKind {
+	if idx < 0 || idx >= len(noteKindOrder) {
+		return domain.NoteKindNote
+	}
+	return noteKindOrder[idx]
+}
+
 type FilterMode int
 
 const (
@@ -63,6 +84,8 @@ const (
 	modeConfirmDeleteEntry
 	modeAddChecklist
 	modeConfirmDeleteChecklist
+	modeAddNote
+	modeConfirmDeleteNote
 	modeConfirmDeleteTask
 	modeNewCycle
 	modeNewProject
@@ -168,6 +191,7 @@ type Model struct {
 	goalSvc      *service.GoalService
 	labelSvc     *service.LabelService
 	checklistSvc *service.ChecklistService
+	noteSvc      *service.NoteService
 	transferSvc  *service.TransferService
 	syncSvc      *service.SyncService
 	dataVersion  func(context.Context) (int64, error)
@@ -204,7 +228,9 @@ type Model struct {
 	detailEntryCursor     int
 	detailChecklist       []domain.ChecklistItem
 	detailChecklistCursor int
-	detailSection         int // 0 = checklist, 1 = time entries
+	detailNotes           []domain.TaskNote
+	detailNoteCursor      int
+	detailSection         int // 0 = checklist, 1 = bitácora, 2 = time entries
 
 	reviewOpen        bool
 	reviewReport      *service.Report
@@ -266,10 +292,13 @@ type Model struct {
 
 	deletingEntryID     int64
 	deletingChecklistID int64
+	deletingNoteID      int64
 	deletingTaskID      int64
 	deletingTaskCode    string
 	deletingTaskRefs    []string
 	checklistInput      textinput.Model
+	noteInput           textinput.Model
+	noteKindIdx         int
 
 	batchStatusIdx   int
 	batchPriorityIdx int
@@ -476,6 +505,12 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	checklistIn.CharLimit = 200
 	checklistIn.Width = 44
 
+	noteIn := textinput.New()
+	noteIn.Placeholder = "Nueva nota en bitácora..."
+	noteIn.Prompt = "✎ "
+	noteIn.CharLimit = 500
+	noteIn.Width = 44
+
 	goalDailyIn := textinput.New()
 	goalDailyIn.Placeholder = "4h, 240m, o 0"
 	goalDailyIn.Prompt = ""
@@ -562,6 +597,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		goalSvc:           cfg.GoalSvc,
 		labelSvc:          cfg.LabelSvc,
 		checklistSvc:      cfg.ChecklistSvc,
+		noteSvc:           cfg.NoteSvc,
 		transferSvc:       cfg.TransferSvc,
 		syncSvc:           cfg.SyncSvc,
 		dataVersion:       cfg.DataVersion,
@@ -577,8 +613,9 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		now:               time.Now().UTC(),
 		filterMode:        FilterActive,
 		mode:              modeNormal,
-		detailSection:     1,
+		detailSection:     detailSecEntries,
 		checklistInput:    checklistIn,
+		noteInput:         noteIn,
 		pomodoroPhase:     pomodoroFocus,
 		pomodoroDur:       pomoDur,
 		breakDur:          brkDur,

@@ -31,6 +31,7 @@ type testTUIEnv struct {
 	goalSvc      *service.GoalService
 	labelSvc     *service.LabelService
 	checklistSvc *service.ChecklistService
+	noteSvc      *service.NoteService
 	transferSvc  *service.TransferService
 	now        *time.Time
 	bellCount  *int
@@ -62,7 +63,8 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 	goalSvc := service.NewGoalService(store, reportSvc, service.WithGoalClock(clock), service.WithGoalLocation(loc))
 	labelSvc := service.NewLabelService(store)
 	checklistSvc := service.NewChecklistService(store, store, service.WithChecklistClock(clock))
-	transferSvc := service.NewTransferService(store, store, store, store, service.WithTransferClock(clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store))
+	noteSvc := service.NewNoteService(store, store, service.WithNoteClock(clock))
+	transferSvc := service.NewTransferService(store, store, store, store, service.WithTransferClock(clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store), service.WithTransferNoteRepository(store))
 	reviewSvc := service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(loc))
 
 	m := NewModel(context.Background(), Config{
@@ -76,6 +78,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		GoalSvc:          goalSvc,
 		LabelSvc:         labelSvc,
 		ChecklistSvc:     checklistSvc,
+		NoteSvc:          noteSvc,
 		TransferSvc:      transferSvc,
 		PomodoroDuration: 25 * time.Minute,
 		BreakDuration:    5 * time.Minute,
@@ -98,6 +101,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		goalSvc:      goalSvc,
 		labelSvc:     labelSvc,
 		checklistSvc: checklistSvc,
+		noteSvc:      noteSvc,
 		transferSvc:  transferSvc,
 		now:         &now,
 		bellCount:  &bells,
@@ -1766,14 +1770,18 @@ func TestTUIChecklistCRUDAndRollup(t *testing.T) {
 		t.Fatalf("expected checklist rollup & done item in detail view:\n%s", detailView)
 	}
 
-	// Switch section with Tab (checklist -> time entries) and back.
+	// Switch section with Tab (checklist -> bitácora -> time entries -> checklist).
 	m, _ = sendKey(t, m, tea.KeyTab)
-	if m.detailSection != 1 {
-		t.Fatalf("expected detailSection 1 (entries) after Tab, got %d", m.detailSection)
+	if m.detailSection != detailSecNotes {
+		t.Fatalf("expected detailSection %d (bitácora) after first Tab, got %d", detailSecNotes, m.detailSection)
 	}
 	m, _ = sendKey(t, m, tea.KeyTab)
-	if m.detailSection != 0 {
-		t.Fatalf("expected detailSection 0 (checklist) after second Tab, got %d", m.detailSection)
+	if m.detailSection != detailSecEntries {
+		t.Fatalf("expected detailSection %d (entries) after second Tab, got %d", detailSecEntries, m.detailSection)
+	}
+	m, _ = sendKey(t, m, tea.KeyTab)
+	if m.detailSection != detailSecChecklist {
+		t.Fatalf("expected detailSection %d (checklist) after third Tab, got %d", detailSecChecklist, m.detailSection)
 	}
 
 	// Move down to second item and delete with 'x' -> 'y'.
@@ -2612,8 +2620,8 @@ func TestTUITaskOrderingAndDetailMouseInteraction(t *testing.T) {
 	entryX := strings.Index(strings.Split(narrowView, "\n")[entryY], "session work")
 	nxt, _ = m.Update(tea.MouseMsg{X: entryX + 1, Y: entryY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
-	if m.detailSection != 1 || m.detailEntryCursor != 0 {
-		t.Fatalf("expected detailSection=1 after clicking entry, got sec=%d cur=%d", m.detailSection, m.detailEntryCursor)
+	if m.detailSection != detailSecEntries || m.detailEntryCursor != 0 {
+		t.Fatalf("expected detailSection=%d after clicking entry, got sec=%d cur=%d", detailSecEntries, m.detailSection, m.detailEntryCursor)
 	}
 	now = now.Add(120 * time.Millisecond)
 	nxt, _ = m.Update(tea.MouseMsg{X: entryX + 1, Y: entryY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
@@ -3081,5 +3089,64 @@ func TestTUILiveReloadOnExternalDataVersionChange(t *testing.T) {
 	}
 	if !m.lastActivity.Equal(initialActivity) {
 		t.Fatalf("expected external live reload not to bump user lastActivity: before=%v after=%v", initialActivity, m.lastActivity)
+	}
+}
+
+func TestTUIBitacoraCRUDAndTabCycle(t *testing.T) {
+	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+	ctx := context.Background()
+
+	_, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Bitácora TUI", Status: domain.StatusTodo})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	m := env.model
+	nxt, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = runModelCmd(t, nxt.(Model), nxt.(Model).RefreshCmd())
+
+	// Open detail view on INBOX-1.
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if !m.detailOpen {
+		t.Fatal("expected detail panel open")
+	}
+
+	// Open inline Bitácora form with 'b', cycle kind 3x via Tab (note -> decision -> blocker -> handoff), submit.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'b')
+	if m.mode != modeAddNote {
+		t.Fatalf("expected modeAddNote, got %v", m.mode)
+	}
+	for range 3 {
+		m, _ = sendKey(t, m, tea.KeyTab)
+	}
+	m = sendRunesAndExec(t, m, "Handoff ready for Fase 3")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	if len(m.detailNotes) != 1 || m.detailNotes[0].Kind != domain.NoteKindHandoff || m.detailNotes[0].Body != "Handoff ready for Fase 3" {
+		t.Fatalf("unexpected detailNotes after add: %+v", m.detailNotes)
+	}
+	if m.detailSection != detailSecNotes {
+		t.Fatalf("expected detailSection=%d after adding note, got %d", detailSecNotes, m.detailSection)
+	}
+	detailView := ansi.Strip(m.View())
+	for _, want := range []string{"Bitácora (1)", "[handoff]", "(human)", "Handoff ready for Fase 3"} {
+		if !strings.Contains(detailView, want) {
+			t.Fatalf("expected %q in detail view:\n%s", want, detailView)
+		}
+	}
+
+	// Delete note via 'x' -> 'y'.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'x')
+	if m.mode != modeConfirmDeleteNote {
+		t.Fatalf("expected modeConfirmDeleteNote, got %v", m.mode)
+	}
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'y')
+	m = runModelCmd(t, m, cmd)
+	if len(m.detailNotes) != 0 {
+		t.Fatalf("expected 0 notes remaining after delete, got %d", len(m.detailNotes))
 	}
 }

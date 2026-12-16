@@ -49,9 +49,10 @@ type KeyMap struct {
 	CyclePriority  key.Binding
 	MarkDone       key.Binding
 	EditTask       key.Binding
-	AddChecklist   key.Binding
+	AddChecklist    key.Binding
 	ToggleChecklist key.Binding
-	SwitchSection  key.Binding
+	AddNote         key.Binding
+	SwitchSection   key.Binding
 	AddEntry       key.Binding
 	EditEntry      key.Binding
 	DeleteEntry    key.Binding
@@ -244,6 +245,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("v"),
 			key.WithHelp("v", "marcar paso"),
 		),
+		AddNote: key.NewBinding(
+			key.WithKeys("b", "N"),
+			key.WithHelp("b", "+nota"),
+		),
 		SwitchSection: key.NewBinding(
 			key.WithKeys("tab"),
 			key.WithHelp("tab", "sección"),
@@ -304,7 +309,7 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 		{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail},
 		{k.ToggleTimer, k.TogglePomodoro, k.FocusGoals, k.DailyReview, k.Agenda, k.Reports, k.NewTask, k.Sync, k.DeleteTask, k.MoveProject, k.CycleStatus, k.CyclePriority, k.MarkDone},
 		{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.Search, k.Clear},
-		{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Help, k.Quit},
+		{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.AddNote, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Help, k.Quit},
 	}
 }
 
@@ -363,15 +368,15 @@ func (m Model) activeHelpMap() help.KeyMap {
 		if m.isSplitView() {
 			navRow = append(navRow, k.FocusList)
 		}
-		short := []key.Binding{k.Up, k.Down, k.EditTask, k.AddChecklist, k.ToggleChecklist, k.AddEntry, k.DeleteEntry, k.ToggleTimer, k.Clear, k.Help}
+		short := []key.Binding{k.Up, k.Down, k.EditTask, k.AddChecklist, k.ToggleChecklist, k.AddNote, k.AddEntry, k.DeleteEntry, k.ToggleTimer, k.Clear, k.Help}
 		if m.isSplitView() {
-			short = []key.Binding{k.FocusList, k.Up, k.Down, k.EditTask, k.AddChecklist, k.ToggleChecklist, k.AddEntry, k.DeleteEntry, k.Clear, k.Help}
+			short = []key.Binding{k.FocusList, k.Up, k.Down, k.EditTask, k.AddChecklist, k.ToggleChecklist, k.AddNote, k.AddEntry, k.DeleteEntry, k.Clear, k.Help}
 		}
 		return contextualHelpMap{
 			short: short,
 			full: [][]key.Binding{
 				navRow,
-				{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry},
+				{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.AddNote, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry},
 				{k.ToggleTimer, k.CycleStatus, k.CyclePriority, k.MoveProject, k.MarkDone, k.TogglePomodoro, k.Clear, k.Help, k.Quit},
 			},
 		}

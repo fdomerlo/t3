@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
@@ -751,7 +752,7 @@ func (m Model) renderDetailPanel(w int) string {
 	boxW := maxInt(w-2, 20)
 	innerW := maxInt(boxW-2, 18)
 
-	hint := "c +paso · v check · Tab sección · x borrar · i editar · a log · e editar log · t timer · Esc volver"
+	hint := "c +paso · v check · Tab sección · b +nota · x borrar · i editar · a log · e editar log · t timer · Esc volver"
 	if m.isSplitView() {
 		if m.detailFocused {
 			hint = "←/h lista · " + hint
@@ -779,6 +780,8 @@ type detailContentLayout struct {
 	focusLine           int
 	checklistHeaderLine int
 	checklistRowLines   []int
+	notesHeaderLine     int
+	noteRowLines        []int
 	entriesHeaderLine   int
 	entryRowLines       []int
 }
@@ -789,6 +792,7 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 		return detailContentLayout{
 			content:             m.styles.EmptyState.Render(truncateText("Selecciona una tarea para ver su detalle.", innerW)),
 			checklistHeaderLine: -1,
+			notesHeaderLine:     -1,
 			entriesHeaderLine:   -1,
 		}
 	}
@@ -846,7 +850,7 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 	checklistTitle := fmt.Sprintf("Checklist (%d/%d)", task.Checklist.Done, task.Checklist.Total)
-	if m.detailSection == 0 && len(m.detailChecklist) > 0 {
+	if m.detailSection == detailSecChecklist {
 		checklistTitle = "▸ " + checklistTitle
 	}
 	checklistHeaderLine := len(lines)
@@ -868,7 +872,7 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 	} else {
 		for idx, item := range m.detailChecklist {
 			cursor := "  "
-			isSelectedItem := m.detailSection == 0 && idx == m.detailChecklistCursor
+			isSelectedItem := m.detailSection == detailSecChecklist && idx == m.detailChecklistCursor
 			if isSelectedItem {
 				cursor = "▶ "
 				if m.mode == modeNormal {
@@ -892,8 +896,69 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 	}
 
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+	notesHeaderLine := len(lines)
+	noteRowLines := make([]int, 0, len(m.detailNotes))
+	if len(m.detailNotes) == 0 && m.mode != modeAddNote && m.mode != modeConfirmDeleteNote {
+		titlePrefix := ""
+		if m.detailSection == detailSecNotes {
+			titlePrefix = "▸ "
+		}
+		header := fmt.Sprintf("%s %s", m.styles.SectionTitle.Render(titlePrefix+"Bitácora (0)"), m.styles.EmptyState.Render("— pulsa 'b' para agregar"))
+		lines = append(lines, lipgloss.NewStyle().MaxWidth(innerW).Render(header))
+	} else {
+		notesTitle := fmt.Sprintf("Bitácora (%d)", len(m.detailNotes))
+		if m.detailSection == detailSecNotes {
+			notesTitle = "▸ " + notesTitle
+		}
+		lines = append(lines, m.styles.SectionTitle.Render(notesTitle))
+
+		switch m.mode {
+		case modeAddNote:
+			focusLine = len(lines)
+			kindBadge := renderNoteKindBadge(noteKindByIndex(m.noteKindIdx), m.styles)
+			lines = append(lines, lipgloss.NewStyle().MaxWidth(innerW).Render(fmt.Sprintf("%s  %s", m.styles.ModalTitle.Render("Nueva nota (Tab tipo · Enter guardar · Esc cancelar)"), kindBadge)))
+			lines = append(lines, truncateText("▶ "+m.noteInput.View(), innerW))
+		case modeConfirmDeleteNote:
+			focusLine = len(lines)
+			lines = append(lines, m.styles.FeedbackErr.Render(truncateText(fmt.Sprintf("¿Eliminar nota #%d? (y/Enter confirmar, n/Esc cancelar)", m.deletingNoteID), innerW)))
+		}
+
+		if len(m.detailNotes) == 0 {
+			lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin notas en bitácora. Pulsa 'b' para agregar.", innerW)))
+		} else {
+			loc := m.location
+			if loc == nil {
+				loc = time.Local
+			}
+			for idx, note := range m.detailNotes {
+				cursor := "  "
+				isSelectedNote := m.detailSection == detailSecNotes && idx == m.detailNoteCursor
+				if isSelectedNote {
+					cursor = "▶ "
+					if m.mode == modeNormal {
+						focusLine = len(lines)
+					}
+				}
+				noteRowLines = append(noteRowLines, len(lines))
+				ts := note.CreatedAt.In(loc).Format("2006-01-02 15:04")
+				badge := renderNoteKindBadge(note.Kind, m.styles)
+				metaLine := fmt.Sprintf("%s%s %s (%s)", cursor, badge, m.styles.Muted.Render(ts), m.styles.HeaderMeta.Render(note.Author))
+				if isSelectedNote {
+					lines = append(lines, m.styles.RowSelected.Width(innerW).Render(truncateText(ansi.Strip(metaLine), innerW)))
+				} else {
+					lines = append(lines, lipgloss.NewStyle().MaxWidth(innerW).Render(metaLine))
+				}
+				bodyLines := wrapText(note.Body, maxInt(innerW-4, 12))
+				for _, bl := range bodyLines {
+					lines = append(lines, "    "+m.styles.RowNormal.Render(bl))
+				}
+			}
+		}
+	}
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 	entriesTitle := fmt.Sprintf("Time Entries (%d)", len(m.detailEntries))
-	if m.detailSection == 1 && len(m.detailChecklist) > 0 {
+	if m.detailSection == detailSecEntries {
 		entriesTitle = "▸ " + entriesTitle
 	}
 	entriesHeaderLine := len(lines)
@@ -914,7 +979,7 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 	} else {
 		for idx, entry := range m.detailEntries {
 			cursor := "  "
-			isSelectedEntry := m.detailSection == 1 && idx == m.detailEntryCursor
+			isSelectedEntry := m.detailSection == detailSecEntries && idx == m.detailEntryCursor
 			if isSelectedEntry {
 				cursor = "▶ "
 				if m.mode == modeNormal {
@@ -949,6 +1014,8 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 		focusLine:           focusLine,
 		checklistHeaderLine: checklistHeaderLine,
 		checklistRowLines:   checklistRowLines,
+		notesHeaderLine:     notesHeaderLine,
+		noteRowLines:        noteRowLines,
 		entriesHeaderLine:   entriesHeaderLine,
 		entryRowLines:       entryRowLines,
 	}

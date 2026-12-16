@@ -53,6 +53,7 @@ type runtimeServices struct {
 	transfer    *service.TransferService
 	label       *service.LabelService
 	checklist   *service.ChecklistService
+	note        *service.NoteService
 	sync        *service.SyncService
 	dataVersion func(context.Context) (int64, error)
 }
@@ -95,6 +96,7 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 	snapStore := service.NewSyncSnapshotStore(
 		store, store, store, store, store, store, r.clock,
 		service.WithSyncSnapshotChecklists(store),
+		service.WithSyncSnapshotNotes(store),
 		service.WithSyncSnapshotGoals(store),
 	)
 	syncOpts := []service.SyncOption{
@@ -127,9 +129,10 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		review:    reviewSvc,
 		agenda:    agendaSvc,
 		goal:      goalSvc,
-		transfer:  service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store)),
+		transfer:  service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store), service.WithTransferNoteRepository(store)),
 		label:       service.NewLabelService(store),
 		checklist:   service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
+		note:        service.NewNoteService(store, store, service.WithNoteClock(r.clock)),
 		sync:        service.NewSyncService(snapStore, syncOpts...),
 		dataVersion: store.DataVersion,
 	}
@@ -208,6 +211,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 				GoalSvc:          svcs.goal,
 				LabelSvc:         svcs.label,
 				ChecklistSvc:     svcs.checklist,
+				NoteSvc:          svcs.note,
 				TransferSvc:      svcs.transfer,
 				SyncSvc:          service.NewSyncService(svcs.sync.Snapshot(), tuiSyncOpts...),
 				DataVersion:      svcs.dataVersion,
@@ -257,6 +261,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newCycleCmd(rt),
 		newLabelCmd(rt),
 		newChecklistCmd(rt),
+		newNoteCmd(rt),
 		newLogCmd(rt),
 		newReportCmd(rt),
 		newReviewCmd(rt),

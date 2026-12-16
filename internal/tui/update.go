@@ -35,6 +35,7 @@ type dataLoadedMsg struct {
 	detailTaskID    int64
 	detailEntries   []domain.TimeEntry
 	detailChecklist []domain.ChecklistItem
+	detailNotes     []domain.TaskNote
 	loadedAt        time.Time
 	selectTaskID    int64
 	loadSeq         uint64
@@ -55,6 +56,7 @@ type detailLoadedMsg struct {
 	taskID    int64
 	entries   []domain.TimeEntry
 	checklist []domain.ChecklistItem
+	notes     []domain.TaskNote
 	err       error
 }
 
@@ -268,6 +270,7 @@ func (m Model) loadDetailCmd(taskID int64) tea.Cmd {
 		var (
 			entries   []domain.TimeEntry
 			checklist []domain.ChecklistItem
+			notes     []domain.TaskNote
 			err       error
 		)
 		if m.timerSvc != nil {
@@ -282,11 +285,18 @@ func (m Model) loadDetailCmd(taskID int64) tea.Cmd {
 				return detailLoadedMsg{seq: seq, taskID: taskID, err: err}
 			}
 		}
+		if m.noteSvc != nil {
+			_, notes, err = m.noteSvc.List(m.ctx, fmt.Sprintf("%d", taskID))
+			if err != nil && !errors.Is(err, domain.ErrTaskNotFound) {
+				return detailLoadedMsg{seq: seq, taskID: taskID, err: err}
+			}
+		}
 		return detailLoadedMsg{
 			seq:       seq,
 			taskID:    taskID,
 			entries:   entries,
 			checklist: checklist,
+			notes:     notes,
 		}
 	}
 }
@@ -374,6 +384,7 @@ func (m Model) loadDataWithOptsCmd(selectTaskID int64, feedback string, navSeq u
 
 		var entries []domain.TimeEntry
 		var checklist []domain.ChecklistItem
+		var notes []domain.TaskNote
 		if detailID > 0 {
 			entries, err = m.timerSvc.ListTimeEntries(m.ctx, fmt.Sprintf("%d", detailID))
 			if err != nil && !errors.Is(err, domain.ErrTaskNotFound) {
@@ -381,6 +392,12 @@ func (m Model) loadDataWithOptsCmd(selectTaskID int64, feedback string, navSeq u
 			}
 			if m.checklistSvc != nil {
 				_, checklist, err = m.checklistSvc.List(m.ctx, fmt.Sprintf("%d", detailID))
+				if err != nil && !errors.Is(err, domain.ErrTaskNotFound) {
+					return dataLoadedMsg{err: err}
+				}
+			}
+			if m.noteSvc != nil {
+				_, notes, err = m.noteSvc.List(m.ctx, fmt.Sprintf("%d", detailID))
 				if err != nil && !errors.Is(err, domain.ErrTaskNotFound) {
 					return dataLoadedMsg{err: err}
 				}
@@ -406,6 +423,7 @@ func (m Model) loadDataWithOptsCmd(selectTaskID int64, feedback string, navSeq u
 			detailTaskID:    detailID,
 			detailEntries:   entries,
 			detailChecklist: checklist,
+			detailNotes:     notes,
 			loadedAt:        m.currentTime(),
 			selectTaskID:    selectTaskID,
 			loadSeq:         loadSeq,
@@ -544,6 +562,25 @@ func (m Model) deleteChecklistItemCmd(itemID, taskID int64) tea.Cmd {
 	}
 }
 
+func (m Model) addNoteCmd(taskRef string, kind domain.NoteKind, body string, taskID int64) tea.Cmd {
+	return func() tea.Msg {
+		note, err := m.noteSvc.Add(m.ctx, taskRef, kind, domain.DefaultNoteAuthor, body)
+		if err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		return m.loadDataCmd(taskID, fmt.Sprintf("Nota #%d [%s] agregada", note.ID, note.Kind))()
+	}
+}
+
+func (m Model) deleteNoteCmd(noteID, taskID int64) tea.Cmd {
+	return func() tea.Msg {
+		if err := m.noteSvc.Delete(m.ctx, noteID); err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		return m.loadDataCmd(taskID, fmt.Sprintf("Nota #%d eliminada", noteID))()
+	}
+}
+
 func (m Model) toggleTimerCmd(task domain.Task) tea.Cmd {
 	nav := m.currentNavSeq()
 	return func() tea.Msg {
@@ -617,6 +654,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.editLabelsInput.Width = detailInputW
 		m.entryNoteInput.Width = detailInputW
 		m.checklistInput.Width = detailInputW
+		m.noteInput.Width = detailInputW
 		m.cycleNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.projectNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.syncRemoteInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
@@ -777,21 +815,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.syncWidgets()
 			return m, nil
 		}
-		prevChecklistLen := len(m.detailChecklist)
-		m.detailEntries = msg.entries
-		if m.detailEntryCursor >= len(m.detailEntries) {
-			m.detailEntryCursor = maxInt(len(m.detailEntries)-1, 0)
-		}
-		m.detailChecklist = msg.checklist
-		if m.detailChecklistCursor >= len(m.detailChecklist) {
-			m.detailChecklistCursor = maxInt(len(m.detailChecklist)-1, 0)
-		}
-		if len(m.detailChecklist) == 0 {
-			m.detailSection = 1
-		} else if prevChecklistLen == 0 {
-			m.detailSection = 0
-			m.detailChecklistCursor = 0
-		}
+		m.applyDetailLists(msg.entries, msg.checklist, msg.notes)
 		m.syncDetailViewport(false)
 		return m, nil
 
@@ -837,21 +861,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pomodoroLastTick = msg.loadedAt
 		}
 		if !m.detailOpen || msg.detailTaskID == m.detailTaskID {
-			prevChecklistLen := len(m.detailChecklist)
-			m.detailEntries = msg.detailEntries
-			if m.detailEntryCursor >= len(m.detailEntries) {
-				m.detailEntryCursor = maxInt(len(m.detailEntries)-1, 0)
-			}
-			m.detailChecklist = msg.detailChecklist
-			if m.detailChecklistCursor >= len(m.detailChecklist) {
-				m.detailChecklistCursor = maxInt(len(m.detailChecklist)-1, 0)
-			}
-			if len(m.detailChecklist) == 0 {
-				m.detailSection = 1
-			} else if prevChecklistLen == 0 {
-				m.detailSection = 0
-				m.detailChecklistCursor = 0
-			}
+			m.applyDetailLists(msg.detailEntries, msg.detailChecklist, msg.detailNotes)
 		}
 
 		if m.selectedProjectKey != "" {
@@ -961,6 +971,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateAddChecklistMode(msg)
 		case modeConfirmDeleteChecklist:
 			return m.updateConfirmDeleteChecklistMode(msg)
+		case modeAddNote:
+			return m.updateAddNoteMode(msg)
+		case modeConfirmDeleteNote:
+			return m.updateConfirmDeleteNoteMode(msg)
 		case modeConfirmDeleteTask:
 			return m.updateConfirmDeleteTaskMode(msg)
 		case modeNewCycle:
@@ -1579,9 +1593,11 @@ func (m *Model) openDetail(task domain.Task) tea.Cmd {
 	m.detailTaskID = task.ID
 	m.detailEntryCursor = 0
 	m.detailChecklistCursor = 0
+	m.detailNoteCursor = 0
 	if !sameTask {
 		m.detailEntries = nil
 		m.detailChecklist = nil
+		m.detailNotes = nil
 	}
 	m.mode = modeNormal
 	m.detailViewport.GotoTop()
@@ -1904,7 +1920,7 @@ func (m Model) updateAddChecklistMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.mode = modeNormal
 		m.checklistInput.Blur()
-		m.detailSection = 0
+		m.detailSection = detailSecChecklist
 		m.detailChecklistCursor = len(m.detailChecklist)
 		m.syncDetailViewport(true)
 		return m, m.addChecklistItemCmd(task.Code, title, task.ID)
@@ -1914,6 +1930,108 @@ func (m Model) updateAddChecklistMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.checklistInput, cmd = m.checklistInput.Update(msg)
 	m.syncDetailViewport(true)
 	return m, cmd
+}
+
+func (m Model) updateAddNoteMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.noteInput.Blur()
+		m.syncDetailViewport(false)
+		return m, nil
+
+	case tea.KeyTab:
+		m.noteKindIdx = (m.noteKindIdx + 1) % len(noteKindOrder)
+		m.syncDetailViewport(true)
+		return m, nil
+
+	case tea.KeyShiftTab:
+		m.noteKindIdx = (m.noteKindIdx - 1 + len(noteKindOrder)) % len(noteKindOrder)
+		m.syncDetailViewport(true)
+		return m, nil
+
+	case tea.KeyEnter:
+		body := strings.TrimSpace(m.noteInput.Value())
+		if body == "" {
+			m.setFeedback("El texto de la nota no puede estar vacío", true)
+			m.syncDetailViewport(true)
+			return m, nil
+		}
+		task, ok := m.DetailTask()
+		if !ok || m.noteSvc == nil {
+			m.mode = modeNormal
+			m.noteInput.Blur()
+			return m, nil
+		}
+		kind := noteKindByIndex(m.noteKindIdx)
+		m.mode = modeNormal
+		m.noteInput.Blur()
+		m.detailSection = detailSecNotes
+		m.detailNoteCursor = len(m.detailNotes)
+		m.syncDetailViewport(true)
+		return m, m.addNoteCmd(task.Code, kind, body, task.ID)
+	}
+
+	var cmd tea.Cmd
+	m.noteInput, cmd = m.noteInput.Update(msg)
+	m.syncDetailViewport(true)
+	return m, cmd
+}
+
+func (m Model) updateConfirmDeleteNoteMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case msg.Type == tea.KeyEsc || strings.EqualFold(msg.String(), "n"):
+		m.mode = modeNormal
+		m.deletingNoteID = 0
+		m.syncDetailViewport(false)
+		return m, nil
+
+	case msg.Type == tea.KeyEnter || strings.EqualFold(msg.String(), "y"):
+		task, ok := m.DetailTask()
+		noteID := m.deletingNoteID
+		m.mode = modeNormal
+		m.deletingNoteID = 0
+		m.syncDetailViewport(false)
+		if !ok || noteID <= 0 || m.noteSvc == nil {
+			return m, nil
+		}
+		return m, m.deleteNoteCmd(noteID, task.ID)
+	}
+	return m, nil
+}
+
+func (m *Model) applyDetailLists(entries []domain.TimeEntry, checklist []domain.ChecklistItem, notes []domain.TaskNote) {
+	prevChecklistLen := len(m.detailChecklist)
+	prevNotesLen := len(m.detailNotes)
+	m.detailEntries = entries
+	if m.detailEntryCursor >= len(m.detailEntries) {
+		m.detailEntryCursor = maxInt(len(m.detailEntries)-1, 0)
+	}
+	m.detailChecklist = checklist
+	if m.detailChecklistCursor >= len(m.detailChecklist) {
+		m.detailChecklistCursor = maxInt(len(m.detailChecklist)-1, 0)
+	}
+	m.detailNotes = notes
+	if m.detailNoteCursor >= len(m.detailNotes) {
+		m.detailNoteCursor = maxInt(len(m.detailNotes)-1, 0)
+	}
+
+	switch {
+	case len(m.detailChecklist) == 0 && len(m.detailNotes) == 0:
+		m.detailSection = detailSecEntries
+	case len(m.detailChecklist) == 0 && m.detailSection == detailSecChecklist:
+		if len(m.detailNotes) > 0 {
+			m.detailSection = detailSecNotes
+		} else {
+			m.detailSection = detailSecEntries
+		}
+	case prevChecklistLen == 0 && len(m.detailChecklist) > 0 && len(m.detailNotes) == 0:
+		m.detailSection = detailSecChecklist
+		m.detailChecklistCursor = 0
+	case prevNotesLen == 0 && len(m.detailNotes) > 0 && len(m.detailChecklist) == 0:
+		m.detailSection = detailSecNotes
+		m.detailNoteCursor = 0
+	}
 }
 
 func (m Model) updateConfirmDeleteChecklistMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -1965,6 +2083,8 @@ func (m Model) updateConfirmDeleteTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 				m.detailEntryCursor = 0
 				m.detailChecklist = nil
 				m.detailChecklistCursor = 0
+				m.detailNotes = nil
+				m.detailNoteCursor = 0
 			}
 			m.clearTaskSelection()
 			m.syncWidgets()
@@ -1978,6 +2098,8 @@ func (m Model) updateConfirmDeleteTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 			m.detailEntryCursor = 0
 			m.detailChecklist = nil
 			m.detailChecklistCursor = 0
+			m.detailNotes = nil
+			m.detailNoteCursor = 0
 		}
 		if taskID != 0 {
 			delete(m.selectedTaskIDs, taskID)
@@ -2037,24 +2159,18 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.detailEntryCursor = 0
 		m.detailChecklist = nil
 		m.detailChecklistCursor = 0
+		m.detailNotes = nil
+		m.detailNoteCursor = 0
 		m.syncWidgets()
 		return m, nil
 
 	case key.Matches(msg, m.keys.SwitchSection):
-		if len(m.detailChecklist) == 0 {
-			m.detailSection = 1
-			return m, nil
-		}
-		if m.detailSection == 0 {
-			m.detailSection = 1
-		} else {
-			m.detailSection = 0
-		}
+		m.detailSection = (m.detailSection + 1) % detailSecCount
 		m.syncDetailViewport(true)
 		return m, nil
 
 	case key.Matches(msg, m.keys.Down):
-		if m.detailSection == 0 && len(m.detailChecklist) > 0 {
+		if m.detailSection == detailSecChecklist && len(m.detailChecklist) > 0 {
 			if m.detailChecklistCursor < len(m.detailChecklist)-1 {
 				m.detailChecklistCursor++
 				m.syncDetailViewport(true)
@@ -2063,7 +2179,16 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if len(m.detailEntries) > 0 && m.detailEntryCursor < len(m.detailEntries)-1 {
+		if m.detailSection == detailSecNotes && len(m.detailNotes) > 0 {
+			if m.detailNoteCursor < len(m.detailNotes)-1 {
+				m.detailNoteCursor++
+				m.syncDetailViewport(true)
+			} else {
+				m.detailViewport.LineDown(1)
+			}
+			return m, nil
+		}
+		if m.detailSection == detailSecEntries && len(m.detailEntries) > 0 && m.detailEntryCursor < len(m.detailEntries)-1 {
 			m.detailEntryCursor++
 			m.syncDetailViewport(true)
 		} else {
@@ -2072,7 +2197,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.Up):
-		if m.detailSection == 0 && len(m.detailChecklist) > 0 {
+		if m.detailSection == detailSecChecklist && len(m.detailChecklist) > 0 {
 			if m.detailChecklistCursor > 0 {
 				m.detailChecklistCursor--
 				m.syncDetailViewport(true)
@@ -2081,7 +2206,16 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if len(m.detailEntries) > 0 && m.detailEntryCursor > 0 {
+		if m.detailSection == detailSecNotes && len(m.detailNotes) > 0 {
+			if m.detailNoteCursor > 0 {
+				m.detailNoteCursor--
+				m.syncDetailViewport(true)
+			} else {
+				m.detailViewport.LineUp(1)
+			}
+			return m, nil
+		}
+		if m.detailSection == detailSecEntries && len(m.detailEntries) > 0 && m.detailEntryCursor > 0 {
 			m.detailEntryCursor--
 			m.syncDetailViewport(true)
 		} else {
@@ -2117,7 +2251,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.mode = modeAddChecklist
-		m.detailSection = 0
+		m.detailSection = detailSecChecklist
 		m.checklistInput.SetValue("")
 		m.checklistInput.Focus()
 		m.syncDetailViewport(true)
@@ -2129,15 +2263,29 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.syncWidgets()
 			return m, nil
 		}
-		m.detailSection = 0
+		m.detailSection = detailSecChecklist
 		idx := m.detailChecklistCursor
 		if idx < 0 || idx >= len(m.detailChecklist) {
 			idx = 0
 		}
 		return m, m.toggleChecklistItemCmd(m.detailChecklist[idx].ID, task.ID)
 
+	case key.Matches(msg, m.keys.AddNote):
+		if m.noteSvc == nil {
+			m.setFeedback("Servicio de bitácora no disponible", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.mode = modeAddNote
+		m.detailSection = detailSecNotes
+		m.noteKindIdx = 0
+		m.noteInput.SetValue("")
+		m.noteInput.Focus()
+		m.syncDetailViewport(true)
+		return m, textinput.Blink
+
 	case key.Matches(msg, m.keys.AddEntry):
-		m.detailSection = 1
+		m.detailSection = detailSecEntries
 		m.startAddEntryForm()
 		m.syncDetailViewport(true)
 		return m, nil
@@ -2148,7 +2296,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.syncWidgets()
 			return m, nil
 		}
-		m.detailSection = 1
+		m.detailSection = detailSecEntries
 		entry := m.detailEntries[m.detailEntryCursor]
 		if entry.IsActive() {
 			m.setFeedback("No se puede editar un timer activo; detenlo primero", true)
@@ -2160,13 +2308,23 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.DeleteEntry):
-		if m.detailSection == 0 && len(m.detailChecklist) > 0 {
+		if m.detailSection == detailSecChecklist && len(m.detailChecklist) > 0 {
 			idx := m.detailChecklistCursor
 			if idx < 0 || idx >= len(m.detailChecklist) {
 				idx = 0
 			}
 			m.mode = modeConfirmDeleteChecklist
 			m.deletingChecklistID = m.detailChecklist[idx].ID
+			m.syncDetailViewport(true)
+			return m, nil
+		}
+		if m.detailSection == detailSecNotes && len(m.detailNotes) > 0 {
+			idx := m.detailNoteCursor
+			if idx < 0 || idx >= len(m.detailNotes) {
+				idx = 0
+			}
+			m.mode = modeConfirmDeleteNote
+			m.deletingNoteID = m.detailNotes[idx].ID
 			m.syncDetailViewport(true)
 			return m, nil
 		}
@@ -2735,8 +2893,10 @@ func (m *Model) syncSplitPreviewAfterMove() tea.Cmd {
 			m.detailTaskID = 0
 			m.detailEntries = nil
 			m.detailChecklist = nil
+			m.detailNotes = nil
 			m.detailEntryCursor = 0
 			m.detailChecklistCursor = 0
+			m.detailNoteCursor = 0
 			m.syncDetailViewport(false)
 		}
 		return nil
@@ -2747,8 +2907,10 @@ func (m *Model) syncSplitPreviewAfterMove() tea.Cmd {
 	m.detailTaskID = sel.ID
 	m.detailEntries = nil
 	m.detailChecklist = nil
+	m.detailNotes = nil
 	m.detailEntryCursor = 0
 	m.detailChecklistCursor = 0
+	m.detailNoteCursor = 0
 	m.detailViewport.GotoTop()
 	m.syncDetailViewport(false)
 	return m.loadDetailCmd(sel.ID)

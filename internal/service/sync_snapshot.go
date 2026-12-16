@@ -94,6 +94,14 @@ type syncChecklistItem struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type syncTaskNote struct {
+	SyncID    string          `json:"sync_id"`
+	Kind      domain.NoteKind `json:"kind"`
+	Author    string          `json:"author"`
+	Body      string          `json:"body"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
 type syncTaskFile struct {
 	SyncID          string              `json:"sync_id"`
 	Code            string              `json:"code"`
@@ -108,6 +116,7 @@ type syncTaskFile struct {
 	Recurrence      string              `json:"recurrence,omitempty"`
 	Labels          []string            `json:"labels,omitempty"`
 	Checklist       []syncChecklistItem `json:"checklist,omitempty"`
+	Notes           []syncTaskNote      `json:"notes,omitempty"`
 	CreatedAt       time.Time           `json:"created_at"`
 	UpdatedAt       time.Time           `json:"updated_at"`
 	CompletedAt     *time.Time          `json:"completed_at,omitempty"`
@@ -145,6 +154,7 @@ type SyncSnapshotStore struct {
 	timers     domain.TimeEntryRepository
 	labels     domain.LabelRepository
 	checklists domain.ChecklistRepository
+	notes      domain.NoteRepository
 	goals      domain.FocusGoalRepository
 	sync       domain.SyncRepository
 	now        Clock
@@ -156,6 +166,14 @@ func WithSyncSnapshotChecklists(repo domain.ChecklistRepository) SyncSnapshotOpt
 	return func(s *SyncSnapshotStore) {
 		if repo != nil {
 			s.checklists = repo
+		}
+	}
+}
+
+func WithSyncSnapshotNotes(repo domain.NoteRepository) SyncSnapshotOption {
+	return func(s *SyncSnapshotStore) {
+		if repo != nil {
+			s.notes = repo
 		}
 	}
 }
@@ -193,6 +211,11 @@ func NewSyncSnapshotStore(
 	for _, opt := range opts {
 		if opt != nil {
 			opt(store)
+		}
+	}
+	if store.notes == nil {
+		if nr, ok := tasks.(domain.NoteRepository); ok {
+			store.notes = nr
 		}
 	}
 	return store
@@ -368,6 +391,35 @@ func (s *SyncSnapshotStore) ExportToDir(ctx context.Context, opts ExportDirOptio
 			})
 		}
 
+		var notes []syncTaskNote
+		if s.notes != nil {
+			taskNotes, err := s.notes.ListNotesByTask(ctx, t.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, tn := range taskNotes {
+				notes = append(notes, syncTaskNote{
+					SyncID:    strings.TrimSpace(tn.SyncID),
+					Kind:      tn.Kind,
+					Author:    strings.TrimSpace(tn.Author),
+					Body:      strings.TrimSpace(tn.Body),
+					CreatedAt: tn.CreatedAt.UTC(),
+				})
+			}
+			sort.Slice(notes, func(i, j int) bool {
+				if !notes[i].CreatedAt.Equal(notes[j].CreatedAt) {
+					return notes[i].CreatedAt.Before(notes[j].CreatedAt)
+				}
+				if notes[i].SyncID != notes[j].SyncID {
+					return notes[i].SyncID < notes[j].SyncID
+				}
+				if notes[i].Kind != notes[j].Kind {
+					return notes[i].Kind < notes[j].Kind
+				}
+				return notes[i].Body < notes[j].Body
+			})
+		}
+
 		filename := t.SyncID + ".json"
 		keepTasks[filename] = true
 		if err := writeJSONIfChanged(filepath.Join(dir, "tasks", filename), syncTaskFile{
@@ -384,6 +436,7 @@ func (s *SyncSnapshotStore) ExportToDir(ctx context.Context, opts ExportDirOptio
 			Recurrence:      strings.TrimSpace(t.Recurrence),
 			Labels:          taskLabels,
 			Checklist:       checklist,
+			Notes:           notes,
 			CreatedAt:       t.CreatedAt.UTC(),
 			UpdatedAt:       t.UpdatedAt.UTC(),
 			CompletedAt:     completedPtr,
@@ -988,6 +1041,27 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 				})
 			}
 			if err := s.checklists.ReplaceTaskChecklist(ctx, upserted.ID, clItems); err != nil {
+				return summary, err
+			}
+			needReload = true
+		}
+		if s.notes != nil {
+			noteItems := make([]domain.TaskNote, 0, len(tf.Notes))
+			for _, tn := range tf.Notes {
+				kind := tn.Kind
+				if kind == "" {
+					kind = domain.NoteKindNote
+				}
+				noteItems = append(noteItems, domain.TaskNote{
+					SyncID:    strings.TrimSpace(tn.SyncID),
+					TaskID:    upserted.ID,
+					Kind:      kind,
+					Author:    strings.TrimSpace(tn.Author),
+					Body:      strings.TrimSpace(tn.Body),
+					CreatedAt: tn.CreatedAt.UTC(),
+				})
+			}
+			if err := s.notes.ReplaceTaskNotes(ctx, upserted.ID, noteItems); err != nil {
 				return summary, err
 			}
 			needReload = true

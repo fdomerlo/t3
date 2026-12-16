@@ -94,6 +94,11 @@ t3 checklist toggle 1
 t3 checklist done 1
 t3 checklist delete 1
 
+# Append structured work log notes (note | decision | blocker | handoff)
+t3 note add INBOX-1 "Decided to keep sync explicit on demand" --kind decision --author antigravity
+t3 note list INBOX-1 --json
+t3 note delete 1
+
 # Recurring tasks and Daily Agenda ("Today" / "Tomorrow" planning)
 t3 add "Daily standup" --due today --recur daily -e 15m
 t3 agenda --date today
@@ -223,13 +228,13 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | Context | Key | Action |
 | :--- | :--- | :--- |
 | Detail Panel | `i` / `E` / `Enter` | Edit task title, description, estimate, due date, recurrence, labels, cycle, status, priority, and project |
-| Detail Panel | `c` / `v` / `Tab` | Add checklist item / toggle item done / switch between Checklist and Time Entries |
+| Detail Panel | `c` / `v` / `b` / `Tab` | Add checklist item / toggle item done / add Bitácora note (`Tab` switches note kind inside form) / cycle `Checklist` → `Bitácora` → `Time Entries` |
 | Idle prompt | `s` / `Enter` / `Esc` | Keep the timer running |
 | Idle prompt | `t` | Trim the session to the last activity timestamp |
 | Command palette | `↑` / `↓`, `Enter`, `Esc` | Move, execute, cancel |
 | Detail Panel | `a` | Add manual time entry |
 | Detail Panel | `e` | Edit selected time entry |
-| Detail Panel | `x` | Delete selected checklist item or time entry |
+| Detail Panel | `x` | Delete selected checklist item, Bitácora note, or time entry |
 | Detail Panel | `Esc` | Return to main list |
 | Daily Review (`r`) | `Space` / `Enter` / `a` | Cycle carry-over action (`carry_over`, `backlog`, `done`, `keep`) |
 | Daily Review (`r`) | `d` / `b` | Mark `done` / defer to `backlog` |
@@ -266,7 +271,7 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | `t3_project` | Manage projects (`list`, `create`, `rename`, `delete`) | `action` (`list\|create\|rename\|delete`), `key`, `name` |
 | `t3_cycle` | Manage sprints/cycles (`list`, `active`, `create`, `update`, `activate`, `close`, `delete`) | `action`, `id`, `name`, `start_date`, `end_date`, `active`, `next_cycle_id` |
 | `t3_list_tasks` | List tasks with optional filters & search | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |
-| `t3_get_task` | Inspect full task context (description, checklist items, time entries) | `code` *(required)* |
+| `t3_get_task` | Inspect full task context (description, checklist items, work log notes, time entries) | `code` *(required)* |
 | `t3_create_task` | Create a new task (defaults to `INBOX` / `backlog`, or `todo` when `due`/`project`/`cycle` is set) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels`, `cycle`, `checklist` |
 | `t3_update_task` | Edit task fields (supports `append_description`) | `code` *(required)*, `title`, `description`, `append_description`, `estimate_minutes`, `priority`, `status`, `due`, `recurrence`, `labels`, `project`, `cycle` |
 | `t3_update_task_status` | Update a task's status by code | `code` *(required)*, `status` *(required: `backlog\|todo\|in_progress\|done\|canceled`)* |
@@ -274,10 +279,24 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | `t3_delete_task` | Delete one or multiple tasks | `code` or `codes` |
 | `t3_list_labels` | List reusable labels | *(none)* |
 | `t3_checklist` | Manage task checklist items | `action` *(required: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
+| `t3_note` | Manage structured work log notes on tasks | `action` *(required: `add\|list\|delete`)*, `code`, `kind` (`note\|decision\|blocker\|handoff`), `author`, `body`, `note_id` |
 | `t3_agenda` | Inspect daily agenda timeline or plan tasks | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_goal` | Inspect focus goal progress or configure targets/breaks | `action` (`status\|set`), `daily_minutes`, `weekly_minutes`, `break_every_minutes` |
+| `t3_report` | Generate time tracking & completion report | `period` (`today\|yesterday\|week\|custom`), `from`, `to`, `project`, `cycle` |
+| `t3_review` | Daily review status or close-day carry-over actions | `action` (`status\|close`), `project`, `cycle`, `decisions`, `carry_all_pending`, `stop_active_timer` |
+| `t3_sync` | On-demand multi-device sync status or run | `action` (`status\|pull\|push\|sync`), `fetch` |
 | `t3_timer` | Control the active timer | `action` *(required: `start\|resume\|stop\|status`)*, `code` *(required when `action == "start"`)*, `note` |
 | `t3_log` | Manage manual work time entries | `action` *(required: `add\|list\|edit\|delete`)*, `code`, `entry_id`, `duration`, `minutes`, `note` |
+
+### Exposed MCP Resources
+
+- `resources/list` and `resources/read` expose **`t3://context/active`**, a compact JSON snapshot with the active cycle, running timer, `in_progress` tasks, daily/weekly focus goal progress, and recent `handoff` notes.
+
+### Recommended Agent Workflow
+
+1. **Start of session:** inspect `t3://context/active` (or call `t3_list_tasks`) and `t3_get_task` on your target task to read prior `decision` and `handoff` notes.
+2. **During work:** start `t3_timer` if tracking real effort, check off `t3_checklist` steps, and record key architectural decisions with `t3_note` (`kind: "decision"`).
+3. **Handoff / blocker:** append an actionable `t3_note` (`kind: "handoff"` or `"blocker"`) with touched files, verification results, and next steps before stopping the timer. Run `t3_sync` explicitly when cross-device sync is needed.
 
 ---
 

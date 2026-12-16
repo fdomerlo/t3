@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/fdomerlo/tui-task-traker/internal/domain"
 	"github.com/fdomerlo/tui-task-traker/internal/mcp"
 	"github.com/fdomerlo/tui-task-traker/internal/service"
 	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
@@ -34,6 +36,12 @@ func newTestMCPServices(t *testing.T, now *time.Time) mcp.Dependencies {
 
 	clock := func() time.Time { return *now }
 	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(time.UTC))
+	snapStore := service.NewSyncSnapshotStore(store, store, store, store, store, store, clock,
+		service.WithSyncSnapshotChecklists(store),
+		service.WithSyncSnapshotNotes(store),
+		service.WithSyncSnapshotGoals(store),
+	)
+	syncCfgPath := filepath.Join(t.TempDir(), "sync.json")
 	return mcp.Dependencies{
 		Projects:   service.NewProjectService(store, service.WithProjectClock(clock)),
 		Cycles:     service.NewCycleService(store, store, service.WithCycleClock(clock)),
@@ -41,11 +49,15 @@ func newTestMCPServices(t *testing.T, now *time.Time) mcp.Dependencies {
 		Timers:     service.NewTimerService(store, store, service.WithTimerClock(clock)),
 		Labels:     service.NewLabelService(store),
 		Checklists: service.NewChecklistService(store, store, service.WithChecklistClock(clock)),
+		Notes:      service.NewNoteService(store, store, service.WithNoteClock(clock)),
 		Agenda:     service.NewAgendaService(store, store, store, store, service.WithAgendaClock(clock), service.WithAgendaLocation(time.UTC)),
 		Goals:      service.NewGoalService(store, reportSvc, service.WithGoalClock(clock), service.WithGoalLocation(time.UTC)),
+		Reports:    reportSvc,
+		Reviews:    service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(time.UTC)),
+		Sync:       service.NewSyncService(snapStore, service.WithSyncClock(clock), service.WithSyncConfigPath(syncCfgPath)),
 		Version:    "v0.1.0",
-		Clock:    clock,
-		Location: time.UTC,
+		Clock:      clock,
+		Location:   time.UTC,
 	}
 }
 
@@ -140,8 +152,8 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 	if err := json.Unmarshal(resps[1].Result, &listToolsRes); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listToolsRes.Tools) != 16 {
-		t.Fatalf("got %d tools, want 16", len(listToolsRes.Tools))
+	if len(listToolsRes.Tools) != 20 {
+		t.Fatalf("got %d tools, want 20", len(listToolsRes.Tools))
 	}
 
 	// Helper to unwrap tools/call text content.
@@ -638,5 +650,196 @@ func TestMCPFullCRUDProjectCycleTaskUpdateGetDeleteAndLog(t *testing.T) {
 	}
 	if txt, _ := unwrap(resps[18]); !strings.Contains(txt, `"migrated_tasks":1`) {
 		t.Fatalf("expected 1 task migrated on cycle close, got: %s", txt)
+	}
+}
+
+func TestMCPNoteToolAndGetTaskNotes(t *testing.T) {
+	now := time.Date(2026, 12, 16, 16, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+	ctx := context.Background()
+
+	task, err := deps.Tasks.CreateTask(ctx, service.CreateTaskInput{Title: "Agent handoff task"})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_note","arguments":{"action":"add","code":"`+task.Code+`","kind":"decision","author":"antigravity","body":"Pick SQLite task_notes table"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_note","arguments":{"action":"add","code":"`+task.Code+`","kind":"handoff","author":"opencode","body":"Ready for TUI review"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_note","arguments":{"action":"list","code":"`+task.Code+`"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_get_task","arguments":{"code":"`+task.Code+`"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"t3_note","arguments":{"action":"delete","note_id":1}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"t3_note","arguments":{"action":"list","code":"`+task.Code+`"}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"t3_note","arguments":{"action":"add","code":"`+task.Code+`","body":"   "}}}`,
+	)
+	if errOut != "" || len(resps) != 8 {
+		t.Fatalf("unexpected batch result: len=%d errOut=%q", len(resps), errOut)
+	}
+
+	unwrap := func(r rpcWireResponse) (string, bool) {
+		var out struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		}
+		if err := json.Unmarshal(r.Result, &out); err != nil {
+			t.Fatalf("unmarshal tool result: %v (%s)", err, string(r.Result))
+		}
+		if len(out.Content) == 0 {
+			return "", out.IsError
+		}
+		return out.Content[0].Text, out.IsError
+	}
+
+	for i := 1; i <= 6; i++ {
+		if txt, isErr := unwrap(resps[i]); isErr {
+			t.Fatalf("call %d returned error: %s", i+1, txt)
+		}
+	}
+
+	if txt, _ := unwrap(resps[1]); !strings.Contains(txt, `"kind":"decision"`) || !strings.Contains(txt, `"author":"antigravity"`) || !strings.Contains(txt, `"body":"Pick SQLite task_notes table"`) {
+		t.Fatalf("unexpected t3_note add output: %s", txt)
+	}
+	if txt, _ := unwrap(resps[4]); !strings.Contains(txt, `"notes":[`) || !strings.Contains(txt, `"Pick SQLite task_notes table"`) || !strings.Contains(txt, `"Ready for TUI review"`) {
+		t.Fatalf("expected notes in t3_get_task payload: %s", txt)
+	}
+	if txt, _ := unwrap(resps[6]); strings.Contains(txt, `"Pick SQLite task_notes table"`) || !strings.Contains(txt, `"Ready for TUI review"`) {
+		t.Fatalf("expected first note deleted from list: %s", txt)
+	}
+	if _, isErr := unwrap(resps[7]); !isErr {
+		t.Fatal("expected blank note body error")
+	}
+}
+
+func TestMCPReportReviewSyncAndResources(t *testing.T) {
+	now := time.Date(2026, 12, 16, 17, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+	ctx := context.Background()
+
+	if _, err := deps.Cycles.Create(ctx, service.CreateCycleInput{
+		Name:      "Sprint 26",
+		StartDate: time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC),
+		Active:    true,
+	}); err != nil {
+		t.Fatalf("create cycle: %v", err)
+	}
+
+	t1, err := deps.Tasks.CreateTask(ctx, service.CreateTaskInput{
+		Title:           "Sprint work",
+		Status:          domain.StatusInProgress,
+		Priority:        domain.PriorityHigh,
+		EstimateMinutes: 60,
+	})
+	if err != nil {
+		t.Fatalf("create t1: %v", err)
+	}
+	if _, err := deps.Timers.CreateManualTimeEntry(ctx, t1.Code, 30*time.Minute, "deep work"); err != nil {
+		t.Fatalf("log manual entry: %v", err)
+	}
+	if _, err := deps.Timers.StartTimer(ctx, t1.Code, "active session"); err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
+	if _, err := deps.Notes.Add(ctx, t1.Code, domain.NoteKindHandoff, "antigravity", "Fase 3 MCP ready"); err != nil {
+		t.Fatalf("add handoff note: %v", err)
+	}
+
+	t2, err := deps.Tasks.CreateTask(ctx, service.CreateTaskInput{
+		Title:  "Pending task",
+		Status: domain.StatusTodo,
+	})
+	if err != nil {
+		t.Fatalf("create t2: %v", err)
+	}
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"resources/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"t3://context/active"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"t3://context/unknown"}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_report","arguments":{"period":"today"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"t3_review","arguments":{"action":"status"}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"t3_review","arguments":{"action":"close","stop_active_timer":true,"decisions":[{"code":"`+t2.Code+`","action":"carry_over"}]}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"t3_sync","arguments":{"action":"status"}}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"t3_sync","arguments":{"action":"pull"}}}`,
+	)
+	if errOut != "" || len(resps) != 9 {
+		t.Fatalf("unexpected batch result: len=%d errOut=%q", len(resps), errOut)
+	}
+
+	// 1. initialize advertises tools and resources.
+	if !strings.Contains(string(resps[0].Result), `"resources":{"subscribe":false,"listChanged":false}`) {
+		t.Fatalf("expected resources capability in initialize: %s", string(resps[0].Result))
+	}
+
+	// 2. resources/list includes t3://context/active.
+	if !strings.Contains(string(resps[1].Result), `"uri":"t3://context/active"`) {
+		t.Fatalf("expected t3://context/active in resources/list: %s", string(resps[1].Result))
+	}
+
+	// 3. resources/read returns active cycle, active timer, in-progress tasks, focus progress, and recent handoffs.
+	var readRes struct {
+		Contents []struct {
+			URI      string `json:"uri"`
+			MimeType string `json:"mimeType"`
+			Text     string `json:"text"`
+		} `json:"contents"`
+	}
+	if err := json.Unmarshal(resps[2].Result, &readRes); err != nil || len(readRes.Contents) != 1 {
+		t.Fatalf("unmarshal resources/read: %v (%s)", err, string(resps[2].Result))
+	}
+	ctxText := readRes.Contents[0].Text
+	for _, want := range []string{`"Sprint 26"`, `"active":true`, `"Sprint work"`, `"Fase 3 MCP ready"`} {
+		if !strings.Contains(ctxText, want) {
+			t.Fatalf("expected %s in active context resource:\n%s", want, ctxText)
+		}
+	}
+
+	// 4. resources/read unknown URI returns -32602.
+	if resps[3].Error == nil || resps[3].Error.Code != -32602 {
+		t.Fatalf("expected -32602 error for unknown resource URI, got %+v", resps[3])
+	}
+
+	unwrap := func(r rpcWireResponse) (string, bool) {
+		var out struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		}
+		if err := json.Unmarshal(r.Result, &out); err != nil {
+			t.Fatalf("unmarshal tool result: %v (%s)", err, string(r.Result))
+		}
+		if len(out.Content) == 0 {
+			return "", out.IsError
+		}
+		return out.Content[0].Text, out.IsError
+	}
+
+	// 5. t3_report
+	if txt, isErr := unwrap(resps[4]); isErr || !strings.Contains(txt, `"total_seconds":1800`) || !strings.Contains(txt, `"Sprint work"`) {
+		t.Fatalf("unexpected t3_report output (isErr=%v): %s", isErr, txt)
+	}
+
+	// 6. t3_review status
+	if txt, isErr := unwrap(resps[5]); isErr || !strings.Contains(txt, `"pending_tasks":[`) || !strings.Contains(txt, `"Pending task"`) {
+		t.Fatalf("unexpected t3_review status output (isErr=%v): %s", isErr, txt)
+	}
+
+	// 7. t3_review close
+	if txt, isErr := unwrap(resps[6]); isErr || !strings.Contains(txt, `"carried_over":[`) || !strings.Contains(txt, t2.Code) {
+		t.Fatalf("unexpected t3_review close output (isErr=%v): %s", isErr, txt)
+	}
+
+	// 8. t3_sync status returns configured=false cleanly when no remote exists.
+	if txt, isErr := unwrap(resps[7]); isErr || !strings.Contains(txt, `"configured":false`) {
+		t.Fatalf("unexpected t3_sync status output (isErr=%v): %s", isErr, txt)
+	}
+
+	// 9. t3_sync pull fails cleanly with isError=true when sync is not configured.
+	if txt, isErr := unwrap(resps[8]); !isErr || !strings.Contains(strings.ToLower(txt), "not configured") {
+		t.Fatalf("expected not-configured error on t3_sync pull, isErr=%v txt=%s", isErr, txt)
 	}
 }

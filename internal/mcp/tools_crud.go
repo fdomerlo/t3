@@ -367,6 +367,16 @@ func (s *Server) handleGetTask(ctx context.Context, rawArgs json.RawMessage) (an
 			})
 		}
 	}
+	notesOut := make([]taskNotePayload, 0)
+	if s.notes != nil {
+		_, taskNotes, err := s.notes.List(ctx, task.Code)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range taskNotes {
+			notesOut = append(notesOut, toTaskNotePayload(n))
+		}
+	}
 
 	resp := map[string]any{
 		"id":               item.ID,
@@ -386,6 +396,7 @@ func (s *Server) handleGetTask(ctx context.Context, rawArgs json.RawMessage) (an
 		"created_at":       task.CreatedAt.UTC().Format(time.RFC3339),
 		"updated_at":       task.UpdatedAt.UTC().Format(time.RFC3339),
 		"checklist_items":  checklistOut,
+		"notes":            notesOut,
 		"time_entries":     toTimeEntryPayloads(entries, s.now()),
 	}
 	if task.CompletedAt != nil {

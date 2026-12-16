@@ -240,19 +240,25 @@ func (m Model) handleDetailMouse(msg tea.MouseMsg, boxStartX, boxW, innerW int) 
 	}
 	layout := m.buildDetailContent(innerW)
 	if contentLine == layout.checklistHeaderLine {
-		m.detailSection = 0
+		m.detailSection = detailSecChecklist
+		m.resetClickDouble()
+		m.syncDetailViewport(false)
+		return m, nil
+	}
+	if contentLine == layout.notesHeaderLine {
+		m.detailSection = detailSecNotes
 		m.resetClickDouble()
 		m.syncDetailViewport(false)
 		return m, nil
 	}
 	if contentLine == layout.entriesHeaderLine {
-		m.detailSection = 1
+		m.detailSection = detailSecEntries
 		m.resetClickDouble()
 		m.syncDetailViewport(false)
 		return m, nil
 	}
 	if idx := matchRowAtContentLine(layout.checklistRowLines, contentLine); idx >= 0 && idx < len(m.detailChecklist) {
-		m.detailSection = 0
+		m.detailSection = detailSecChecklist
 		m.detailChecklistCursor = idx
 		item := m.detailChecklist[idx]
 		onCheckbox := innerX >= 0 && innerX <= 5
@@ -266,8 +272,15 @@ func (m Model) handleDetailMouse(msg tea.MouseMsg, boxStartX, boxW, innerW int) 
 		m.syncDetailViewport(false)
 		return m, nil
 	}
+	if idx := matchRowAtContentLine(layout.noteRowLines, contentLine); idx >= 0 && idx < len(m.detailNotes) {
+		m.detailSection = detailSecNotes
+		m.detailNoteCursor = idx
+		m.resetClickDouble()
+		m.syncDetailViewport(false)
+		return m, nil
+	}
 	if idx := matchRowAtContentLine(layout.entryRowLines, contentLine); idx >= 0 && idx < len(m.detailEntries) {
-		m.detailSection = 1
+		m.detailSection = detailSecEntries
 		m.detailEntryCursor = idx
 		entry := m.detailEntries[idx]
 		if m.consumeClickForDouble(fmt.Sprintf("entry:%d", entry.ID)) {

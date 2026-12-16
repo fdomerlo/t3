@@ -151,7 +151,7 @@ func (s *Server) registerTools() {
 		},
 		{
 			Name:        "t3_get_task",
-			Description: "Inspect full details for a task by code or numeric ID, including description, checklist items, and time entries.",
+			Description: "Inspect full details for a task by code or numeric ID, including description, checklist items, work log notes, and time entries.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -483,6 +483,47 @@ func (s *Server) registerTools() {
 		})
 		s.toolHandlers["t3_checklist"] = s.handleChecklist
 	}
+	if s.notes != nil {
+		s.toolDefs = append(s.toolDefs, toolDefinition{
+			Name:        "t3_note",
+			Description: "Manage structured work log notes on tasks: add, list, or delete.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"add", "list", "delete"},
+						"description": "Note action",
+					},
+					"code": map[string]any{
+						"type":        "string",
+						"description": "Task code or ID (required for add and list)",
+					},
+					"kind": map[string]any{
+						"type":        "string",
+						"enum":        []string{"note", "decision", "blocker", "handoff"},
+						"description": "Note kind (defaults to note)",
+					},
+					"author": map[string]any{
+						"type":        "string",
+						"description": "Author name (e.g. human, antigravity, opencode, zed; defaults to human)",
+					},
+					"body": map[string]any{
+						"type":        "string",
+						"description": "Markdown/text note body (required for add)",
+					},
+					"note_id": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Note ID (required for delete)",
+					},
+				},
+				"required":             []string{"action"},
+				"additionalProperties": false,
+			},
+		})
+		s.toolHandlers["t3_note"] = s.handleNote
+	}
 	if s.agenda != nil {
 		s.toolDefs = append(s.toolDefs, toolDefinition{
 			Name:        "t3_agenda",
@@ -558,6 +599,116 @@ func (s *Server) registerTools() {
 			},
 		})
 		s.toolHandlers["t3_goal"] = s.handleGoal
+	}
+	if s.reports != nil {
+		s.toolDefs = append(s.toolDefs, toolDefinition{
+			Name:        "t3_report",
+			Description: "Generate time tracking & task completion report for a period (today, yesterday, week, or custom from/to dates).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"period": map[string]any{
+						"type":        "string",
+						"enum":        []string{"today", "yesterday", "week", "custom"},
+						"description": "Report period (defaults to today, or custom when from/to are provided)",
+					},
+					"from": map[string]any{
+						"type":        "string",
+						"description": "Inclusive start date (YYYY-MM-DD) for custom period",
+					},
+					"to": map[string]any{
+						"type":        "string",
+						"description": "Inclusive end date (YYYY-MM-DD) for custom period",
+					},
+					"project": map[string]any{
+						"type":        "string",
+						"description": "Optional project key filter",
+					},
+					"cycle": map[string]any{
+						"type":        "string",
+						"description": "Optional cycle filter: active or numeric cycle ID",
+					},
+				},
+				"additionalProperties": false,
+			},
+		})
+		s.toolHandlers["t3_report"] = s.handleReport
+	}
+	if s.reviews != nil {
+		s.toolDefs = append(s.toolDefs, toolDefinition{
+			Name:        "t3_review",
+			Description: "Inspect daily review summary & pending tasks, or execute day-close carry-over decisions.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"status", "close"},
+						"description": "Review action (status or close; defaults to status)",
+					},
+					"project": map[string]any{
+						"type":        "string",
+						"description": "Optional project key filter",
+					},
+					"cycle": map[string]any{
+						"type":        "string",
+						"description": "Optional cycle filter: active or numeric cycle ID",
+					},
+					"decisions": map[string]any{
+						"type":        "array",
+						"description": "Explicit per-task close decisions (for action='close')",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"code": map[string]any{
+									"type":        "string",
+									"description": "Task code or ID",
+								},
+								"action": map[string]any{
+									"type":        "string",
+									"enum":        []string{"carry_over", "backlog", "done", "keep"},
+									"description": "Close decision for this task",
+								},
+							},
+							"required":             []string{"code", "action"},
+							"additionalProperties": false,
+						},
+					},
+					"carry_all_pending": map[string]any{
+						"type":        "boolean",
+						"description": "Move all undecided pending tasks forward to tomorrow (for action='close')",
+					},
+					"stop_active_timer": map[string]any{
+						"type":        "boolean",
+						"description": "Stop the running timer before closing the day (for action='close')",
+					},
+				},
+				"additionalProperties": false,
+			},
+		})
+		s.toolHandlers["t3_review"] = s.handleReview
+	}
+	if s.syncSvc != nil {
+		s.toolDefs = append(s.toolDefs, toolDefinition{
+			Name:        "t3_sync",
+			Description: "On-demand multi-device synchronization status or execution (status, pull, push, sync).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"status", "pull", "push", "sync"},
+						"description": "Sync action (defaults to status)",
+					},
+					"fetch": map[string]any{
+						"type":        "boolean",
+						"description": "Fetch remote refs before reporting status (only used for action='status')",
+					},
+				},
+				"additionalProperties": false,
+			},
+		})
+		s.toolHandlers["t3_sync"] = s.handleSync
 	}
 }
 
@@ -1120,6 +1271,84 @@ func (s *Server) handleChecklist(ctx context.Context, rawArgs json.RawMessage) (
 
 	default:
 		return nil, fmt.Errorf("%w: invalid checklist action %q", domain.ErrInvalidInput, args.Action)
+	}
+}
+
+type taskNotePayload struct {
+	ID        int64  `json:"id"`
+	SyncID    string `json:"sync_id"`
+	TaskID    int64  `json:"task_id"`
+	Kind      string `json:"kind"`
+	Author    string `json:"author"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+}
+
+func toTaskNotePayload(n domain.TaskNote) taskNotePayload {
+	return taskNotePayload{
+		ID:        n.ID,
+		SyncID:    n.SyncID,
+		TaskID:    n.TaskID,
+		Kind:      string(n.Kind),
+		Author:    n.Author,
+		Body:      n.Body,
+		CreatedAt: n.CreatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func (s *Server) handleNote(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Action string `json:"action"`
+		Code   string `json:"code"`
+		Kind   string `json:"kind"`
+		Author string `json:"author"`
+		Body   string `json:"body"`
+		NoteID int64  `json:"note_id"`
+	}
+	if err := decodeToolArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+
+	action := strings.ToLower(strings.TrimSpace(args.Action))
+	switch action {
+	case "add":
+		if strings.TrimSpace(args.Code) == "" {
+			return nil, fmt.Errorf("%w: code is required when action is 'add'", domain.ErrInvalidInput)
+		}
+		note, err := s.notes.Add(ctx, args.Code, domain.NoteKind(args.Kind), args.Author, args.Body)
+		if err != nil {
+			return nil, err
+		}
+		return toTaskNotePayload(note), nil
+
+	case "list":
+		if strings.TrimSpace(args.Code) == "" {
+			return nil, fmt.Errorf("%w: code is required when action is 'list'", domain.ErrInvalidInput)
+		}
+		task, notes, err := s.notes.List(ctx, args.Code)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]taskNotePayload, 0, len(notes))
+		for _, n := range notes {
+			out = append(out, toTaskNotePayload(n))
+		}
+		return map[string]any{
+			"task_code": task.Code,
+			"notes":     out,
+		}, nil
+
+	case "delete":
+		if args.NoteID <= 0 {
+			return nil, fmt.Errorf("%w: note_id must be positive", domain.ErrInvalidInput)
+		}
+		if err := s.notes.Delete(ctx, args.NoteID); err != nil {
+			return nil, err
+		}
+		return map[string]any{"deleted": true, "note_id": args.NoteID}, nil
+
+	default:
+		return nil, fmt.Errorf("%w: invalid note action %q (must be add, list, or delete)", domain.ErrInvalidInput, args.Action)
 	}
 }
 

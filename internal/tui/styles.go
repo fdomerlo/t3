@@ -272,6 +272,19 @@ func renderPriorityBadge(priority domain.Priority, styles Styles) string {
 	return renderPriorityBadgeStyled(priority, styles, false)
 }
 
+func renderNoteKindBadge(kind domain.NoteKind, styles Styles) string {
+	switch kind {
+	case domain.NoteKindDecision:
+		return styles.Code.Render("[decision]")
+	case domain.NoteKindBlocker:
+		return styles.PriorityUrgent.Render("[blocker]")
+	case domain.NoteKindHandoff:
+		return styles.FeedbackOK.Render("[handoff]")
+	default:
+		return styles.StatusTodo.Render("[note]")
+	}
+}
+
 func renderPriorityBadgeStyled(priority domain.Priority, styles Styles, selected bool) string {
 	var st lipgloss.Style
 	var label string

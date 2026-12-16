@@ -35,8 +35,12 @@ type Dependencies struct {
 	Timers     *service.TimerService
 	Labels     *service.LabelService
 	Checklists *service.ChecklistService
+	Notes      *service.NoteService
 	Agenda     *service.AgendaService
 	Goals      *service.GoalService
+	Reports    *service.ReportService
+	Reviews    *service.ReviewService
+	Sync       *service.SyncService
 	Version    string
 	// Clock and Location are optional; they make due-date filters deterministic.
 	Clock    func() time.Time
@@ -54,8 +58,12 @@ type Server struct {
 	timers     *service.TimerService
 	labels     *service.LabelService
 	checklists *service.ChecklistService
+	notes      *service.NoteService
 	agenda     *service.AgendaService
 	goals      *service.GoalService
+	reports    *service.ReportService
+	reviews    *service.ReviewService
+	syncSvc    *service.SyncService
 	version    string
 	clock    func() time.Time
 	location *time.Location
@@ -109,8 +117,12 @@ func NewServer(deps Dependencies) (*Server, error) {
 		timers:     deps.Timers,
 		labels:     deps.Labels,
 		checklists: deps.Checklists,
+		notes:      deps.Notes,
 		agenda:     deps.Agenda,
 		goals:      deps.Goals,
+		reports:    deps.Reports,
+		reviews:    deps.Reviews,
+		syncSvc:    deps.Sync,
 		version:    ver,
 		clock:    clock,
 		location: location,
@@ -153,10 +165,16 @@ type initializeResult struct {
 }
 
 type serverCapabilities struct {
-	Tools *toolsCapability `json:"tools,omitempty"`
+	Tools     *toolsCapability     `json:"tools,omitempty"`
+	Resources *resourcesCapability `json:"resources,omitempty"`
 }
 
 type toolsCapability struct {
+	ListChanged bool `json:"listChanged"`
+}
+
+type resourcesCapability struct {
+	Subscribe   bool `json:"subscribe"`
 	ListChanged bool `json:"listChanged"`
 }
 
@@ -243,7 +261,8 @@ func (s *Server) handleRawMessage(ctx context.Context, raw []byte) {
 		s.writeResult(id, initializeResult{
 			ProtocolVersion: negotiateProtocolVersion(params.ProtocolVersion),
 			Capabilities: serverCapabilities{
-				Tools: &toolsCapability{ListChanged: false},
+				Tools:     &toolsCapability{ListChanged: false},
+				Resources: &resourcesCapability{Subscribe: false, ListChanged: false},
 			},
 			ServerInfo: serverInfo{
 				Name:    "t3",
@@ -265,6 +284,28 @@ func (s *Server) handleRawMessage(ctx context.Context, raw []byte) {
 			return
 		}
 		s.writeResult(id, toolsListResult{Tools: s.toolDefs})
+
+	case "resources/list":
+		if isNotification {
+			return
+		}
+		s.writeResult(id, s.handleResourcesList())
+
+	case "resources/read":
+		if isNotification {
+			return
+		}
+		var params resourceReadParams
+		if err := json.Unmarshal(req.Params, &params); err != nil || strings.TrimSpace(params.URI) == "" {
+			s.writeError(id, errCodeInvalidParams, "invalid resources/read params: uri is required", nil)
+			return
+		}
+		res, err := s.handleResourcesRead(ctx, params.URI)
+		if err != nil {
+			s.writeError(id, errCodeInvalidParams, err.Error(), nil)
+			return
+		}
+		s.writeResult(id, res)
 
 	case "tools/call":
 		if isNotification {

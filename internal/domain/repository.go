@@ -79,6 +79,14 @@ type ChecklistRepository interface {
 	ChecklistProgressForTasks(ctx context.Context, taskIDs []int64) (map[int64]ChecklistProgress, error)
 }
 
+type NoteRepository interface {
+	CreateNote(ctx context.Context, note TaskNote) (TaskNote, error)
+	ListNotesByTask(ctx context.Context, taskID int64) ([]TaskNote, error)
+	GetNoteByID(ctx context.Context, id int64) (TaskNote, error)
+	DeleteNote(ctx context.Context, id int64) error
+	ReplaceTaskNotes(ctx context.Context, taskID int64, notes []TaskNote) error
+}
+
 type FocusGoalRepository interface {
 	GetFocusSettings(ctx context.Context) (FocusSettings, error)
 	SaveFocusSettings(ctx context.Context, settings FocusSettings) (FocusSettings, error)

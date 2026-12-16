@@ -372,3 +372,48 @@ func TestSyncIDAndTombstoneValidation(t *testing.T) {
 		t.Fatalf("expected ErrInvalidInput for empty tombstone sync_id, got %v", err)
 	}
 }
+
+func TestNoteKindAndTaskNoteValidation(t *testing.T) {
+	for _, raw := range []string{"note", "DECISION", " blocker ", "Handoff"} {
+		kind, err := domain.ParseNoteKind(raw)
+		if err != nil {
+			t.Fatalf("expected valid note kind %q, got %v", raw, err)
+		}
+		if !kind.Valid() {
+			t.Fatalf("expected parsed kind %q to be valid", kind)
+		}
+	}
+	for _, bad := range []string{"", "   ", "comment", "warning"} {
+		if _, err := domain.ParseNoteKind(bad); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Fatalf("expected ErrInvalidInput for kind %q, got %v", bad, err)
+		}
+	}
+
+	valid := domain.TaskNote{
+		TaskID: 1,
+		Kind:   domain.NoteKindDecision,
+		Author: "antigravity",
+		Body:   "Use Body field across layers",
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("expected valid TaskNote, got %v", err)
+	}
+
+	badTask := valid
+	badTask.TaskID = 0
+	if err := badTask.Validate(); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for non-positive TaskID, got %v", err)
+	}
+
+	badKind := valid
+	badKind.Kind = domain.NoteKind("other")
+	if err := badKind.Validate(); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for invalid Kind, got %v", err)
+	}
+
+	badBody := valid
+	badBody.Body = "   \n\t "
+	if err := badBody.Validate(); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for empty Body, got %v", err)
+	}
+}

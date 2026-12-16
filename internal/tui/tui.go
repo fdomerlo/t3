@@ -37,6 +37,7 @@ type Config struct {
 	GoalSvc          *service.GoalService
 	LabelSvc         *service.LabelService
 	ChecklistSvc     *service.ChecklistService
+	NoteSvc          *service.NoteService
 	TransferSvc      *service.TransferService
 	SyncSvc          *service.SyncService
 	DataVersion      func(context.Context) (int64, error)

@@ -1,6 +1,6 @@
 # Plan: `t3` como Bitácora de Trabajo para Agentes de IA
 
-> **Estado:** Fases 1 y 4 implementadas sobre `main` (pendientes Fases 2 y 3).  
+> **Estado:** Fases 1, 2, 3 y 4 implementadas sobre `main`.  
 > **Principio rector:** **TUI para el humano, MCP y CLI para el agente**, compartiendo una única base SQLite local con sincronización multi-dispositivo vía Git.
 
 ---

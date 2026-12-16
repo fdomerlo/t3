@@ -481,3 +481,99 @@ func TestSyncSnapshotProjectDeletionTombstone(t *testing.T) {
 		t.Fatalf("expected TMP removed from B by tombstone")
 	}
 }
+
+func TestSyncSnapshotTaskNotesRoundTripAndBackwardCompatibility(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 11, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	storeA, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open A: %v", err)
+	}
+	defer storeA.Close()
+	storeB, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open B: %v", err)
+	}
+	defer storeB.Close()
+
+	snapA := service.NewSyncSnapshotStore(storeA, storeA, storeA, storeA, storeA, storeA, clock,
+		service.WithSyncSnapshotChecklists(storeA),
+		service.WithSyncSnapshotNotes(storeA),
+	)
+	snapB := service.NewSyncSnapshotStore(storeB, storeB, storeB, storeB, storeB, storeB, clock,
+		service.WithSyncSnapshotChecklists(storeB),
+		service.WithSyncSnapshotNotes(storeB),
+	)
+
+	inboxA, _ := storeA.GetProjectByKey(ctx, "INBOX")
+	taskA, err := storeA.CreateTask(ctx, domain.Task{
+		ProjectID: inboxA.ID,
+		Title:     "Task with work log",
+		Status:    domain.StatusInProgress,
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create task A: %v", err)
+	}
+
+	noteSvcA := service.NewNoteService(storeA, storeA, service.WithNoteClock(clock))
+	n1, err := noteSvcA.Add(ctx, taskA.Code, domain.NoteKindDecision, "antigravity", "Use Body in sync snapshot")
+	if err != nil {
+		t.Fatalf("add note 1: %v", err)
+	}
+	now = now.Add(time.Minute)
+	n2, err := noteSvcA.Add(ctx, taskA.Code, domain.NoteKindHandoff, "opencode", "Ready for CLI wiring")
+	if err != nil {
+		t.Fatalf("add note 2: %v", err)
+	}
+
+	syncDir := t.TempDir()
+	if _, err := snapA.ExportToDir(ctx, service.ExportDirOptions{Dir: syncDir, DeviceID: "dev-a"}); err != nil {
+		t.Fatalf("export A: %v", err)
+	}
+	if _, err := snapB.ImportFromDir(ctx, service.ImportDirOptions{Dir: syncDir}); err != nil {
+		t.Fatalf("import B: %v", err)
+	}
+
+	gotTaskB, err := storeB.GetTaskBySyncID(ctx, taskA.SyncID)
+	if err != nil {
+		t.Fatalf("get synced task B: %v", err)
+	}
+	gotNotesB, err := storeB.ListNotesByTask(ctx, gotTaskB.ID)
+	if err != nil || len(gotNotesB) != 2 {
+		t.Fatalf("expected 2 synced notes in B, got %+v err=%v", gotNotesB, err)
+	}
+	if gotNotesB[0].SyncID != n1.SyncID || gotNotesB[0].Kind != domain.NoteKindDecision || gotNotesB[0].Body != n1.Body {
+		t.Fatalf("unexpected first synced note: %+v", gotNotesB[0])
+	}
+	if gotNotesB[1].SyncID != n2.SyncID || gotNotesB[1].Kind != domain.NoteKindHandoff || gotNotesB[1].Author != "opencode" {
+		t.Fatalf("unexpected second synced note: %+v", gotNotesB[1])
+	}
+
+	// Backward compatibility: snapshot JSON without a "notes" key must import cleanly.
+	legacyJSON := `{
+  "sync_id": "11111111-1111-4111-8111-111111111111",
+  "code": "INBOX-99",
+  "project_key": "INBOX",
+  "title": "Legacy snapshot task",
+  "status": "todo",
+  "priority": 1,
+  "estimate_minutes": 10,
+  "created_at": "2026-12-16T10:00:00Z",
+  "updated_at": "2026-12-16T10:00:00Z"
+}`
+	if err := os.WriteFile(filepath.Join(syncDir, "tasks", "11111111-1111-4111-8111-111111111111.json"), []byte(legacyJSON), 0o644); err != nil {
+		t.Fatalf("write legacy task snapshot: %v", err)
+	}
+	legacySum, err := snapB.ImportFromDir(ctx, service.ImportDirOptions{Dir: syncDir})
+	if err != nil || legacySum.TasksCreated != 1 {
+		t.Fatalf("expected legacy snapshot import success, sum=%+v err=%v", legacySum, err)
+	}
+	legacyTask, err := storeB.GetTaskBySyncID(ctx, "11111111-1111-4111-8111-111111111111")
+	if err != nil || legacyTask.Title != "Legacy snapshot task" {
+		t.Fatalf("expected imported legacy task, got %+v err=%v", legacyTask, err)
+	}
+}

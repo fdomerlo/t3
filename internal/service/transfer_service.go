@@ -71,6 +71,14 @@ type ExportChecklistItem struct {
 	Done  bool   `json:"done"`
 }
 
+type ExportTaskNote struct {
+	SyncID    string          `json:"sync_id,omitempty"`
+	Kind      domain.NoteKind `json:"kind"`
+	Author    string          `json:"author,omitempty"`
+	Body      string          `json:"body"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
 type ExportTask struct {
 	Code            string                `json:"code"`
 	ProjectKey      string                `json:"project_key"`
@@ -84,6 +92,7 @@ type ExportTask struct {
 	Recurrence      string                `json:"recurrence,omitempty"`
 	Labels          []string              `json:"labels,omitempty"`
 	Checklist       []ExportChecklistItem `json:"checklist,omitempty"`
+	Notes           []ExportTaskNote      `json:"notes,omitempty"`
 	CreatedAt       time.Time             `json:"created_at"`
 	UpdatedAt       time.Time             `json:"updated_at"`
 	CompletedAt     *time.Time            `json:"completed_at,omitempty"`
@@ -140,6 +149,7 @@ type TransferService struct {
 	timers     domain.TimeEntryRepository
 	labels     domain.LabelRepository
 	checklists domain.ChecklistRepository
+	notes      domain.NoteRepository
 	now        Clock
 }
 
@@ -165,6 +175,14 @@ func WithTransferChecklistRepository(checklists domain.ChecklistRepository) Tran
 	return func(s *TransferService) {
 		if checklists != nil {
 			s.checklists = checklists
+		}
+	}
+}
+
+func WithTransferNoteRepository(notes domain.NoteRepository) TransferOption {
+	return func(s *TransferService) {
+		if notes != nil {
+			s.notes = notes
 		}
 	}
 }
@@ -196,6 +214,11 @@ func NewTransferService(
 	if svc.checklists == nil {
 		if cr, ok := tasks.(domain.ChecklistRepository); ok {
 			svc.checklists = cr
+		}
+	}
+	if svc.notes == nil {
+		if nr, ok := tasks.(domain.NoteRepository); ok {
+			svc.notes = nr
 		}
 	}
 	return svc
@@ -340,6 +363,22 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 				})
 			}
 		}
+		var taskNotes []ExportTaskNote
+		if s.notes != nil {
+			notes, err := s.notes.ListNotesByTask(ctx, t.ID)
+			if err != nil {
+				return ExportBundle{}, nil, err
+			}
+			for _, tn := range notes {
+				taskNotes = append(taskNotes, ExportTaskNote{
+					SyncID:    tn.SyncID,
+					Kind:      tn.Kind,
+					Author:    tn.Author,
+					Body:      tn.Body,
+					CreatedAt: tn.CreatedAt.UTC(),
+				})
+			}
+		}
 		bundle.Tasks = append(bundle.Tasks, ExportTask{
 			Code:            t.Code,
 			ProjectKey:      projKey,
@@ -353,6 +392,7 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 			Recurrence:      t.Recurrence,
 			Labels:          taskLabels,
 			Checklist:       checklistItems,
+			Notes:           taskNotes,
 			CreatedAt:       t.CreatedAt.UTC(),
 			UpdatedAt:       t.UpdatedAt.UTC(),
 			CompletedAt:     completedPtr,
@@ -677,6 +717,11 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 						return outcome, err
 					}
 				}
+				if s.notes != nil && len(et.Notes) > 0 {
+					if err := replaceImportedTaskNotes(ctx, s.notes, updated.ID, et.Notes, now); err != nil {
+						return outcome, err
+					}
+				}
 				outcome.TasksUpdated++
 				importedTasksByCode[origCode] = updated
 				continue
@@ -757,6 +802,11 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 			}
 			created, err = s.tasks.GetTaskByID(ctx, created.ID)
 			if err != nil {
+				return outcome, err
+			}
+		}
+		if s.notes != nil && len(et.Notes) > 0 {
+			if err := replaceImportedTaskNotes(ctx, s.notes, created.ID, et.Notes, now); err != nil {
 				return outcome, err
 			}
 		}
@@ -960,6 +1010,19 @@ func FormatExportMarkdown(bundle ExportBundle) string {
 					}
 					b.WriteString(fmt.Sprintf("  - [%s] %s\n", ciMark, ci.Title))
 				}
+				for _, tn := range t.Notes {
+					kind := tn.Kind
+					if kind == "" {
+						kind = domain.NoteKindNote
+					}
+					author := strings.TrimSpace(tn.Author)
+					if author == "" {
+						author = domain.DefaultNoteAuthor
+					}
+					body := strings.ReplaceAll(strings.TrimSpace(tn.Body), "\r\n", "\n")
+					body = strings.ReplaceAll(body, "\n", `\n`)
+					b.WriteString(fmt.Sprintf("  - note: %s [%s] (%s) — %s\n", tn.CreatedAt.UTC().Format(time.RFC3339), kind, author, body))
+				}
 				for _, e := range entriesByCode[t.Code] {
 					endStr := "active"
 					durStr := "running"
@@ -989,6 +1052,7 @@ var (
 	mdCodePrefixRe    = regexp.MustCompile(`^\*\*([A-Za-z0-9]{2,8}-\d+)\*\*\s+(.+)$`)
 	mdTagRe           = regexp.MustCompile("`?\\[(status|priority|estimate|due|labels):([^\\]]+)\\]`?")
 	mdChecklistLineRe = regexp.MustCompile(`^\s+[-*]\s+\[([ xX])\]\s+(.+)$`)
+	mdNoteLineRe      = regexp.MustCompile(`^\s+-\s+note:\s+(\S+)\s+\[([a-zA-Z]+)\]\s+\(([^)]+)\)\s+[—-]\s+(.+)$`)
 	mdLogLineRe       = regexp.MustCompile(`^\s+-\s+log:\s+(\S+)\s+\.\.\s+(\S+)(?:\s+\([^)]*\))?(?:\s+[—-]\s+(.+))?$`)
 )
 
@@ -1070,6 +1134,26 @@ func ParseExportMarkdown(raw string, defaultProjectKey string) (ExportBundle, er
 					bundle.Tasks[curTaskIdx].Checklist = append(bundle.Tasks[curTaskIdx].Checklist, ExportChecklistItem{
 						Title: ciTitle,
 						Done:  strings.EqualFold(cm[1], "x"),
+					})
+				}
+				continue
+			}
+			if nm := mdNoteLineRe.FindStringSubmatch(line); nm != nil {
+				createdAt, err := time.Parse(time.RFC3339, nm[1])
+				if err != nil {
+					return ExportBundle{}, fmt.Errorf("%w: invalid note timestamp %q", domain.ErrInvalidInput, nm[1])
+				}
+				kind, err := domain.ParseNoteKind(nm[2])
+				if err != nil {
+					return ExportBundle{}, err
+				}
+				body := strings.ReplaceAll(strings.TrimSpace(nm[4]), `\n`, "\n")
+				if body != "" {
+					bundle.Tasks[curTaskIdx].Notes = append(bundle.Tasks[curTaskIdx].Notes, ExportTaskNote{
+						Kind:      kind,
+						Author:    strings.TrimSpace(nm[3]),
+						Body:      body,
+						CreatedAt: createdAt.UTC(),
 					})
 				}
 				continue
@@ -1227,4 +1311,37 @@ func parseMarkdownEstimate(raw string) (int, error) {
 		return 0, fmt.Errorf("%w: invalid markdown estimate %q", domain.ErrInvalidInput, raw)
 	}
 	return int(d / time.Minute), nil
+}
+
+func replaceImportedTaskNotes(
+	ctx context.Context,
+	repo domain.NoteRepository,
+	taskID int64,
+	notes []ExportTaskNote,
+	fallbackTime time.Time,
+) error {
+	items := make([]domain.TaskNote, 0, len(notes))
+	for _, en := range notes {
+		body := strings.TrimSpace(en.Body)
+		if body == "" {
+			continue
+		}
+		kind := en.Kind
+		if kind == "" {
+			kind = domain.NoteKindNote
+		}
+		createdAt := en.CreatedAt
+		if createdAt.IsZero() {
+			createdAt = fallbackTime
+		}
+		items = append(items, domain.TaskNote{
+			SyncID:    strings.TrimSpace(en.SyncID),
+			TaskID:    taskID,
+			Kind:      kind,
+			Author:    strings.TrimSpace(en.Author),
+			Body:      body,
+			CreatedAt: createdAt.UTC(),
+		})
+	}
+	return repo.ReplaceTaskNotes(ctx, taskID, items)
 }

@@ -305,4 +305,57 @@ func TestTransferServiceGlobalLabelsV2AndV1Compat(t *testing.T) {
 	if err != nil || v1Res.TasksCreated != 1 {
 		t.Fatalf("expected v1 bundle import success, res=%+v err=%v", v1Res, err)
 	}
+
+	// Verify TaskNotes survive JSON and Markdown export/import round-trips.
+	srcNotes := service.NewNoteService(srcStore, srcStore, service.WithNoteClock(clock))
+	if _, err := srcNotes.Add(ctx, task.Code, domain.NoteKindDecision, "antigravity", "Persist notes in TransferService"); err != nil {
+		t.Fatalf("add note for transfer test: %v", err)
+	}
+	_, withNotesJSON, err := srcTransfer.Export(ctx, service.ExportInput{Format: service.FormatJSON})
+	if err != nil {
+		t.Fatalf("export json with notes: %v", err)
+	}
+	_, withNotesMD, err := srcTransfer.Export(ctx, service.ExportInput{Format: service.FormatMarkdown})
+	if err != nil {
+		t.Fatalf("export md with notes: %v", err)
+	}
+	if !strings.Contains(string(withNotesMD), "note:") || !strings.Contains(string(withNotesMD), "[decision] (antigravity)") {
+		t.Fatalf("expected note line in markdown export:\n%s", string(withNotesMD))
+	}
+
+	mdDst, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open md dst: %v", err)
+	}
+	t.Cleanup(func() { _ = mdDst.Close() })
+	mdTransfer := service.NewTransferService(mdDst, mdDst, mdDst, mdDst, service.WithTransferClock(clock))
+	if _, err := mdTransfer.Import(ctx, service.ImportInput{Format: service.FormatMarkdown, Data: withNotesMD, OnConflict: service.ConflictSkip}); err != nil {
+		t.Fatalf("import md with notes: %v", err)
+	}
+	mdTask, err := mdDst.GetTaskByCode(ctx, task.Code)
+	if err != nil {
+		t.Fatalf("get imported md task: %v", err)
+	}
+	mdNotes, err := mdDst.ListNotesByTask(ctx, mdTask.ID)
+	if err != nil || len(mdNotes) != 1 || mdNotes[0].Kind != domain.NoteKindDecision || mdNotes[0].Body != "Persist notes in TransferService" {
+		t.Fatalf("unexpected notes after md import: %+v err=%v", mdNotes, err)
+	}
+
+	jsonDst, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open json dst: %v", err)
+	}
+	t.Cleanup(func() { _ = jsonDst.Close() })
+	jsonTransfer := service.NewTransferService(jsonDst, jsonDst, jsonDst, jsonDst, service.WithTransferClock(clock))
+	if _, err := jsonTransfer.Import(ctx, service.ImportInput{Format: service.FormatJSON, Data: withNotesJSON, OnConflict: service.ConflictSkip}); err != nil {
+		t.Fatalf("import json with notes: %v", err)
+	}
+	jsonTask, err := jsonDst.GetTaskByCode(ctx, task.Code)
+	if err != nil {
+		t.Fatalf("get imported json task: %v", err)
+	}
+	jsonNotes, err := jsonDst.ListNotesByTask(ctx, jsonTask.ID)
+	if err != nil || len(jsonNotes) != 1 || jsonNotes[0].Author != "antigravity" {
+		t.Fatalf("unexpected notes after json import: %+v err=%v", jsonNotes, err)
+	}
 }
