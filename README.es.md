@@ -57,7 +57,7 @@ Ejecuta `t3` sin subcomandos para abrir la interfaz interactiva (opcionalmente c
 
 ### Tareas y proyectos
 
-Desde la TUI, pulsa `N` para abrir el formulario "Nuevo proyecto" (clave y nombre). La clave se normaliza a mayúsculas y debe tener 2-8 caracteres alfanuméricos empezando por letra. También puedes gestionarlos desde la CLI:
+Desde la TUI, pulsa `N` para abrir el formulario "Nuevo proyecto" (clave y nombre). La clave se normaliza a mayúsculas y debe tener 2-8 caracteres alfanuméricos empezando por letra. Para borrar un proyecto vacío (sin tareas y distinto de `CORE`), abre la paleta `Ctrl+K` y elige **"Eliminar proyecto vacío"**. También puedes gestionarlos desde la CLI:
 
 ```bash
 # Crear proyectos (clave alfanumérica de 2 a 8 caracteres en mayúsculas; CORE se crea por defecto)

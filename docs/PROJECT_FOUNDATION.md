@@ -85,7 +85,7 @@
    - `updated_at` (DATETIME)
 
 8. **`Tombstone` (`sync_tombstones`)**
-   - `entity_type` (`task`, `cycle`, `time_entry`, `project`, `label`)
+   - `entity_type` (`task`, `cycle`, `time_entry`, `label`, `project`)
    - `entity_key` (`sync_id`, `project.key` o `label.name`)
    - `deleted_at` (DATETIME UTC) — propaga eliminaciones entre dispositivos sin perder coherencia.
 

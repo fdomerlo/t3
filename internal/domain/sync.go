@@ -15,11 +15,12 @@ const (
 	SyncEntityCycle     SyncEntityType = "cycle"
 	SyncEntityTimeEntry SyncEntityType = "time_entry"
 	SyncEntityLabel     SyncEntityType = "label"
+	SyncEntityProject   SyncEntityType = "project"
 )
 
 func (t SyncEntityType) Valid() bool {
 	switch t {
-	case SyncEntityTask, SyncEntityCycle, SyncEntityTimeEntry, SyncEntityLabel:
+	case SyncEntityTask, SyncEntityCycle, SyncEntityTimeEntry, SyncEntityLabel, SyncEntityProject:
 		return true
 	default:
 		return false

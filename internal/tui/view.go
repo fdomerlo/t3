@@ -37,6 +37,9 @@ func (m Model) renderTopChrome(w int) []string {
 	if m.mode == modeNewProject {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderNewProjectForm(maxInt(w-6, 16))))
 	}
+	if m.mode == modeDeleteProject {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderDeleteProjectModal(maxInt(w-6, 16))))
+	}
 	if m.mode == modePalette {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderPalette(maxInt(w-6, 16))))
 	}
@@ -943,6 +946,30 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 		entriesHeaderLine:   entriesHeaderLine,
 		entryRowLines:       entryRowLines,
 	}
+}
+
+func (m Model) renderDeleteProjectModal(innerW int) string {
+	candidates := m.deletableEmptyProjects()
+	idx := m.deleteProjectIdx
+	if idx < 0 || idx >= len(candidates) {
+		idx = 0
+	}
+	title := "Eliminar proyecto vacío"
+	var pills []string
+	for i, p := range candidates {
+		label := fmt.Sprintf("[%d] %s", i+1, p.Key)
+		if i == idx {
+			pills = append(pills, m.styles.TabActive.Render(label))
+			title = fmt.Sprintf("Eliminar proyecto vacío · %s (%s)", p.Key, p.Name)
+		} else {
+			pills = append(pills, m.styles.TabInactive.Render(label))
+		}
+	}
+	return strings.Join([]string{
+		m.styles.ModalTitle.Render(truncateText(title, innerW)),
+		truncateText(strings.Join(pills, " "), innerW),
+		m.styles.ModalHint.Render(truncateText("1-9 elegir directo · ←/→ mover · Enter eliminar · Esc cancelar", innerW)),
+	}, "\n")
 }
 
 func (m Model) renderNewProjectForm(innerW int) string {

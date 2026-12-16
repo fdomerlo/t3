@@ -39,8 +39,9 @@ type ImportDirOptions struct {
 
 // SyncApplySummary summarizes changes applied to SQLite during ImportFromDir.
 type SyncApplySummary struct {
-	ProjectsCreated    int      `json:"projects_created"`
-	CyclesUpserted     int      `json:"cycles_upserted"`
+	ProjectsCreated      int      `json:"projects_created"`
+	ProjectsDeleted      int      `json:"projects_deleted,omitempty"`
+	CyclesUpserted       int      `json:"cycles_upserted"`
 	CyclesDeleted      int      `json:"cycles_deleted"`
 	LabelsCreated      int      `json:"labels_created"`
 	LabelsDeleted      int      `json:"labels_deleted"`
@@ -608,6 +609,10 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 		if err := readJSONFile(path, &pf); err != nil {
 			return summary, err
 		}
+		normKey := domain.NormalizeProjectKey(pf.Key)
+		if ts, tombstoned := tombMap[tombKey{domain.SyncEntityProject, normKey}]; tombstoned && normKey != domain.DefaultProjectKey && !pf.CreatedAt.After(ts.DeletedAt) {
+			continue
+		}
 		if _, err := ensureProject(pf.Key, pf.Name, pf.CreatedAt); err != nil {
 			return summary, err
 		}
@@ -1145,6 +1150,45 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return summary, err
+		}
+	}
+
+	// 6.6. Apply project tombstones after tasks & time entries so surviving tasks keep their project.
+	remainingProjects, err := s.projects.ListProjects(ctx)
+	if err != nil {
+		return summary, err
+	}
+	remainingTasksForProj, err := s.tasks.ListTasks(ctx, domain.TaskFilter{})
+	if err != nil {
+		return summary, err
+	}
+	taskCountByProjID := make(map[int64]int, len(remainingProjects))
+	for _, t := range remainingTasksForProj {
+		taskCountByProjID[t.ProjectID]++
+	}
+	projByKeyAfter := make(map[string]domain.Project, len(remainingProjects))
+	for _, p := range remainingProjects {
+		projByKeyAfter[p.Key] = p
+	}
+	for k, ts := range tombMap {
+		if k.entityType != domain.SyncEntityProject {
+			continue
+		}
+		normKey := domain.NormalizeProjectKey(k.syncID)
+		if normKey == "" || normKey == domain.DefaultProjectKey {
+			continue
+		}
+		localProj, existedLocally := projByKeyAfter[normKey]
+		if existedLocally {
+			if localProj.CreatedAt.After(ts.DeletedAt) || taskCountByProjID[localProj.ID] > 0 {
+				continue
+			}
+		}
+		if err := s.sync.ApplyTombstone(ctx, ts); err != nil {
+			return summary, err
+		}
+		if existedLocally {
+			summary.ProjectsDeleted++
 		}
 	}
 

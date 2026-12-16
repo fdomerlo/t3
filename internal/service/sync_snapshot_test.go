@@ -428,3 +428,56 @@ func TestSyncSnapshotRecurrenceChecklistFocusSettingsAndProjectMove(t *testing.T
 		t.Fatalf("expected OPS-1 with checklist 1/2 in B, got %+v err=%v", gotTaskB2, err)
 	}
 }
+
+func TestSyncSnapshotProjectDeletionTombstone(t *testing.T) {
+	ctx := context.Background()
+	created := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return created }
+
+	storeA, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open A: %v", err)
+	}
+	defer storeA.Close()
+	storeB, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open B: %v", err)
+	}
+	defer storeB.Close()
+
+	snapA := service.NewSyncSnapshotStore(storeA, storeA, storeA, storeA, storeA, storeA, clock)
+	snapB := service.NewSyncSnapshotStore(storeB, storeB, storeB, storeB, storeB, storeB, clock)
+
+	tmpA, err := storeA.CreateProject(ctx, domain.Project{Key: "TMP", Name: "Temp", CreatedAt: created})
+	if err != nil {
+		t.Fatalf("create TMP in A: %v", err)
+	}
+	syncDir := t.TempDir()
+	if _, err := snapA.ExportToDir(ctx, service.ExportDirOptions{Dir: syncDir, DeviceID: "dev-a"}); err != nil {
+		t.Fatalf("export A: %v", err)
+	}
+	if _, err := snapB.ImportFromDir(ctx, service.ImportDirOptions{Dir: syncDir}); err != nil {
+		t.Fatalf("import into B: %v", err)
+	}
+	if _, err := storeB.GetProjectByKey(ctx, "TMP"); err != nil {
+		t.Fatalf("expected TMP synced to B: %v", err)
+	}
+
+	// Delete empty TMP in A -> tombstone deletes TMP in B cleanly on sync.
+	if err := storeA.DeleteProject(ctx, tmpA.ID); err != nil {
+		t.Fatalf("delete TMP in A: %v", err)
+	}
+	if _, err := snapA.ExportToDir(ctx, service.ExportDirOptions{Dir: syncDir, DeviceID: "dev-a"}); err != nil {
+		t.Fatalf("re-export A after project delete: %v", err)
+	}
+	sumB, err := snapB.ImportFromDir(ctx, service.ImportDirOptions{Dir: syncDir})
+	if err != nil {
+		t.Fatalf("import delete tombstone into B: %v", err)
+	}
+	if sumB.ProjectsDeleted != 1 {
+		t.Fatalf("expected 1 deleted project in B, got %+v", sumB)
+	}
+	if _, err := storeB.GetProjectByKey(ctx, "TMP"); err == nil {
+		t.Fatalf("expected TMP removed from B by tombstone")
+	}
+}

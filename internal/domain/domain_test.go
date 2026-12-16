@@ -357,8 +357,10 @@ func TestSyncIDAndTombstoneValidation(t *testing.T) {
 		seen[id] = true
 	}
 
-	if _, err := domain.ParseSyncEntityType("TASK"); err != nil {
-		t.Fatalf("expected valid entity type, got %v", err)
+	for _, raw := range []string{"TASK", "project"} {
+		if _, err := domain.ParseSyncEntityType(raw); err != nil {
+			t.Fatalf("expected valid entity type %q, got %v", raw, err)
+		}
 	}
 	if _, err := domain.ParseSyncEntityType("unknown"); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput for unknown entity type, got %v", err)

@@ -2819,3 +2819,61 @@ func findHeaderHitByKind(m Model, kind headerTargetKind) (headerHit, bool) {
 	}
 	return headerHit{}, false
 }
+
+func TestTUIDeleteEmptyProjectViaPalette(t *testing.T) {
+	env := setupTestTUI(t, time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC))
+	ctx := context.Background()
+
+	// Seed one project with a task (OPS) and one empty project (LAB).
+	if _, err := env.projectSvc.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create OPS: %v", err)
+	}
+	if _, err := env.projectSvc.Create(ctx, "LAB", "Sandbox"); err != nil {
+		t.Fatalf("create LAB: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "OPS", Title: "Keep OPS"}); err != nil {
+		t.Fatalf("create task in OPS: %v", err)
+	}
+
+	nxt, _ := env.model.Update(tea.WindowSizeMsg{Width: 110, Height: 28})
+	m := runModelCmd(t, nxt.(Model), nxt.(Model).RefreshCmd())
+	m.selectedProjectKey = "LAB"
+
+	// Open Ctrl+K -> "Eliminar proyecto vacío" -> opens modeDeleteProject listing only LAB (not CORE or OPS).
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	m = sendRunesAndExec(t, m, "Eliminar proyecto")
+	if len(m.paletteItems) == 0 || m.paletteItems[0].Action != paletteActionDeleteProject {
+		t.Fatalf("expected Eliminar proyecto vacío in palette, got %+v", m.paletteItems)
+	}
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeDeleteProject {
+		t.Fatalf("expected modeDeleteProject, got %v (feedback=%q)", m.mode, m.feedback)
+	}
+	viewStr := m.View()
+	if !strings.Contains(viewStr, "LAB") || strings.Contains(viewStr, "[1] OPS") || strings.Contains(viewStr, "[1] CORE") {
+		t.Fatalf("expected only empty LAB project in delete picker, got:\n%s", viewStr)
+	}
+
+	// Confirm Enter -> deletes LAB, clears stale LAB filter, and reloads projects.
+	m, cmd := sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if m.mode != modeNormal || m.feedbackIsErr || !strings.Contains(m.feedback, "Proyecto eliminado: LAB") {
+		t.Fatalf("expected project deleted feedback, mode=%v err=%v feedback=%q", m.mode, m.feedbackIsErr, m.feedback)
+	}
+	if m.selectedProjectKey != "" {
+		t.Fatalf("expected selectedProjectKey cleared after deleting filtered project, got %q", m.selectedProjectKey)
+	}
+	for _, p := range m.projects {
+		if p.Key == "LAB" {
+			t.Fatalf("expected LAB removed from model.projects, got %+v", m.projects)
+		}
+	}
+
+	// Re-triggering when no empty non-CORE project exists stays in modeNormal with helpful feedback.
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	m = sendRunesAndExec(t, m, "Eliminar proyecto")
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeNormal || !strings.Contains(m.feedback, "No hay proyectos vacíos") {
+		t.Fatalf("expected no-empty-projects feedback in modeNormal, mode=%v feedback=%q", m.mode, m.feedback)
+	}
+}

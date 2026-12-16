@@ -190,13 +190,40 @@ func TestSyncRepositoryUpsertUniquenessAndTombstones(t *testing.T) {
 	if err := store.DeleteLabel(ctx, "sync"); err != nil {
 		t.Fatalf("delete label: %v", err)
 	}
+	emptyProj, err := store.CreateProject(ctx, domain.Project{
+		Key:       "TMP",
+		Name:      "Temporary",
+		CreatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("create TMP project: %v", err)
+	}
+	if err := store.DeleteProject(ctx, emptyProj.ID); err != nil {
+		t.Fatalf("delete empty project: %v", err)
+	}
 
 	tombstones, err := store.ListTombstones(ctx)
 	if err != nil {
 		t.Fatalf("list tombstones: %v", err)
 	}
-	if len(tombstones) != 4 {
-		t.Fatalf("expected 4 tombstones (cycle, label, task, time_entry), got %d: %+v", len(tombstones), tombstones)
+	if len(tombstones) != 5 {
+		t.Fatalf("expected 5 tombstones (cycle, label, project, task, time_entry), got %d: %+v", len(tombstones), tombstones)
+	}
+
+	// ApplyTombstone deletes an empty non-CORE project, while preserving projects that still have tasks.
+	tmp2, err := store.CreateProject(ctx, domain.Project{Key: "TMP2", Name: "Temp2", CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatalf("create TMP2: %v", err)
+	}
+	if err := store.ApplyTombstone(ctx, domain.Tombstone{
+		EntityType: domain.SyncEntityProject,
+		SyncID:     tmp2.Key,
+		DeletedAt:  time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("apply project tombstone: %v", err)
+	}
+	if _, err := store.GetProjectByKey(ctx, "TMP2"); err == nil {
+		t.Fatalf("expected TMP2 deleted by project tombstone")
 	}
 
 	// Recording an older tombstone must not overwrite a newer deleted_at.

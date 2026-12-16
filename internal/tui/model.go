@@ -66,6 +66,7 @@ const (
 	modeConfirmDeleteTask
 	modeNewCycle
 	modeNewProject
+	modeDeleteProject
 	modePalette
 	modeSaveView
 	modeIdlePrompt
@@ -286,6 +287,7 @@ type Model struct {
 	projectKeyInput  textinput.Model
 	projectNameInput textinput.Model
 	projectFieldIdx  int
+	deleteProjectIdx int
 
 	syncStatus       *service.SyncStatus
 	syncBusy         bool
@@ -854,6 +856,10 @@ func (m Model) visibleTaskRows() int {
 	if m.mode == modeNewProject {
 		// Modal box: 4 content lines (title, key, name, hint) + 2 border lines.
 		reserved += 6
+	}
+	if m.mode == modeDeleteProject {
+		// Modal box: 3 content lines (title, pills, hint) + 2 border lines.
+		reserved += 5
 	}
 	if m.mode == modeConfirmDeleteTask {
 		reserved++

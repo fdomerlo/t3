@@ -787,6 +787,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateNewCycleMode(msg)
 		case modeNewProject:
 			return m.updateNewProjectMode(msg)
+		case modeDeleteProject:
+			return m.updateDeleteProjectMode(msg)
 		case modePalette:
 			return m.updatePaletteMode(msg)
 		case modeSaveView:
@@ -1269,6 +1271,99 @@ func (m Model) createProjectCmd(key, name string) tea.Cmd {
 			return dataLoadedMsg{err: err}
 		}
 		return m.loadDataCmd(0, fmt.Sprintf("Proyecto creado: %s (%s)", project.Key, project.Name))()
+	}
+}
+
+func (m Model) deletableEmptyProjects() []domain.Project {
+	taskCounts := make(map[int64]int, len(m.projects))
+	for _, t := range m.allTasks {
+		taskCounts[t.ProjectID]++
+	}
+	var out []domain.Project
+	for _, p := range m.projects {
+		if p.Key == domain.DefaultProjectKey {
+			continue
+		}
+		if taskCounts[p.ID] == 0 {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (m *Model) startDeleteProjectMode() {
+	m.closeViewOverlays()
+	candidates := m.deletableEmptyProjects()
+	if len(candidates) == 0 {
+		m.setFeedback("No hay proyectos vacíos para eliminar (CORE no se puede borrar)", false)
+		return
+	}
+	m.mode = modeDeleteProject
+	m.deleteProjectIdx = 0
+	for i, p := range candidates {
+		if strings.EqualFold(p.Key, m.selectedProjectKey) {
+			m.deleteProjectIdx = i
+			break
+		}
+	}
+}
+
+func (m Model) updateDeleteProjectMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	candidates := m.deletableEmptyProjects()
+	if len(candidates) == 0 {
+		m.mode = modeNormal
+		m.syncWidgets()
+		return m, nil
+	}
+	if m.deleteProjectIdx >= len(candidates) {
+		m.deleteProjectIdx = 0
+	}
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyLeft, tea.KeyUp, tea.KeyShiftTab:
+		m.deleteProjectIdx = (m.deleteProjectIdx + len(candidates) - 1) % len(candidates)
+		return m, nil
+	case tea.KeyRight, tea.KeyDown, tea.KeyTab, tea.KeySpace:
+		m.deleteProjectIdx = (m.deleteProjectIdx + 1) % len(candidates)
+		return m, nil
+	case tea.KeyEnter:
+		return m.applyDeleteProject(candidates[m.deleteProjectIdx])
+	}
+	switch msg.String() {
+	case "h", "k":
+		m.deleteProjectIdx = (m.deleteProjectIdx + len(candidates) - 1) % len(candidates)
+	case "l", "j":
+		m.deleteProjectIdx = (m.deleteProjectIdx + 1) % len(candidates)
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+		idx := int(msg.String()[0] - '1')
+		if idx >= 0 && idx < len(candidates) {
+			return m.applyDeleteProject(candidates[idx])
+		}
+	}
+	return m, nil
+}
+
+func (m Model) applyDeleteProject(proj domain.Project) (tea.Model, tea.Cmd) {
+	m.mode = modeNormal
+	if strings.EqualFold(m.selectedProjectKey, proj.Key) {
+		m.selectedProjectKey = ""
+	}
+	m.syncWidgets()
+	return m, m.deleteProjectCmd(proj.Key)
+}
+
+func (m Model) deleteProjectCmd(key string) tea.Cmd {
+	return func() tea.Msg {
+		if m.projectSvc == nil {
+			return dataLoadedMsg{err: fmt.Errorf("project service not configured")}
+		}
+		if err := m.projectSvc.Delete(m.ctx, key); err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		return m.loadDataCmd(0, fmt.Sprintf("Proyecto eliminado: %s", key))()
 	}
 }
 

@@ -57,7 +57,7 @@ Launch the interactive TUI with no subcommands (`t3`, optionally with `--pomodor
 
 ### Tasks & Projects
 
-From the TUI, press `N` to open the "Nuevo proyecto" form (key and name). The key is normalized to uppercase and must be 2-8 alphanumeric characters starting with a letter. You can also manage them from the CLI:
+From the TUI, press `N` to open the "Nuevo proyecto" form (key and name). The key is normalized to uppercase and must be 2-8 alphanumeric characters starting with a letter. To remove an empty project (without tasks, other than `CORE`), open the `Ctrl+K` palette and select **"Eliminar proyecto vacío"**. You can also manage them from the CLI:
 
 ```bash
 # Create projects (2-8 uppercase alphanumeric characters; CORE is seeded automatically)

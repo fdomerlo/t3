@@ -267,6 +267,13 @@ func (s *Store) DeleteProject(ctx context.Context, id int64) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("delete project: %w", err)
 	}
+	if err := recordTombstoneTx(ctx, tx, domain.Tombstone{
+		EntityType: domain.SyncEntityProject,
+		SyncID:     proj.Key,
+		DeletedAt:  time.Now().UTC(),
+	}); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit delete project: %w", err)
 	}

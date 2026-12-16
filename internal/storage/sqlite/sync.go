@@ -530,6 +530,24 @@ func (s *Store) ApplyTombstone(ctx context.Context, tombstone domain.Tombstone) 
 			}
 			tombstone.SyncID = norm
 		}
+	case domain.SyncEntityProject:
+		norm := domain.NormalizeProjectKey(tombstone.SyncID)
+		if norm != "" && norm != domain.DefaultProjectKey {
+			var taskCount int
+			if err := tx.QueryRowContext(
+				ctx,
+				`SELECT COUNT(*) FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.key = ?`,
+				norm,
+			).Scan(&taskCount); err != nil {
+				return fmt.Errorf("check tasks for tombstoned project %s: %w", norm, err)
+			}
+			if taskCount == 0 {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE key = ?`, norm); err != nil {
+					return fmt.Errorf("delete tombstoned project %s: %w", norm, err)
+				}
+			}
+			tombstone.SyncID = norm
+		}
 	}
 
 	if err := recordTombstoneTx(ctx, tx, tombstone); err != nil {
