@@ -100,6 +100,19 @@ func (s *Store) DB() *sql.DB {
 	return s.db
 }
 
+// DataVersion returns SQLite's PRAGMA data_version counter for this connection,
+// which increments whenever another connection commits changes to the database.
+func (s *Store) DataVersion(ctx context.Context) (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, nil
+	}
+	var ver int64
+	if err := s.db.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&ver); err != nil {
+		return 0, fmt.Errorf("read sqlite data_version: %w", err)
+	}
+	return ver, nil
+}
+
 func isInMemoryDSN(dbPath string) bool {
 	return dbPath == ":memory:" ||
 		strings.HasPrefix(dbPath, "file::memory:") ||

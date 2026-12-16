@@ -39,8 +39,15 @@ type dataLoadedMsg struct {
 	selectTaskID    int64
 	loadSeq         uint64
 	navSeq          uint64
+	dataVersion     int64
+	externalSync    bool
 	feedback        string
 	err             error
+}
+
+type dataVersionCheckedMsg struct {
+	version int64
+	err     error
 }
 
 type detailLoadedMsg struct {
@@ -80,6 +87,8 @@ func (m Model) scheduleTickCmd() tea.Cmd {
 	delay := 30 * time.Second
 	if m.needsFastTick() {
 		delay = time.Second
+	} else if m.dataVersion != nil {
+		delay = 2 * time.Second
 	}
 	var seq uint64
 	if m.tickSeq != nil {
@@ -286,7 +295,15 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 	return m.loadDataWithNavCmd(selectTaskID, feedback, m.currentNavSeq())
 }
 
+func (m Model) loadExternalRefreshCmd() tea.Cmd {
+	return m.loadDataWithOptsCmd(0, "", m.currentNavSeq(), true)
+}
+
 func (m Model) loadDataWithNavCmd(selectTaskID int64, feedback string, navSeq uint64) tea.Cmd {
+	return m.loadDataWithOptsCmd(selectTaskID, feedback, navSeq, false)
+}
+
+func (m Model) loadDataWithOptsCmd(selectTaskID int64, feedback string, navSeq uint64, externalSync bool) tea.Cmd {
 	detailID := m.detailTaskID
 	if !m.detailOpen {
 		detailID = 0
@@ -370,6 +387,13 @@ func (m Model) loadDataWithNavCmd(selectTaskID int64, feedback string, navSeq ui
 			}
 		}
 
+		var dataVer int64
+		if m.dataVersion != nil {
+			if v, err := m.dataVersion(m.ctx); err == nil {
+				dataVer = v
+			}
+		}
+
 		return dataLoadedMsg{
 			projects:        projects,
 			cycles:          cycles,
@@ -386,6 +410,8 @@ func (m Model) loadDataWithNavCmd(selectTaskID int64, feedback string, navSeq ui
 			selectTaskID:    selectTaskID,
 			loadSeq:         loadSeq,
 			navSeq:          navSeq,
+			dataVersion:     dataVer,
+			externalSync:    externalSync,
 			feedback:        feedback,
 		}
 	}
@@ -769,6 +795,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncDetailViewport(false)
 		return m, nil
 
+	case dataVersionCheckedMsg:
+		m.dataPollBusy = false
+		if msg.err != nil || msg.version <= 0 {
+			return m, nil
+		}
+		if m.lastDataVersion == 0 {
+			m.lastDataVersion = msg.version
+			return m, nil
+		}
+		if msg.version != m.lastDataVersion && !m.syncBusy {
+			m.lastDataVersion = msg.version
+			return m, m.loadExternalRefreshCmd()
+		}
+		return m, nil
+
 	case dataLoadedMsg:
 		if msg.err != nil {
 			m.setFeedback(msg.err.Error(), true)
@@ -778,6 +819,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.loadSeq != nil && msg.loadSeq != 0 && msg.loadSeq != m.loadSeq.Load() {
 			return m, nil
 		}
+		if msg.dataVersion > 0 {
+			m.lastDataVersion = msg.dataVersion
+		}
 		m.projects = msg.projects
 		m.cycles = msg.cycles
 		m.labels = msg.labels
@@ -786,7 +830,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.activeTimer = msg.active
 		m.focusProgress = msg.focusProgress
 		m.now = msg.loadedAt
-		m.lastActivity = msg.loadedAt
+		if !msg.externalSync {
+			m.lastActivity = msg.loadedAt
+		}
 		if m.pomodoroLastTick.IsZero() {
 			m.pomodoroLastTick = msg.loadedAt
 		}
@@ -853,10 +899,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			preferredID = 0
 		}
 		m.applyFilter(preferredID)
+		var postCmds []tea.Cmd
 		if m.needsFastTick() {
-			return m, m.scheduleTickCmd()
+			if c := m.scheduleTickCmd(); c != nil {
+				postCmds = append(postCmds, c)
+			}
 		}
-		return m, nil
+		if msg.externalSync {
+			if m.agendaOpen {
+				postCmds = append(postCmds, m.loadAgendaCmd(m.agendaDate, ""))
+			}
+			if m.reportOpen {
+				postCmds = append(postCmds, m.loadReportCmd(m.reportPeriod))
+			}
+			if m.reviewOpen {
+				postCmds = append(postCmds, m.loadDailyReviewCmd())
+			}
+		}
+		if len(postCmds) == 0 {
+			return m, nil
+		}
+		if len(postCmds) == 1 {
+			return m, postCmds[0]
+		}
+		return m, tea.Batch(postCmds...)
 
 	case tea.MouseMsg:
 		return m.updateMouseMsg(msg)
@@ -2729,6 +2795,16 @@ func (m Model) updateIdlePromptMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) checkDataVersionCmd() tea.Cmd {
+	return func() tea.Msg {
+		if m.dataVersion == nil {
+			return dataVersionCheckedMsg{}
+		}
+		ver, err := m.dataVersion(m.ctx)
+		return dataVersionCheckedMsg{version: ver, err: err}
+	}
+}
+
 func (m Model) handleTick(t time.Time) (tea.Model, tea.Cmd) {
 	var nextNow time.Time
 	if t.IsZero() {
@@ -2810,6 +2886,10 @@ func (m Model) handleTick(t time.Time) (tea.Model, tea.Cmd) {
 	}
 	if breakAlert != nil {
 		cmds = append(cmds, breakAlert)
+	}
+	if m.dataVersion != nil && !m.dataPollBusy && !m.syncBusy {
+		m.dataPollBusy = true
+		cmds = append(cmds, m.checkDataVersionCmd())
 	}
 	if len(cmds) == 0 {
 		return m, nil

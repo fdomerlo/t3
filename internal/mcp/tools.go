@@ -46,6 +46,70 @@ func (s *Server) registerTools() {
 			},
 		},
 		{
+			Name:        "t3_project",
+			Description: "Manage projects: list, create, rename, or delete empty non-INBOX projects.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"list", "create", "rename", "delete"},
+						"description": "Project action (list, create, rename, or delete; defaults to list)",
+					},
+					"key": map[string]any{
+						"type":        "string",
+						"description": "Project key (2-8 chars starting with a letter; required for create, rename, delete)",
+					},
+					"name": map[string]any{
+						"type":        "string",
+						"description": "Project display name (required for create and rename)",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "t3_cycle",
+			Description: "Manage sprint/cycles: list, inspect active, create, update, activate, close (with task migration), or delete.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"list", "active", "create", "update", "activate", "close", "delete"},
+						"description": "Cycle action (defaults to list)",
+					},
+					"id": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Cycle ID (required for update, activate, close, delete)",
+					},
+					"name": map[string]any{
+						"type":        "string",
+						"description": "Cycle name (required for create, optional for update)",
+					},
+					"start_date": map[string]any{
+						"type":        "string",
+						"description": "Optional start date (YYYY-MM-DD)",
+					},
+					"end_date": map[string]any{
+						"type":        "string",
+						"description": "Optional end date (YYYY-MM-DD)",
+					},
+					"active": map[string]any{
+						"type":        "boolean",
+						"description": "Start cycle immediately as active (for create)",
+					},
+					"next_cycle_id": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Target cycle ID to migrate open tasks into (optional for close)",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "t3_list_tasks",
 			Description: "List tasks optionally filtered by project key, status, and cycle (active, none, or cycle ID).",
 			InputSchema: map[string]any{
@@ -72,7 +136,31 @@ func (s *Server) registerTools() {
 						"type":        "string",
 						"description": "Optional label filter",
 					},
+					"search": map[string]any{
+						"type":        "string",
+						"description": "Optional case-insensitive text search across code, title, and description",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Optional maximum number of tasks to return",
+					},
 				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "t3_get_task",
+			Description: "Inspect full details for a task by code or numeric ID, including description, checklist items, and time entries.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"code": map[string]any{
+						"type":        "string",
+						"description": "Task code (e.g. INBOX-1) or numeric ID",
+					},
+				},
+				"required":             []string{"code"},
 				"additionalProperties": false,
 			},
 		},
@@ -122,8 +210,99 @@ func (s *Server) registerTools() {
 						"items":       map[string]any{"type": "string"},
 						"description": "Optional labels (created on demand)",
 					},
+					"cycle": map[string]any{
+						"type":        "string",
+						"description": "Optional cycle assignment: active, none, or a numeric cycle ID",
+					},
+					"checklist": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Optional initial checklist step titles",
+					},
 				},
 				"required":             []string{"title"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "t3_update_task",
+			Description: "Edit a task's fields (title, description or append_description, estimate_minutes, priority, status, due, recurrence, labels, project, cycle).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"code": map[string]any{
+						"type":        "string",
+						"description": "Task code (e.g. INBOX-1) or numeric ID (required)",
+					},
+					"title": map[string]any{
+						"type":        "string",
+						"description": "New task title",
+					},
+					"description": map[string]any{
+						"type":        "string",
+						"description": "New description (or text to append when append_description is true)",
+					},
+					"append_description": map[string]any{
+						"type":        "boolean",
+						"description": "Append description to existing description instead of replacing",
+					},
+					"estimate_minutes": map[string]any{
+						"type":        "integer",
+						"minimum":     0,
+						"description": "New estimate in minutes",
+					},
+					"priority": map[string]any{
+						"type":        "string",
+						"enum":        []string{"none", "low", "medium", "high", "urgent"},
+						"description": "New priority",
+					},
+					"status": map[string]any{
+						"type":        "string",
+						"enum":        []string{"backlog", "todo", "in_progress", "done", "canceled"},
+						"description": "New status",
+					},
+					"due": map[string]any{
+						"type":        "string",
+						"description": "New due date (YYYY-MM-DD, today, tomorrow, +7d, or none)",
+					},
+					"recurrence": map[string]any{
+						"type":        "string",
+						"description": "New recurrence rule (daily, weekdays, weekly, monthly, Nd, Nw, Nm, or none)",
+					},
+					"labels": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Replace task labels (pass empty array to clear)",
+					},
+					"project": map[string]any{
+						"type":        "string",
+						"description": "Move task to another project key (reassigns code)",
+					},
+					"cycle": map[string]any{
+						"type":        "string",
+						"description": "Target cycle: active, none, or numeric ID",
+					},
+				},
+				"required":             []string{"code"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "t3_delete_task",
+			Description: "Delete one or multiple tasks by code or numeric ID.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"code": map[string]any{
+						"type":        "string",
+						"description": "Single task code or ID",
+					},
+					"codes": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Multiple task codes or IDs",
+					},
+				},
 				"additionalProperties": false,
 			},
 		},
@@ -208,6 +387,48 @@ func (s *Server) registerTools() {
 						"type":        "string",
 						"description": "Task code (required when action is start)",
 					},
+					"note": map[string]any{
+						"type":        "string",
+						"description": "Optional session note (used when action is start)",
+					},
+				},
+				"required":             []string{"action"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "t3_log",
+			Description: "Manage manual work time entries: add, list, edit, or delete logged sessions.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"add", "list", "edit", "delete"},
+						"description": "Time log action (add, list, edit, or delete)",
+					},
+					"code": map[string]any{
+						"type":        "string",
+						"description": "Task code or ID (required for add and list)",
+					},
+					"entry_id": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Time entry ID (required for edit and delete)",
+					},
+					"duration": map[string]any{
+						"type":        "string",
+						"description": "Duration string such as 30m or 1h15m (for add and edit)",
+					},
+					"minutes": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Alternative duration in minutes if duration string is omitted",
+					},
+					"note": map[string]any{
+						"type":        "string",
+						"description": "Session note describing work completed (for add and edit)",
+					},
 				},
 				"required":             []string{"action"},
 				"additionalProperties": false,
@@ -217,12 +438,18 @@ func (s *Server) registerTools() {
 
 	s.toolHandlers = map[string]toolHandler{
 		"t3_list_projects":      s.handleListProjects,
+		"t3_project":            s.handleProject,
+		"t3_cycle":              s.handleCycle,
 		"t3_list_tasks":         s.handleListTasks,
+		"t3_get_task":           s.handleGetTask,
 		"t3_create_task":        s.handleCreateTask,
+		"t3_update_task":        s.handleUpdateTask,
 		"t3_update_task_status": s.handleUpdateTaskStatus,
 		"t3_move_task":          s.handleMoveTask,
+		"t3_delete_task":        s.handleDeleteTask,
 		"t3_list_labels":        s.handleListLabels,
 		"t3_timer":              s.handleTimer,
+		"t3_log":                s.handleLog,
 	}
 	if s.checklists != nil {
 		s.toolDefs = append(s.toolDefs, toolDefinition{
@@ -389,6 +616,8 @@ func (s *Server) handleListTasks(ctx context.Context, rawArgs json.RawMessage) (
 		Cycle   string `json:"cycle"`
 		Due     string `json:"due"`
 		Label   string `json:"label"`
+		Search  string `json:"search"`
+		Limit   int    `json:"limit"`
 	}
 	if err := decodeToolArgs(rawArgs, &args); err != nil {
 		return nil, err
@@ -427,49 +656,24 @@ func (s *Server) handleListTasks(ctx context.Context, rawArgs json.RawMessage) (
 		return nil, err
 	}
 
-	projects, err := s.projects.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	projectKeys := make(map[int64]string, len(projects))
-	for _, p := range projects {
-		projectKeys[p.ID] = p.Key
-	}
-
-	durations, err := s.timers.TotalDurations(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	items := make([]taskItem, 0, len(tasks))
-	for _, t := range tasks {
-		d := durations[t.ID]
-		if d < 0 {
-			d = 0
-		}
-		var checklist *checklistProgress
-		if t.Checklist.Total > 0 {
-			checklist = &checklistProgress{
-				Total: t.Checklist.Total,
-				Done:  t.Checklist.Done,
+	if query := strings.ToLower(strings.TrimSpace(args.Search)); query != "" {
+		filtered := make([]domain.Task, 0, len(tasks))
+		for _, t := range tasks {
+			if strings.Contains(strings.ToLower(t.Code), query) ||
+				strings.Contains(strings.ToLower(t.Title), query) ||
+				strings.Contains(strings.ToLower(t.Description), query) {
+				filtered = append(filtered, t)
 			}
 		}
-		items = append(items, taskItem{
-			ID:              t.ID,
-			Code:            t.Code,
-			ProjectKey:      projectKeys[t.ProjectID],
-			CycleID:         t.CycleID,
-			Title:           t.Title,
-			Description:     t.Description,
-			Status:          string(t.Status),
-			Priority:        t.Priority.String(),
-			EstimateMinutes: t.EstimateMinutes,
-			DueDate:         duePtr(t.DueDate),
-			Recurrence:      t.Recurrence,
-			Labels:          t.Labels,
-			Checklist:       checklist,
-			TrackedSeconds:  int64(d / time.Second),
-		})
+		tasks = filtered
+	}
+	if args.Limit > 0 && len(tasks) > args.Limit {
+		tasks = tasks[:args.Limit]
+	}
+
+	items, err := s.tasksToItems(ctx, tasks)
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{"tasks": items}, nil
 }
@@ -485,6 +689,8 @@ func (s *Server) handleCreateTask(ctx context.Context, rawArgs json.RawMessage) 
 		Due             string   `json:"due"`
 		Recurrence      string   `json:"recurrence"`
 		Labels          []string `json:"labels"`
+		Cycle           string   `json:"cycle"`
+		Checklist       []string `json:"checklist"`
 	}
 	if err := decodeToolArgs(rawArgs, &args); err != nil {
 		return nil, err
@@ -521,8 +727,21 @@ func (s *Server) handleCreateTask(ctx context.Context, rawArgs json.RawMessage) 
 		return nil, err
 	}
 
+	var (
+		cycleID *int64
+		noCycle bool
+	)
+	if strings.TrimSpace(args.Cycle) != "" {
+		cycleID, noCycle, err = s.cycles.ResolveFilter(ctx, args.Cycle)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	created, err := s.tasks.CreateTask(ctx, service.CreateTaskInput{
 		ProjectKey:      projectKey,
+		CycleID:         cycleID,
+		NoCycle:         noCycle,
 		Title:           args.Title,
 		Description:     args.Description,
 		Status:          status,
@@ -536,26 +755,23 @@ func (s *Server) handleCreateTask(ctx context.Context, rawArgs json.RawMessage) 
 		return nil, err
 	}
 
-	proj, err := s.projects.GetByID(ctx, created.ProjectID)
-	if err != nil {
-		return nil, err
+	if len(args.Checklist) > 0 && s.checklists != nil {
+		for _, step := range args.Checklist {
+			if strings.TrimSpace(step) == "" {
+				continue
+			}
+			if _, err := s.checklists.Add(ctx, created.Code, step); err != nil {
+				return nil, err
+			}
+		}
+		refreshed, err := s.tasks.GetTask(ctx, created.Code)
+		if err != nil {
+			return nil, err
+		}
+		created = refreshed
 	}
 
-	return taskItem{
-		ID:              created.ID,
-		Code:            created.Code,
-		ProjectKey:      proj.Key,
-		CycleID:         created.CycleID,
-		Title:           created.Title,
-		Description:     created.Description,
-		Status:          string(created.Status),
-		Priority:        created.Priority.String(),
-		EstimateMinutes: created.EstimateMinutes,
-		DueDate:         duePtr(created.DueDate),
-		Recurrence:      created.Recurrence,
-		Labels:          created.Labels,
-		TrackedSeconds:  0,
-	}, nil
+	return s.taskToItem(ctx, created)
 }
 
 func (s *Server) handleUpdateTaskStatus(ctx context.Context, rawArgs json.RawMessage) (any, error) {
@@ -580,32 +796,7 @@ func (s *Server) handleUpdateTaskStatus(ctx context.Context, rawArgs json.RawMes
 	if err != nil {
 		return nil, err
 	}
-
-	proj, err := s.projects.GetByID(ctx, updated.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-
-	tracked, err := s.timers.TotalDuration(ctx, updated.Code)
-	if err != nil {
-		return nil, err
-	}
-
-	return taskItem{
-		ID:              updated.ID,
-		Code:            updated.Code,
-		ProjectKey:      proj.Key,
-		CycleID:         updated.CycleID,
-		Title:           updated.Title,
-		Description:     updated.Description,
-		Status:          string(updated.Status),
-		Priority:        updated.Priority.String(),
-		EstimateMinutes: updated.EstimateMinutes,
-		DueDate:         duePtr(updated.DueDate),
-		Recurrence:      updated.Recurrence,
-		Labels:          updated.Labels,
-		TrackedSeconds:  int64(tracked / time.Second),
-	}, nil
+	return s.taskToItem(ctx, updated)
 }
 
 func (s *Server) handleMoveTask(ctx context.Context, rawArgs json.RawMessage) (any, error) {
@@ -661,48 +852,9 @@ func (s *Server) handleMoveTask(ctx context.Context, rawArgs json.RawMessage) (a
 		return nil, err
 	}
 
-	projects, err := s.projects.List(ctx)
+	items, err := s.tasksToItems(ctx, moved)
 	if err != nil {
 		return nil, err
-	}
-	projectKeys := make(map[int64]string, len(projects))
-	for _, p := range projects {
-		projectKeys[p.ID] = p.Key
-	}
-	durations, err := s.timers.TotalDurations(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	items := make([]taskItem, 0, len(moved))
-	for _, t := range moved {
-		d := durations[t.ID]
-		if d < 0 {
-			d = 0
-		}
-		var checklist *checklistProgress
-		if t.Checklist.Total > 0 {
-			checklist = &checklistProgress{
-				Total: t.Checklist.Total,
-				Done:  t.Checklist.Done,
-			}
-		}
-		items = append(items, taskItem{
-			ID:              t.ID,
-			Code:            t.Code,
-			ProjectKey:      projectKeys[t.ProjectID],
-			CycleID:         t.CycleID,
-			Title:           t.Title,
-			Description:     t.Description,
-			Status:          string(t.Status),
-			Priority:        t.Priority.String(),
-			EstimateMinutes: t.EstimateMinutes,
-			DueDate:         duePtr(t.DueDate),
-			Recurrence:      t.Recurrence,
-			Labels:          t.Labels,
-			Checklist:       checklist,
-			TrackedSeconds:  int64(d / time.Second),
-		})
 	}
 	return map[string]any{"moved": items}, nil
 }
@@ -744,6 +896,7 @@ func (s *Server) handleTimer(ctx context.Context, rawArgs json.RawMessage) (any,
 	var args struct {
 		Action string `json:"action"`
 		Code   string `json:"code"`
+		Note   string `json:"note"`
 	}
 	if err := decodeToolArgs(rawArgs, &args); err != nil {
 		return nil, err
@@ -756,7 +909,7 @@ func (s *Server) handleTimer(ctx context.Context, rawArgs json.RawMessage) (any,
 		if code == "" {
 			return nil, fmt.Errorf("%w: code is required when action is 'start'", domain.ErrInvalidInput)
 		}
-		outcome, err := s.timers.StartTimer(ctx, code, "")
+		outcome, err := s.timers.StartTimer(ctx, code, args.Note)
 		if err != nil {
 			return nil, err
 		}

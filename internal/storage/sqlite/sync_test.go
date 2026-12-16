@@ -429,3 +429,44 @@ VALUES (1, 1, 'CORE-1', 'Non-empty core task', 'todo', '2026-12-15T09:00:00Z', '
 		t.Fatalf("expected no tombstone when CORE still has tasks, got %+v err=%v", tombs2, err)
 	}
 }
+
+func TestStoreDataVersionDetectsExternalProcessWrite(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "live.db")
+
+	tuiStore, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open tui store: %v", err)
+	}
+	defer tuiStore.Close()
+
+	mcpStore, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open mcp store: %v", err)
+	}
+	defer mcpStore.Close()
+
+	v1, err := tuiStore.DataVersion(ctx)
+	if err != nil {
+		t.Fatalf("read initial data_version: %v", err)
+	}
+	inbox, err := mcpStore.GetProjectByKey(ctx, domain.DefaultProjectKey)
+	if err != nil {
+		t.Fatalf("get INBOX: %v", err)
+	}
+	if _, err := mcpStore.CreateTask(ctx, domain.Task{
+		ProjectID: inbox.ID,
+		Title:     "Created by MCP process",
+		Status:    domain.StatusTodo,
+	}); err != nil {
+		t.Fatalf("create task via second connection: %v", err)
+	}
+
+	v2, err := tuiStore.DataVersion(ctx)
+	if err != nil {
+		t.Fatalf("read updated data_version: %v", err)
+	}
+	if v2 <= v1 {
+		t.Fatalf("expected PRAGMA data_version to increment on external commit: before=%d after=%d", v1, v2)
+	}
+}

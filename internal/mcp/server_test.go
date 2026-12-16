@@ -140,8 +140,8 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 	if err := json.Unmarshal(resps[1].Result, &listToolsRes); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listToolsRes.Tools) != 10 {
-		t.Fatalf("got %d tools, want 10", len(listToolsRes.Tools))
+	if len(listToolsRes.Tools) != 16 {
+		t.Fatalf("got %d tools, want 16", len(listToolsRes.Tools))
 	}
 
 	// Helper to unwrap tools/call text content.
@@ -552,5 +552,91 @@ func TestMCPGoalToolSetAndStatus(t *testing.T) {
 	txt := callRes.Content[0].Text
 	if !strings.Contains(txt, `"daily_goal_minutes":120`) || !strings.Contains(txt, `"weekly_goal_minutes":600`) || !strings.Contains(txt, `"break_every_minutes":45`) {
 		t.Fatalf("unexpected goal MCP status: %s", txt)
+	}
+}
+
+func TestMCPFullCRUDProjectCycleTaskUpdateGetDeleteAndLog(t *testing.T) {
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+
+	unwrap := func(r rpcWireResponse) (string, bool) {
+		t.Helper()
+		if r.Error != nil {
+			t.Fatalf("unexpected rpc error for id=%s: %+v", string(r.ID), r.Error)
+		}
+		var callRes struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		}
+		if err := json.Unmarshal(r.Result, &callRes); err != nil {
+			t.Fatalf("unmarshal tool result: %v", err)
+		}
+		return callRes.Content[0].Text, callRes.IsError
+	}
+
+	resps, errOut := runMCPBatch(t, deps,
+		// 1-3: t3_project create, rename, delete empty temp project
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_project","arguments":{"action":"create","key":"DOTS","name":"Dotfiles"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_project","arguments":{"action":"rename","key":"DOTS","name":"Dotfiles Repo"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_project","arguments":{"action":"create","key":"TMP","name":"Temp"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_project","arguments":{"action":"delete","key":"TMP"}}}`,
+		// 5-9: t3_cycle create, update, activate, create next, active
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_cycle","arguments":{"action":"create","name":"Sprint A","start_date":"2026-12-16","end_date":"2026-12-30"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"t3_cycle","arguments":{"action":"update","id":1,"name":"Sprint Alpha"}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"t3_cycle","arguments":{"action":"activate","id":1}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"t3_cycle","arguments":{"action":"create","name":"Sprint Beta","start_date":"2026-12-31","end_date":"2027-01-14"}}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"t3_cycle","arguments":{"action":"active"}}}`,
+		// 10-11: create task with checklist + cycle, and second task for search/delete
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Hyprland config","project":"DOTS","description":"Initial setup","cycle":"active","checklist":["Symlink kitty","Test binds"]}}}`,
+		`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"t3_create_task","arguments":{"title":"Disposable task","project":"DOTS"}}}`,
+		// 12: t3_update_task with append_description, priority, estimate, due, recurrence, labels
+		`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"t3_update_task","arguments":{"code":"DOTS-1","description":"Added monitor rule","append_description":true,"priority":"high","estimate_minutes":90,"due":"2026-12-20","recurrence":"weekly","labels":["wm","wayland"]}}}`,
+		// 13-15: t3_timer start with note, t3_log add/edit/list
+		`{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"t3_timer","arguments":{"action":"start","code":"DOTS-1","note":"Wiring monitors"}}}`,
+		`{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"t3_log","arguments":{"action":"add","code":"DOTS-1","minutes":30,"note":"Docs review"}}}`,
+		`{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"t3_log","arguments":{"action":"edit","entry_id":2,"duration":"45m","note":"Docs + tests review"}}}`,
+		// 16-17: t3_get_task full payload + t3_list_tasks search & limit
+		`{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"t3_get_task","arguments":{"code":"DOTS-1"}}}`,
+		`{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{"search":"hyprland","limit":1}}}`,
+		// 18-19: t3_delete_task + t3_cycle close migrating DOTS-1 to cycle 2
+		`{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"t3_delete_task","arguments":{"code":"DOTS-2"}}}`,
+		`{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"t3_cycle","arguments":{"action":"close","id":1,"next_cycle_id":2}}}`,
+	)
+	if errOut != "" || len(resps) != 19 {
+		t.Fatalf("unexpected batch result: len=%d errOut=%q", len(resps), errOut)
+	}
+
+	for i, r := range resps {
+		txt, isErr := unwrap(r)
+		if isErr {
+			t.Fatalf("call %d returned error: %s", i+1, txt)
+		}
+	}
+
+	if txt, _ := unwrap(resps[1]); !strings.Contains(txt, `"key":"DOTS"`) || !strings.Contains(txt, `"name":"Dotfiles Repo"`) {
+		t.Fatalf("unexpected project rename output: %s", txt)
+	}
+	if txt, _ := unwrap(resps[8]); !strings.Contains(txt, `"name":"Sprint Alpha"`) || !strings.Contains(txt, `"status":"active"`) {
+		t.Fatalf("unexpected active cycle output: %s", txt)
+	}
+	if txt, _ := unwrap(resps[9]); !strings.Contains(txt, `"code":"DOTS-1"`) || !strings.Contains(txt, `"total":2`) {
+		t.Fatalf("expected DOTS-1 with checklist total=2, got: %s", txt)
+	}
+	if txt, _ := unwrap(resps[11]); !strings.Contains(txt, `Initial setup\n\nAdded monitor rule`) || !strings.Contains(txt, `"recurrence":"weekly"`) || !strings.Contains(txt, `"wayland"`) {
+		t.Fatalf("unexpected t3_update_task output: %s", txt)
+	}
+	if txt, _ := unwrap(resps[15]); !strings.Contains(txt, `"Symlink kitty"`) || !strings.Contains(txt, `"Docs + tests review"`) || !strings.Contains(txt, `"duration_seconds":2700`) {
+		t.Fatalf("unexpected t3_get_task full context: %s", txt)
+	}
+	if txt, _ := unwrap(resps[16]); !strings.Contains(txt, `"DOTS-1"`) || strings.Contains(txt, `"DOTS-2"`) {
+		t.Fatalf("unexpected search+limit list result: %s", txt)
+	}
+	if txt, _ := unwrap(resps[17]); !strings.Contains(txt, `"deleted":["DOTS-2"]`) {
+		t.Fatalf("unexpected t3_delete_task output: %s", txt)
+	}
+	if txt, _ := unwrap(resps[18]); !strings.Contains(txt, `"migrated_tasks":1`) {
+		t.Fatalf("expected 1 task migrated on cycle close, got: %s", txt)
 	}
 }

@@ -39,6 +39,7 @@ type Config struct {
 	ChecklistSvc     *service.ChecklistService
 	TransferSvc      *service.TransferService
 	SyncSvc          *service.SyncService
+	DataVersion      func(context.Context) (int64, error)
 	PomodoroDuration time.Duration
 	BreakDuration    time.Duration
 	Clock            service.Clock

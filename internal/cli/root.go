@@ -42,18 +42,19 @@ type appRuntime struct {
 }
 
 type runtimeServices struct {
-	task      *service.TaskService
-	timer     *service.TimerService
-	project   *service.ProjectService
-	cycle     *service.CycleService
-	report    *service.ReportService
-	review    *service.ReviewService
-	agenda    *service.AgendaService
-	goal      *service.GoalService
-	transfer  *service.TransferService
-	label     *service.LabelService
-	checklist *service.ChecklistService
-	sync      *service.SyncService
+	task        *service.TaskService
+	timer       *service.TimerService
+	project     *service.ProjectService
+	cycle       *service.CycleService
+	report      *service.ReportService
+	review      *service.ReviewService
+	agenda      *service.AgendaService
+	goal        *service.GoalService
+	transfer    *service.TransferService
+	label       *service.LabelService
+	checklist   *service.ChecklistService
+	sync        *service.SyncService
+	dataVersion func(context.Context) (int64, error)
 }
 
 func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() error, error) {
@@ -127,9 +128,10 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		agenda:    agendaSvc,
 		goal:      goalSvc,
 		transfer:  service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store)),
-		label:     service.NewLabelService(store),
-		checklist: service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
-		sync:      service.NewSyncService(snapStore, syncOpts...),
+		label:       service.NewLabelService(store),
+		checklist:   service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
+		sync:        service.NewSyncService(snapStore, syncOpts...),
+		dataVersion: store.DataVersion,
 	}
 	return svcs, store.Close, nil
 }
@@ -208,6 +210,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 				ChecklistSvc:     svcs.checklist,
 				TransferSvc:      svcs.transfer,
 				SyncSvc:          service.NewSyncService(svcs.sync.Snapshot(), tuiSyncOpts...),
+				DataVersion:      svcs.dataVersion,
 				PomodoroDuration: rt.pomodoroDur,
 				BreakDuration:    rt.breakDur,
 				Clock:            rt.clock,

@@ -3014,3 +3014,72 @@ func TestTUIRenderFlickerAndAsyncFocusStability(t *testing.T) {
 		t.Fatalf("context bar safeDisplayWidth = %d, exceeds 110", ctxW)
 	}
 }
+
+func TestTUILiveReloadOnExternalDataVersionChange(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "live-tui.db")
+
+	tuiStore, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open tui store: %v", err)
+	}
+	defer tuiStore.Close()
+	mcpStore, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open mcp store: %v", err)
+	}
+	defer mcpStore.Close()
+
+	start := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return start }
+
+	taskSvc := service.NewTaskService(tuiStore, tuiStore, tuiStore, service.WithTaskClock(clock), service.WithCycleRepository(tuiStore), service.WithLabelRepository(tuiStore), service.WithTaskChecklistRepository(tuiStore))
+	timerSvc := service.NewTimerService(tuiStore, tuiStore, service.WithTimerClock(clock))
+	projectSvc := service.NewProjectService(tuiStore, service.WithProjectClock(clock))
+	cycleSvc := service.NewCycleService(tuiStore, tuiStore, service.WithCycleClock(clock))
+
+	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Existing task", Status: domain.StatusTodo}); err != nil {
+		t.Fatalf("seed existing task: %v", err)
+	}
+
+	m := NewModel(ctx, Config{
+		TaskSvc:       taskSvc,
+		TimerSvc:      timerSvc,
+		ProjectSvc:    projectSvc,
+		CycleSvc:      cycleSvc,
+		DataVersion:   tuiStore.DataVersion,
+		Clock:         clock,
+		Location:      time.UTC,
+		ViewStore:     newMemoryViewStore(nil),
+		IdleThreshold: 8 * time.Hour,
+	}, withDisableAutoTick())
+
+	nxt, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 26})
+	m = runModelCmd(t, nxt.(Model), nxt.(Model).RefreshCmd())
+	initialActivity := m.lastActivity
+	if len(m.allTasks) != 1 || m.lastDataVersion == 0 {
+		t.Fatalf("expected 1 initial task and non-zero lastDataVersion, len=%d ver=%d", len(m.allTasks), m.lastDataVersion)
+	}
+
+	// Second process (MCP) creates a project + task cleanly on the same SQLite DB.
+	mcpProjSvc := service.NewProjectService(mcpStore, service.WithProjectClock(clock))
+	mcpTaskSvc := service.NewTaskService(mcpStore, mcpStore, mcpStore, service.WithTaskClock(clock), service.WithCycleRepository(mcpStore))
+	if _, err := mcpProjSvc.Create(ctx, "DOTS", "Dotfiles"); err != nil {
+		t.Fatalf("mcp create project: %v", err)
+	}
+	if _, err := mcpTaskSvc.CreateTask(ctx, service.CreateTaskInput{ProjectKey: "DOTS", Title: "Agent created task"}); err != nil {
+		t.Fatalf("mcp create task: %v", err)
+	}
+
+	// Tick detects incremented PRAGMA data_version -> runs externalSync reload without resetting lastActivity.
+	start = start.Add(5 * time.Second)
+	nxt, tickCmd := m.Update(tickMsg(start))
+	m = runModelCmd(t, nxt.(Model), tickCmd)
+
+	if len(m.allTasks) != 2 || len(m.projects) != 2 {
+		t.Fatalf("expected live reload to pick up MCP task and DOTS project, tasks=%d projects=%d", len(m.allTasks), len(m.projects))
+	}
+	if !m.lastActivity.Equal(initialActivity) {
+		t.Fatalf("expected external live reload not to bump user lastActivity: before=%v after=%v", initialActivity, m.lastActivity)
+	}
+}

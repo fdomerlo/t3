@@ -263,15 +263,21 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | Tool | Descripción | Parámetros |
 | :--- | :--- | :--- |
 | `t3_list_projects` | Lista los proyectos disponibles (`key`, `name`) | *(ninguno)* |
-| `t3_list_tasks` | Lista tareas con filtros opcionales | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label` |
-| `t3_create_task` | Crea una nueva tarea (por defecto `INBOX` / `backlog`, o `todo` si tiene `due` o proyecto) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
-| `t3_list_labels` | Lista los labels reutilizables | *(ninguno)* |
+| `t3_project` | Gestiona proyectos (`list`, `create`, `rename`, `delete`) | `action` (`list\|create\|rename\|delete`), `key`, `name` |
+| `t3_cycle` | Gestiona ciclos/sprints (`list`, `active`, `create`, `update`, `activate`, `close`, `delete`) | `action`, `id`, `name`, `start_date`, `end_date`, `active`, `next_cycle_id` |
+| `t3_list_tasks` | Lista tareas con filtros opcionales y búsqueda | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |
+| `t3_get_task` | Consulta el detalle completo de una tarea (descripción, checklist, logs de tiempo) | `code` *(requerido)* |
+| `t3_create_task` | Crea una nueva tarea (por defecto `INBOX` / `backlog`, o `todo` si tiene `due`, proyecto o ciclo) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels`, `cycle`, `checklist` |
+| `t3_update_task` | Edita campos de una tarea (incluye `append_description`) | `code` *(requerido)*, `title`, `description`, `append_description`, `estimate_minutes`, `priority`, `status`, `due`, `recurrence`, `labels`, `project`, `cycle` |
 | `t3_update_task_status` | Cambia el estado de una tarea por su código | `code` *(requerido)*, `status` *(requerido: `backlog\|todo\|in_progress\|done\|canceled`)* |
 | `t3_move_task` | Mueve una o varias tareas de proyecto, estado, prioridad o ciclo | `code` o `codes`, `project`, `status`, `priority`, `cycle` |
+| `t3_delete_task` | Elimina una o varias tareas | `code` o `codes` |
+| `t3_list_labels` | Lista los labels reutilizables | *(ninguno)* |
 | `t3_checklist` | Gestiona pasos de checklist de una tarea | `action` *(requerido: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
 | `t3_agenda` | Consulta timeline/agenda diaria o planifica tareas | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_goal` | Consulta progreso de metas o configura objetivos y pausas | `action` (`status\|set`), `daily_minutes`, `weekly_minutes`, `break_every_minutes` |
-| `t3_timer` | Controla el cronómetro activo | `action` *(requerido: `start\|resume\|stop\|status`)*, `code` *(requerido cuando `action == "start"`)* |
+| `t3_timer` | Controla el cronómetro activo | `action` *(requerido: `start\|resume\|stop\|status`)*, `code` *(requerido cuando `action == "start"`)*, `note` |
+| `t3_log` | Gestiona registros manuales de tiempo | `action` *(requerido: `add\|list\|edit\|delete`)*, `code`, `entry_id`, `duration`, `minutes`, `note` |
 
 ---
 

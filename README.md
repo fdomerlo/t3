@@ -263,15 +263,21 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | Tool | Description | Parameters |
 | :--- | :--- | :--- |
 | `t3_list_projects` | List available projects (`key`, `name`) | *(none)* |
-| `t3_list_tasks` | List tasks with optional filters | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label` |
-| `t3_create_task` | Create a new task (defaults to `INBOX` / `backlog`, or `todo` when `due`/`project` is set) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
-| `t3_list_labels` | List reusable labels | *(none)* |
+| `t3_project` | Manage projects (`list`, `create`, `rename`, `delete`) | `action` (`list\|create\|rename\|delete`), `key`, `name` |
+| `t3_cycle` | Manage sprints/cycles (`list`, `active`, `create`, `update`, `activate`, `close`, `delete`) | `action`, `id`, `name`, `start_date`, `end_date`, `active`, `next_cycle_id` |
+| `t3_list_tasks` | List tasks with optional filters & search | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |
+| `t3_get_task` | Inspect full task context (description, checklist items, time entries) | `code` *(required)* |
+| `t3_create_task` | Create a new task (defaults to `INBOX` / `backlog`, or `todo` when `due`/`project`/`cycle` is set) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels`, `cycle`, `checklist` |
+| `t3_update_task` | Edit task fields (supports `append_description`) | `code` *(required)*, `title`, `description`, `append_description`, `estimate_minutes`, `priority`, `status`, `due`, `recurrence`, `labels`, `project`, `cycle` |
 | `t3_update_task_status` | Update a task's status by code | `code` *(required)*, `status` *(required: `backlog\|todo\|in_progress\|done\|canceled`)* |
 | `t3_move_task` | Move task(s) between projects, status, priority, or cycle | `code` or `codes`, `project`, `status`, `priority`, `cycle` |
+| `t3_delete_task` | Delete one or multiple tasks | `code` or `codes` |
+| `t3_list_labels` | List reusable labels | *(none)* |
 | `t3_checklist` | Manage task checklist items | `action` *(required: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
 | `t3_agenda` | Inspect daily agenda timeline or plan tasks | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_goal` | Inspect focus goal progress or configure targets/breaks | `action` (`status\|set`), `daily_minutes`, `weekly_minutes`, `break_every_minutes` |
-| `t3_timer` | Control the active timer | `action` *(required: `start\|resume\|stop\|status`)*, `code` *(required when `action == "start"`)* |
+| `t3_timer` | Control the active timer | `action` *(required: `start\|resume\|stop\|status`)*, `code` *(required when `action == "start"`)*, `note` |
+| `t3_log` | Manage manual work time entries | `action` *(required: `add\|list\|edit\|delete`)*, `code`, `entry_id`, `duration`, `minutes`, `note` |
 
 ---
 

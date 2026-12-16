@@ -170,6 +170,7 @@ type Model struct {
 	checklistSvc *service.ChecklistService
 	transferSvc  *service.TransferService
 	syncSvc      *service.SyncService
+	dataVersion  func(context.Context) (int64, error)
 	clock        service.Clock
 	location   *time.Location
 	notifier   Notifier
@@ -296,6 +297,8 @@ type Model struct {
 	syncBranchInput  textinput.Model
 	syncIncludeViews bool
 	syncFieldIdx     int
+	lastDataVersion  int64
+	dataPollBusy     bool
 
 	lastActivity  time.Time
 	idleThreshold time.Duration
@@ -561,6 +564,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		checklistSvc:      cfg.ChecklistSvc,
 		transferSvc:       cfg.TransferSvc,
 		syncSvc:           cfg.SyncSvc,
+		dataVersion:       cfg.DataVersion,
 		clock:             cfg.Clock,
 		location:          loc,
 		notifier:          cfg.Notifier,
