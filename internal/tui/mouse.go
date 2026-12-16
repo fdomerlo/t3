@@ -38,11 +38,12 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				if m.mode == modeSyncMenu {
 					m.mode = modeNormal
 				}
+				m.markUserNav()
 				m.closeViewOverlays()
 				m.filterMode = hit.filterMode
 				m.applyFilter(0)
 				m.syncWidgets()
-				return m, nil
+				return m, m.syncSplitPreviewAfterMove()
 			case headerTargetAgenda:
 				if m.mode == modeSyncMenu {
 					m.mode = modeNormal
@@ -93,6 +94,7 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// Context bar pills click (Y == 2).
 	if msg.Y == 2 && (msg.Button == tea.MouseButtonLeft || msg.Button == tea.MouseButtonRight) {
 		if hit, ok := m.hitTestContextBar(msg.X); ok {
+			m.markUserNav()
 			switch hit.kind {
 			case contextTargetProject:
 				if msg.Button == tea.MouseButtonRight {
@@ -100,21 +102,21 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				} else {
 					m.cycleProjectFilterStep(1)
 				}
-				return m, nil
+				return m, m.syncSplitPreviewAfterMove()
 			case contextTargetCycle:
 				m.toggleCycleFilter()
-				return m, nil
+				return m, m.syncSplitPreviewAfterMove()
 			case contextTargetDue:
 				m.cycleDueFilter()
-				return m, nil
+				return m, m.syncSplitPreviewAfterMove()
 			case contextTargetLabel:
 				m.cycleLabelFilter()
 				m.applyFilter(0)
 				m.syncWidgets()
-				return m, nil
+				return m, m.syncSplitPreviewAfterMove()
 			case contextTargetOverdue:
 				m.toggleOverdueFilter()
-				return m, nil
+				return m, m.syncSplitPreviewAfterMove()
 			}
 		}
 		return m, nil
@@ -141,6 +143,7 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	m.markUserNav()
 	m.detailFocused = false
 	ids := make([]int64, len(m.filteredTasks))
 	for i, t := range m.filteredTasks {
@@ -395,11 +398,13 @@ func (m Model) handleMouseWheel(msg tea.MouseMsg, up bool) (tea.Model, tea.Cmd) 
 		return m, nil
 	}
 	if up && m.cursor > 0 {
+		m.markUserNav()
 		m.cursor--
 		m.adjustScroll()
 		return m, m.syncSplitPreviewAfterMove()
 	}
 	if !up && m.cursor < len(m.filteredTasks)-1 {
+		m.markUserNav()
 		m.cursor++
 		m.adjustScroll()
 		return m, m.syncSplitPreviewAfterMove()

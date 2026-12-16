@@ -302,6 +302,9 @@ type Model struct {
 	idleSince     time.Time
 
 	tickSeq         *atomic.Uint64
+	loadSeq         *atomic.Uint64
+	detailSeq       *atomic.Uint64
+	navSeq          *atomic.Uint64
 	disableAutoTick bool
 	lastClickTime   time.Time
 	lastClickTarget string
@@ -579,6 +582,9 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		lastActivity:      time.Now().UTC(),
 		idleThreshold:     DefaultIdleThreshold,
 		tickSeq:           new(atomic.Uint64),
+		loadSeq:           new(atomic.Uint64),
+		detailSeq:         new(atomic.Uint64),
+		navSeq:            new(atomic.Uint64),
 		detailViewport:    detailVP,
 		reviewViewport:    reviewVP,
 		reportViewport:    reportVP,

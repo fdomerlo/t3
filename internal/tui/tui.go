@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -62,16 +64,68 @@ func Run(ctx context.Context, cfg Config, out io.Writer) error {
 		cfg.Notifier = defaultDesktopNotify
 	}
 
+	programOut := out
+	if isTerminalWriter(out) {
+		programOut = newSyncOutputWriter(out)
+	}
+
 	m := NewModel(ctx, cfg)
 	p := tea.NewProgram(
 		m,
 		tea.WithAltScreen(),
 		tea.WithMouseCellMotion(),
 		tea.WithContext(ctx),
-		tea.WithOutput(out),
+		tea.WithOutput(programOut),
 	)
 	_, err := p.Run()
 	return err
+}
+
+var (
+	syncUpdateBegin = []byte("\x1b[?2026h")
+	syncUpdateEnd   = []byte("\x1b[?2026l")
+)
+
+// syncOutputWriter wraps each frame Write from Bubble Tea in DEC Mode 2026
+// synchronized update sequences so GPU-composited terminals (e.g. Wayland/Hyprland)
+// paint each frame atomically without tearing or partial-line flicker.
+type syncOutputWriter struct {
+	mu  sync.Mutex
+	dst io.Writer
+	buf bytes.Buffer
+}
+
+func newSyncOutputWriter(dst io.Writer) *syncOutputWriter {
+	return &syncOutputWriter{dst: dst}
+}
+
+func (w *syncOutputWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf.Reset()
+	w.buf.Grow(len(syncUpdateBegin) + len(p) + len(syncUpdateEnd))
+	w.buf.Write(syncUpdateBegin)
+	w.buf.Write(p)
+	w.buf.Write(syncUpdateEnd)
+	if _, err := w.dst.Write(w.buf.Bytes()); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func isTerminalWriter(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (info.Mode() & os.ModeCharDevice) != 0
 }
 
 func defaultDesktopNotify(title, body string) {

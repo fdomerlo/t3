@@ -2904,3 +2904,77 @@ func TestTUIDeleteEmptyProjectViaPalette(t *testing.T) {
 		t.Fatalf("expected no-empty-projects feedback in modeNormal, mode=%v feedback=%q", m.mode, m.feedback)
 	}
 }
+
+func TestTUIRenderFlickerAndAsyncFocusStability(t *testing.T) {
+	// 1. DEC Mode 2026 synchronized output writer wraps each frame atomically.
+	var sb strings.Builder
+	sw := newSyncOutputWriter(&sb)
+	n, err := sw.Write([]byte("frame-data"))
+	if err != nil || n != len("frame-data") {
+		t.Fatalf("syncOutputWriter write failed: n=%d err=%v", n, err)
+	}
+	if got, want := sb.String(), "\x1b[?2026hframe-data\x1b[?2026l"; got != want {
+		t.Fatalf("syncOutputWriter output = %q, want %q", got, want)
+	}
+
+	// 2. Async action (p / s) followed immediately by 'j' must NOT snap focus back to previous row.
+	env := setupTestTUI(t, time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC))
+	ctx := context.Background()
+
+	t1, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Row 1", Status: domain.StatusTodo})
+	t2, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Row 2", Status: domain.StatusTodo})
+	t3, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Row 3 backlog", Status: domain.StatusBacklog})
+	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, t1.Code, 15*time.Minute, "row1-only-entry"); err != nil {
+		t.Fatalf("log row1: %v", err)
+	}
+
+	nxt, _ := env.model.Update(tea.WindowSizeMsg{Width: 120, Height: 26})
+	m := runModelCmd(t, nxt.(Model), nxt.(Model).RefreshCmd())
+
+	// Press 'p' (cycle priority on Row 1) -> returns async cmd, DO NOT run it yet.
+	m, prioCmd := sendKey(t, m, tea.KeyRunes, 'p')
+	// User immediately moves down to Row 2 before prioCmd completes.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
+	if sel, ok := m.SelectedTask(); !ok || sel.ID != t2.ID {
+		t.Fatalf("expected cursor on Row 2 before async reload, got %+v", sel)
+	}
+	// Now async prioCmd returns dataLoadedMsg with selectTaskID=t1.ID -> cursor MUST stay on Row 2!
+	m = runModelCmd(t, m, prioCmd)
+	if sel, ok := m.SelectedTask(); !ok || sel.ID != t2.ID {
+		t.Fatalf("expected cursor to stay on Row 2 after stale selectTaskID, got %+v", sel)
+	}
+
+	// 3. In Split View, moving to Row 2 immediately clears Row 1's entries (no stale flash) and uses detailLoadedMsg.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'k')
+	m, openCmd := sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, openCmd)
+	if !strings.Contains(m.View(), "row1-only-entry") {
+		t.Fatalf("expected row1-only-entry loaded in detail pane")
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'h')
+	m, moveCmd := sendKey(t, m, tea.KeyRunes, 'j')
+	// Before moveCmd executes, Row 1's stale entry must already be cleared from Row 2's preview!
+	if strings.Contains(m.View(), "row1-only-entry") {
+		t.Fatalf("stale entry from Row 1 flashed inside Row 2 preview before async load")
+	}
+	m = runModelCmd(t, m, moveCmd)
+	if m.detailTaskID != t2.ID {
+		t.Fatalf("expected detailTaskID=%d, got %d", t2.ID, m.detailTaskID)
+	}
+
+	// 4. Switching tabs ('3' Backlog) in Split View immediately syncs detailTaskID to the Backlog task.
+	m, tabCmd := sendKey(t, m, tea.KeyRunes, '3')
+	m = runModelCmd(t, m, tabCmd)
+	if m.detailTaskID != t3.ID {
+		t.Fatalf("expected split detail synced to backlog task %d on tab switch, got %d", t3.ID, m.detailTaskID)
+	}
+
+	// 5. View() line count stays strictly equal to m.height across toggles (no EraseScreenBelow flicker).
+	if got := len(strings.Split(m.View(), "\n")); got != 26 {
+		t.Fatalf("expected constant 26 lines in View(), got %d", got)
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, '?')
+	if got := len(strings.Split(m.View(), "\n")); got != 26 {
+		t.Fatalf("expected constant 26 lines in View() with full help, got %d", got)
+	}
+}

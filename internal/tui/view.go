@@ -157,8 +157,14 @@ func (m Model) View() string {
 	for i, line := range lines {
 		lines[i] = truncateText(line, w)
 	}
-	if m.height > 0 && len(lines) > m.height {
-		lines = lines[:m.height]
+	if m.height > 0 {
+		if len(lines) > m.height {
+			lines = lines[:m.height]
+		} else {
+			for len(lines) < m.height {
+				lines = append(lines, "")
+			}
+		}
 	}
 	return strings.Join(lines, "\n")
 }

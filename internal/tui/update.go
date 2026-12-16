@@ -37,8 +37,18 @@ type dataLoadedMsg struct {
 	detailChecklist []domain.ChecklistItem
 	loadedAt        time.Time
 	selectTaskID    int64
+	loadSeq         uint64
+	navSeq          uint64
 	feedback        string
 	err             error
+}
+
+type detailLoadedMsg struct {
+	seq       uint64
+	taskID    int64
+	entries   []domain.TimeEntry
+	checklist []domain.ChecklistItem
+	err       error
 }
 
 type dailyReviewLoadedMsg struct {
@@ -224,7 +234,59 @@ func (m Model) alertCmd(title, body string) tea.Cmd {
 	}
 }
 
+func (m Model) currentNavSeq() uint64 {
+	if m.navSeq == nil {
+		return 0
+	}
+	return m.navSeq.Load()
+}
+
+func (m Model) markUserNav() {
+	if m.navSeq != nil {
+		m.navSeq.Add(1)
+	}
+}
+
+func (m Model) loadDetailCmd(taskID int64) tea.Cmd {
+	var seq uint64
+	if m.detailSeq != nil {
+		seq = m.detailSeq.Add(1)
+	}
+	return func() tea.Msg {
+		if taskID <= 0 {
+			return detailLoadedMsg{seq: seq, taskID: taskID}
+		}
+		var (
+			entries   []domain.TimeEntry
+			checklist []domain.ChecklistItem
+			err       error
+		)
+		if m.timerSvc != nil {
+			entries, err = m.timerSvc.ListTimeEntries(m.ctx, fmt.Sprintf("%d", taskID))
+			if err != nil && !errors.Is(err, domain.ErrTaskNotFound) {
+				return detailLoadedMsg{seq: seq, taskID: taskID, err: err}
+			}
+		}
+		if m.checklistSvc != nil {
+			_, checklist, err = m.checklistSvc.List(m.ctx, fmt.Sprintf("%d", taskID))
+			if err != nil && !errors.Is(err, domain.ErrTaskNotFound) {
+				return detailLoadedMsg{seq: seq, taskID: taskID, err: err}
+			}
+		}
+		return detailLoadedMsg{
+			seq:       seq,
+			taskID:    taskID,
+			entries:   entries,
+			checklist: checklist,
+		}
+	}
+}
+
 func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
+	return m.loadDataWithNavCmd(selectTaskID, feedback, m.currentNavSeq())
+}
+
+func (m Model) loadDataWithNavCmd(selectTaskID int64, feedback string, navSeq uint64) tea.Cmd {
 	detailID := m.detailTaskID
 	if !m.detailOpen {
 		detailID = 0
@@ -234,6 +296,10 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 	}
 
 	return func() tea.Msg {
+		var loadSeq uint64
+		if m.loadSeq != nil {
+			loadSeq = m.loadSeq.Add(1)
+		}
 		var projects []domain.Project
 		if m.projectSvc != nil {
 			var err error
@@ -318,6 +384,8 @@ func (m Model) loadDataCmd(selectTaskID int64, feedback string) tea.Cmd {
 			detailChecklist: checklist,
 			loadedAt:        m.currentTime(),
 			selectTaskID:    selectTaskID,
+			loadSeq:         loadSeq,
+			navSeq:          navSeq,
 			feedback:        feedback,
 		}
 	}
@@ -451,6 +519,7 @@ func (m Model) deleteChecklistItemCmd(itemID, taskID int64) tea.Cmd {
 }
 
 func (m Model) toggleTimerCmd(task domain.Task) tea.Cmd {
+	nav := m.currentNavSeq()
 	return func() tea.Msg {
 		res, err := m.timerSvc.ToggleTimer(m.ctx, task.Code)
 		if err != nil {
@@ -460,39 +529,42 @@ func (m Model) toggleTimerCmd(task domain.Task) tea.Cmd {
 		if res.Started {
 			msg = fmt.Sprintf("Timer iniciado: %s", res.Task.Code)
 		}
-		return m.loadDataCmd(res.Task.ID, msg)()
+		return m.loadDataWithNavCmd(res.Task.ID, msg, nav)()
 	}
 }
 
 func (m Model) cycleStatusCmd(task domain.Task) tea.Cmd {
 	nextStatus := task.Status.NextWorkflowStatus()
+	nav := m.currentNavSeq()
 	return func() tea.Msg {
 		updated, err := m.taskSvc.UpdateTaskStatus(m.ctx, task.Code, nextStatus)
 		if err != nil {
 			return dataLoadedMsg{err: err}
 		}
-		return m.loadDataCmd(updated.ID, fmt.Sprintf("%s → %s", updated.Code, updated.Status))()
+		return m.loadDataWithNavCmd(updated.ID, fmt.Sprintf("%s → %s", updated.Code, updated.Status), nav)()
 	}
 }
 
 func (m Model) cyclePriorityCmd(task domain.Task) tea.Cmd {
 	nextPriority := task.Priority.NextPriority()
+	nav := m.currentNavSeq()
 	return func() tea.Msg {
 		updated, err := m.taskSvc.UpdateTaskPriority(m.ctx, task.Code, nextPriority)
 		if err != nil {
 			return dataLoadedMsg{err: err}
 		}
-		return m.loadDataCmd(updated.ID, fmt.Sprintf("%s prioridad → %s", updated.Code, updated.Priority.String()))()
+		return m.loadDataWithNavCmd(updated.ID, fmt.Sprintf("%s prioridad → %s", updated.Code, updated.Priority.String()), nav)()
 	}
 }
 
 func (m Model) markDoneCmd(task domain.Task) tea.Cmd {
+	nav := m.currentNavSeq()
 	return func() tea.Msg {
 		updated, err := m.taskSvc.CompleteTask(m.ctx, task.Code)
 		if err != nil {
 			return dataLoadedMsg{err: err}
 		}
-		return m.loadDataCmd(updated.ID, fmt.Sprintf("%s completada", updated.Code))()
+		return m.loadDataWithNavCmd(updated.ID, fmt.Sprintf("%s completada", updated.Code), nav)()
 	}
 }
 
@@ -667,10 +739,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 
+	case detailLoadedMsg:
+		if m.detailSeq != nil && msg.seq != 0 && msg.seq != m.detailSeq.Load() {
+			return m, nil
+		}
+		if !m.detailOpen || msg.taskID != m.detailTaskID {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.setFeedback(msg.err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		prevChecklistLen := len(m.detailChecklist)
+		m.detailEntries = msg.entries
+		if m.detailEntryCursor >= len(m.detailEntries) {
+			m.detailEntryCursor = maxInt(len(m.detailEntries)-1, 0)
+		}
+		m.detailChecklist = msg.checklist
+		if m.detailChecklistCursor >= len(m.detailChecklist) {
+			m.detailChecklistCursor = maxInt(len(m.detailChecklist)-1, 0)
+		}
+		if len(m.detailChecklist) == 0 {
+			m.detailSection = 1
+		} else if prevChecklistLen == 0 {
+			m.detailSection = 0
+			m.detailChecklistCursor = 0
+		}
+		m.syncDetailViewport(false)
+		return m, nil
+
 	case dataLoadedMsg:
 		if msg.err != nil {
 			m.setFeedback(msg.err.Error(), true)
 			m.syncWidgets()
+			return m, nil
+		}
+		if m.loadSeq != nil && msg.loadSeq != 0 && msg.loadSeq != m.loadSeq.Load() {
 			return m, nil
 		}
 		m.projects = msg.projects
@@ -742,7 +847,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setFeedback(msg.feedback, false)
 		}
 		m.pruneSelectedTaskIDs()
-		m.applyFilter(msg.selectTaskID)
+		preferredID := msg.selectTaskID
+		if preferredID != 0 && m.navSeq != nil && msg.navSeq != m.navSeq.Load() {
+			// User navigated after dispatching this async action; never yank focus back.
+			preferredID = 0
+		}
+		m.applyFilter(preferredID)
 		if m.needsFastTick() {
 			return m, m.scheduleTickCmd()
 		}
@@ -1397,14 +1507,20 @@ func (m Model) updateSearchMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) openDetail(task domain.Task) tea.Cmd {
+	sameTask := m.detailOpen && m.detailTaskID == task.ID
 	m.detailOpen = true
 	m.detailFocused = true
 	m.detailTaskID = task.ID
 	m.detailEntryCursor = 0
+	m.detailChecklistCursor = 0
+	if !sameTask {
+		m.detailEntries = nil
+		m.detailChecklist = nil
+	}
 	m.mode = modeNormal
 	m.detailViewport.GotoTop()
 	m.syncWidgets()
-	return m.loadDataCmd(0, "")
+	return m.loadDetailCmd(task.ID)
 }
 
 func (m *Model) startEditTaskForm(task domain.Task) tea.Cmd {
@@ -2135,15 +2251,18 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.openDetail(task)
 
 	case key.Matches(msg, m.keys.CycleProject):
+		m.markUserNav()
 		m.cycleProjectFilter()
-		return m, nil
+		return m, m.syncSplitPreviewAfterMove()
 
 	case key.Matches(msg, m.keys.FilterCycle):
+		m.markUserNav()
 		m.toggleCycleFilter()
-		return m, nil
+		return m, m.syncSplitPreviewAfterMove()
 
 	case key.Matches(msg, m.keys.Down):
 		if len(m.filteredTasks) > 0 && m.cursor < len(m.filteredTasks)-1 {
+			m.markUserNav()
 			m.cursor++
 			m.adjustScroll()
 			return m, m.syncSplitPreviewAfterMove()
@@ -2152,6 +2271,7 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Up):
 		if len(m.filteredTasks) > 0 && m.cursor > 0 {
+			m.markUserNav()
 			m.cursor--
 			m.adjustScroll()
 			return m, m.syncSplitPreviewAfterMove()
@@ -2160,6 +2280,7 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.PageDown):
 		if len(m.filteredTasks) > 0 {
+			m.markUserNav()
 			m.cursor += m.visibleTaskRows()
 			if m.cursor >= len(m.filteredTasks) {
 				m.cursor = len(m.filteredTasks) - 1
@@ -2171,6 +2292,7 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.PageUp):
 		if len(m.filteredTasks) > 0 {
+			m.markUserNav()
 			m.cursor -= m.visibleTaskRows()
 			if m.cursor < 0 {
 				m.cursor = 0
@@ -2182,6 +2304,7 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Top):
 		if len(m.filteredTasks) > 0 {
+			m.markUserNav()
 			m.cursor = 0
 			m.adjustScroll()
 			return m, m.syncSplitPreviewAfterMove()
@@ -2190,6 +2313,7 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Bottom):
 		if len(m.filteredTasks) > 0 {
+			m.markUserNav()
 			m.cursor = len(m.filteredTasks) - 1
 			m.adjustScroll()
 			return m, m.syncSplitPreviewAfterMove()
@@ -2197,34 +2321,40 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.FilterActive):
+		m.markUserNav()
 		m.filterMode = FilterActive
 		m.applyFilter(0)
-		return m, nil
+		return m, m.syncSplitPreviewAfterMove()
 
 	case key.Matches(msg, m.keys.FilterAll):
+		m.markUserNav()
 		m.filterMode = FilterAll
 		m.applyFilter(0)
-		return m, nil
+		return m, m.syncSplitPreviewAfterMove()
 
 	case key.Matches(msg, m.keys.FilterBacklog):
+		m.markUserNav()
 		m.filterMode = FilterBacklog
 		m.applyFilter(0)
-		return m, nil
+		return m, m.syncSplitPreviewAfterMove()
 
 	case key.Matches(msg, m.keys.CycleFilter):
+		m.markUserNav()
 		m.filterMode = m.filterMode.Next()
 		m.applyFilter(0)
-		return m, nil
+		return m, m.syncSplitPreviewAfterMove()
 
 	case key.Matches(msg, m.keys.DueFilter):
+		m.markUserNav()
 		m.cycleDueFilter()
-		return m, nil
+		return m, m.syncSplitPreviewAfterMove()
 
 	case key.Matches(msg, m.keys.LabelFilter):
+		m.markUserNav()
 		m.cycleLabelFilter()
 		m.applyFilter(0)
 		m.syncWidgets()
-		return m, nil
+		return m, m.syncSplitPreviewAfterMove()
 
 	case key.Matches(msg, m.keys.Search):
 		m.mode = modeSearch
@@ -2534,14 +2664,28 @@ func (m *Model) syncSplitPreviewAfterMove() tea.Cmd {
 		return nil
 	}
 	sel, ok := m.SelectedTask()
-	if !ok || sel.ID == m.detailTaskID {
+	if !ok {
+		if m.detailTaskID != 0 {
+			m.detailTaskID = 0
+			m.detailEntries = nil
+			m.detailChecklist = nil
+			m.detailEntryCursor = 0
+			m.detailChecklistCursor = 0
+			m.syncDetailViewport(false)
+		}
+		return nil
+	}
+	if sel.ID == m.detailTaskID {
 		return nil
 	}
 	m.detailTaskID = sel.ID
+	m.detailEntries = nil
+	m.detailChecklist = nil
 	m.detailEntryCursor = 0
+	m.detailChecklistCursor = 0
 	m.detailViewport.GotoTop()
 	m.syncDetailViewport(false)
-	return m.loadDataCmd(0, "")
+	return m.loadDetailCmd(sel.ID)
 }
 
 func (m Model) resumeLastTimerCmd() tea.Cmd {
