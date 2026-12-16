@@ -50,6 +50,15 @@ cmd/t3/main.go (entrypoint)
 
 `sqlite.Open` configures `SetMaxOpenConns(1)` and `SetMaxIdleConns(1)` to avoid `SQLITE_BUSY` contention in pure-Go SQLite and keep `:memory:` test databases consistent across queries.
 
+#### Migration Immutability & SQLite Idempotency Lesson (`005_sync_identity.sql` → `008_sync_identity.sql`)
+
+In `v0.10.0`, workstations that had previously opened their live `data.db` with an experimental `feat-git-sync` binary hit `duplicate column name: sync_id` when upgrading because `feat-git-sync` had recorded `005_sync_identity.sql` before `main` claimed `005`–`007` (`task_checklists`, `recurrence`, `focus_settings`) and renumbered sync identity to `008_sync_identity.sql`. Since SQLite has no `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, `runMigrations` failed when re-running `008_sync_identity.sql`.
+
+Prevention rules enforced in [`internal/storage/sqlite/migrations.go`](../internal/storage/sqlite/migrations.go):
+- **Idempotent column checks:** `008_sync_identity.sql` inspects `PRAGMA table_info` before adding `sync_id`/`device_id`, and all indexes/tables use `IF NOT EXISTS`.
+- **Append-only migrations:** never rename or renumber a SQL migration that has been run on a branch or release; always add a new `010_*.sql` migration instead.
+- **Isolated branch testing:** never run unmerged branch builds against the default production `data.db`; pass `--db /tmp/test.db` or `T3_DB_PATH`.
+
 ### 2. Database-Enforced Invariants via Partial Unique Indexes
 
 Critical workflow invariants are enforced both transactionally in Go and structurally inside SQLite migrations (`internal/storage/sqlite/migrations/`):

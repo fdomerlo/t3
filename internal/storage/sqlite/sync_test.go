@@ -470,3 +470,74 @@ func TestStoreDataVersionDetectsExternalProcessWrite(t *testing.T) {
 		t.Fatalf("expected PRAGMA data_version to increment on external commit: before=%d after=%d", v1, v2)
 	}
 }
+
+func TestMigration008IdempotentWhenLegacy005SyncIdentityApplied(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "legacy_sync005.db")
+
+	// Reproduce a database that applied v0.8.1 (001-007) AND the earlier
+	// feat-git-sync migration ("005_sync_identity.sql") before upgrading to v0.10.0+.
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
+	}
+	legacySchema := `
+CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+INSERT INTO schema_migrations VALUES ('001_init.sql', '2026-12-14T21:30:42Z');
+INSERT INTO schema_migrations VALUES ('002_cycles_and_indexes.sql', '2026-12-14T21:30:42Z');
+INSERT INTO schema_migrations VALUES ('003_task_due_dates.sql', '2026-12-14T23:54:13Z');
+INSERT INTO schema_migrations VALUES ('004_labels.sql', '2026-12-14T23:54:13Z');
+INSERT INTO schema_migrations VALUES ('005_sync_identity.sql', '2026-12-16T02:43:59Z');
+INSERT INTO schema_migrations VALUES ('005_task_checklists.sql', '2026-12-15T23:38:13Z');
+INSERT INTO schema_migrations VALUES ('006_task_recurrence.sql', '2026-12-15T23:38:13Z');
+INSERT INTO schema_migrations VALUES ('007_focus_goals.sql', '2026-12-15T23:38:13Z');
+
+CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE cycles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, status TEXT NOT NULL, sync_id TEXT);
+CREATE UNIQUE INDEX idx_cycles_sync_id ON cycles(sync_id) WHERE sync_id IS NOT NULL;
+CREATE TABLE tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, cycle_id INTEGER NULL,
+    code TEXT NOT NULL UNIQUE, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo', priority INTEGER NOT NULL DEFAULT 0,
+    estimate_minutes INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    completed_at TEXT NULL, due_date TEXT NULL, recurrence TEXT NOT NULL DEFAULT '', sync_id TEXT
+);
+CREATE UNIQUE INDEX idx_tasks_sync_id ON tasks(sync_id) WHERE sync_id IS NOT NULL;
+CREATE TABLE time_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, started_at TEXT NOT NULL, ended_at TEXT NULL, note TEXT NOT NULL DEFAULT '', sync_id TEXT, device_id TEXT NOT NULL DEFAULT '');
+CREATE UNIQUE INDEX idx_time_entries_sync_id ON time_entries(sync_id) WHERE sync_id IS NOT NULL;
+CREATE TABLE labels (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+CREATE TABLE task_labels (task_id INTEGER NOT NULL, label_id INTEGER NOT NULL, PRIMARY KEY (task_id, label_id));
+CREATE TABLE task_checklists (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE focus_settings (id INTEGER PRIMARY KEY CHECK (id = 1), daily_goal_minutes INTEGER NOT NULL DEFAULT 0, weekly_goal_minutes INTEGER NOT NULL DEFAULT 0, break_every_minutes INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+CREATE TABLE sync_tombstones (entity_type TEXT NOT NULL, sync_id TEXT NOT NULL, deleted_at TEXT NOT NULL, device_id TEXT NOT NULL DEFAULT '', PRIMARY KEY (entity_type, sync_id));
+
+INSERT INTO projects (id, key, name, created_at) VALUES (1, 'CORE', 'Default', '2026-12-14T21:30:42Z');
+INSERT INTO projects (id, key, name, created_at) VALUES (2, 'OPS', 'Ops', '2026-12-15T00:00:00Z');
+INSERT INTO tasks (id, project_id, code, title, status, created_at, updated_at, sync_id)
+VALUES (1, 2, 'OPS-1', 'Existing synced task', 'todo', '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z', 'existing-task-sync-id');
+`
+	if _, err := rawDB.ExecContext(ctx, legacySchema); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("seed legacy_sync005 db: %v", err)
+	}
+	_ = rawDB.Close()
+
+	store, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open upgraded store: %v", err)
+	}
+	defer store.Close()
+
+	task, err := store.GetTaskBySyncID(ctx, "existing-task-sync-id")
+	if err != nil || task.Code != "OPS-1" || task.Title != "Existing synced task" {
+		t.Fatalf("expected existing task preserved, got %+v err=%v", task, err)
+	}
+	inbox, err := store.GetProjectByKey(ctx, "INBOX")
+	if err != nil || inbox.Name != "Inbox" {
+		t.Fatalf("expected migration 009 to run after 008 and rename CORE -> INBOX, got %+v err=%v", inbox, err)
+	}
+	var mig008Count int
+	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = '008_sync_identity.sql'`).Scan(&mig008Count); err != nil || mig008Count != 1 {
+		t.Fatalf("expected 008_sync_identity.sql recorded in schema_migrations, count=%d err=%v", mig008Count, err)
+	}
+}
