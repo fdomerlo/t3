@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func newTestServices(t *testing.T, initialNow time.Time) (*service.TaskService, 
 func TestTaskServiceCreateAndStatusTransitions(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	taskSvc, timerSvc, _, _, now := newTestServices(t, start)
+	taskSvc, timerSvc, _, cycleSvc, now := newTestServices(t, start)
 
 	// Invalid inputs.
 	if _, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "   "}); !errors.Is(err, domain.ErrInvalidInput) {
@@ -44,9 +45,47 @@ func TestTaskServiceCreateAndStatusTransitions(t *testing.T) {
 		t.Fatalf("expected ErrProjectNotFound, got %v", err)
 	}
 
-	// Correlative code generation in default INBOX project.
+	// Default creation in INBOX without due date or cycle lands in Backlog without polluting active cycle.
+	if _, err := cycleSvc.Create(ctx, service.CreateCycleInput{
+		Name:   "Active Sprint",
+		Active: true,
+	}); err != nil {
+		t.Fatalf("create active sprint: %v", err)
+	}
+	inboxBacklog, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:           "Unscheduled inbox idea",
+		EstimateMinutes: 15,
+	})
+	if err != nil {
+		t.Fatalf("create inboxBacklog: %v", err)
+	}
+	if inboxBacklog.Code != "INBOX-1" || inboxBacklog.Status != domain.StatusBacklog || inboxBacklog.CycleID != nil {
+		t.Fatalf("expected unscheduled INBOX task in backlog with no cycle, got %+v", inboxBacklog)
+	}
+
+	// Assigning a backlog task to a cycle promotes it to todo so it appears in Activas.
+	activeCycle, err := cycleSvc.GetActive(ctx)
+	if err != nil {
+		t.Fatalf("get active cycle: %v", err)
+	}
+	promoted, err := taskSvc.MoveTask(ctx, service.MoveTaskInput{
+		Ref:     inboxBacklog.Code,
+		CycleID: &activeCycle.ID,
+	})
+	if err != nil {
+		t.Fatalf("promote inboxBacklog via cycle assign: %v", err)
+	}
+	if promoted.Status != domain.StatusTodo || promoted.CycleID == nil || *promoted.CycleID != activeCycle.ID {
+		t.Fatalf("expected backlog task promoted to todo in active cycle, got %+v", promoted)
+	}
+	if err := taskSvc.DeleteTask(ctx, promoted.Code); err != nil {
+		t.Fatalf("cleanup promoted inbox task: %v", err)
+	}
+
+	// Explicit todo or due date in INBOX starts in todo and joins active cycle.
 	t1, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		Title:           "Design domain models",
+		Status:          domain.StatusTodo,
 		EstimateMinutes: 45,
 		Priority:        domain.PriorityHigh,
 	})
@@ -60,10 +99,10 @@ func TestTaskServiceCreateAndStatusTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create t2: %v", err)
 	}
-	if t1.Code != "INBOX-1" || t1.Status != domain.StatusTodo {
+	if t1.Code != "INBOX-1" || t1.Status != domain.StatusTodo || t1.CycleID == nil {
 		t.Fatalf("unexpected t1: %+v", t1)
 	}
-	if t2.Code != "INBOX-2" || t2.Status != domain.StatusBacklog {
+	if t2.Code != "INBOX-2" || t2.Status != domain.StatusBacklog || t2.CycleID != nil {
 		t.Fatalf("unexpected t2: %+v", t2)
 	}
 
@@ -72,17 +111,17 @@ func TestTaskServiceCreateAndStatusTransitions(t *testing.T) {
 	if err != nil || byCode.ID != t1.ID {
 		t.Fatalf("GetTask by code failed: %+v, err=%v", byCode, err)
 	}
-	byID, err := taskSvc.GetTask(ctx, "2")
+	byID, err := taskSvc.GetTask(ctx, strconv.FormatInt(t2.ID, 10))
 	if err != nil || byID.Code != "INBOX-2" {
 		t.Fatalf("GetTask by id failed: %+v, err=%v", byID, err)
 	}
 
-	// Start timer on INBOX-1, then complete INBOX-2 -> should NOT stop INBOX-1's timer.
+	// Start timer on t1, then complete t2 -> should NOT stop t1's timer.
 	if _, err := timerSvc.StartTimer(ctx, "inbox-1", ""); err != nil {
 		t.Fatalf("start timer on INBOX-1: %v", err)
 	}
 	*now = now.Add(10 * time.Minute)
-	doneT2, err := taskSvc.CompleteTask(ctx, "2")
+	doneT2, err := taskSvc.CompleteTask(ctx, strconv.FormatInt(t2.ID, 10))
 	if err != nil {
 		t.Fatalf("complete INBOX-2: %v", err)
 	}

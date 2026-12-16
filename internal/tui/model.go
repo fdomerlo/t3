@@ -1047,7 +1047,7 @@ func (m Model) computeTableLayout(w int) tableLayout {
 }
 
 func (m Model) parseQuickTaskInput(raw string) service.CreateTaskInput {
-	status := domain.StatusTodo
+	var status domain.TaskStatus
 	if m.filterMode == FilterBacklog {
 		status = domain.StatusBacklog
 	}

@@ -124,9 +124,18 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (do
 		return domain.Task{}, fmt.Errorf("%w: estimate_minutes cannot be negative", domain.ErrInvalidInput)
 	}
 
+	project, err := s.resolveProject(ctx, input.ProjectKey)
+	if err != nil {
+		return domain.Task{}, err
+	}
+
 	status := input.Status
 	if status == "" {
-		status = domain.StatusTodo
+		if project.Key == domain.DefaultProjectKey && input.DueDate == nil && input.CycleID == nil {
+			status = domain.StatusBacklog
+		} else {
+			status = domain.StatusTodo
+		}
 	}
 	if !status.Valid() {
 		return domain.Task{}, fmt.Errorf("%w: invalid task status %q", domain.ErrInvalidInput, status)
@@ -135,11 +144,6 @@ func (s *TaskService) CreateTask(ctx context.Context, input CreateTaskInput) (do
 		return domain.Task{}, fmt.Errorf("%w: invalid priority %d", domain.ErrInvalidInput, input.Priority)
 	}
 	recurrence, err := domain.ParseRecurrence(input.Recurrence)
-	if err != nil {
-		return domain.Task{}, err
-	}
-
-	project, err := s.resolveProject(ctx, input.ProjectKey)
 	if err != nil {
 		return domain.Task{}, err
 	}
@@ -486,6 +490,12 @@ func (s *TaskService) BatchUpdate(ctx context.Context, input BatchUpdateInput) (
 			cur, err = s.tasks.AssignTaskToCycle(ctx, cur.ID, input.CycleID, s.now().UTC())
 			if err != nil {
 				return nil, err
+			}
+			if cur.Status == domain.StatusBacklog && input.Status == nil {
+				cur, err = s.UpdateTaskStatus(ctx, cur.Code, domain.StatusTodo)
+				if err != nil {
+					return nil, err
+				}
 			}
 		}
 		if input.Status != nil {

@@ -266,10 +266,33 @@ func TestTUICreateTaskModal(t *testing.T) {
 		t.Fatalf("expected 0 tasks after Esc cancel, got %d", len(tasks))
 	}
 
-	// Create task with Enter persists via TaskService and selects it.
+	// Create unscheduled task in INBOX -> lands in Backlog (without polluting Activas).
 	m, _ = sendKey(t, m, tea.KeyRunes, 'n')
-	m = sendRunesAndExec(t, m, "Implementar Bubble Tea")
+	m = sendRunesAndExec(t, m, "Idea en bandeja")
 	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	tasks, err = taskSvc.ListTasks(ctx, domain.TaskFilter{})
+	if err != nil {
+		t.Fatalf("list tasks after backlog create: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].Code != "INBOX-1" || tasks[0].Status != domain.StatusBacklog {
+		t.Fatalf("expected unscheduled INBOX task in backlog, got %+v", tasks)
+	}
+	if !strings.Contains(m.feedback, "Backlog") {
+		t.Fatalf("expected Backlog feedback on unscheduled INBOX capture, got %q", m.feedback)
+	}
+	// Switch to Backlog tab ('3') -> INBOX-1 is listed & selected.
+	m, _ = sendKey(t, m, tea.KeyRunes, '3')
+	if sel, ok := m.SelectedTask(); !ok || sel.Code != "INBOX-1" {
+		t.Fatalf("expected INBOX-1 selected in Backlog tab, got %+v", sel)
+	}
+
+	// Switch back to Activas ('1') and create with #todo -> persists in Activas and selects it.
+	m, _ = sendKey(t, m, tea.KeyRunes, '1')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'n')
+	m = sendRunesAndExec(t, m, "Implementar Bubble Tea #todo")
 	m, cmd = sendKey(t, m, tea.KeyEnter)
 	m = runModelCmd(t, m, cmd)
 
@@ -277,11 +300,11 @@ func TestTUICreateTaskModal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tasks after create: %v", err)
 	}
-	if len(tasks) != 1 || tasks[0].Code != "INBOX-1" || tasks[0].Title != "Implementar Bubble Tea" {
+	if len(tasks) != 2 || tasks[0].Code != "INBOX-2" || tasks[0].Title != "Implementar Bubble Tea" || tasks[0].Status != domain.StatusTodo {
 		t.Fatalf("unexpected persisted task: %+v", tasks)
 	}
-	if sel, ok := m.SelectedTask(); !ok || sel.Code != "INBOX-1" {
-		t.Fatalf("expected INBOX-1 selected after creation, got %+v", sel)
+	if sel, ok := m.SelectedTask(); !ok || sel.Code != "INBOX-2" {
+		t.Fatalf("expected INBOX-2 selected after creation, got %+v", sel)
 	}
 }
 
@@ -466,6 +489,7 @@ func TestTUIProjectCycleContextAndDetailCRUD(t *testing.T) {
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		ProjectKey: "INBOX",
 		Title:      "Core Sprint Task",
+		Status:     domain.StatusTodo,
 	}); err != nil {
 		t.Fatalf("create INBOX-1: %v", err)
 	}
@@ -604,6 +628,7 @@ func TestTUIPomodoroAndDailyReview(t *testing.T) {
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		ProjectKey:      "INBOX",
 		Title:           "Pomodoro focus task",
+		Status:          domain.StatusTodo,
 		EstimateMinutes: 60,
 	}); err != nil {
 		t.Fatalf("create INBOX-1: %v", err)
@@ -913,12 +938,14 @@ func TestTUIUXQuickTokensSplitFocusDeleteAndContextualHelp(t *testing.T) {
 	// Create two todo tasks in INBOX to test split view live preview and delete.
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		Title:           "First active task",
+		Status:          domain.StatusTodo,
 		EstimateMinutes: 30,
 	}); err != nil {
 		t.Fatalf("create INBOX-1: %v", err)
 	}
 	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		Title:           "Second active task",
+		Status:          domain.StatusTodo,
 		EstimateMinutes: 15,
 	}); err != nil {
 		t.Fatalf("create INBOX-2: %v", err)
@@ -1691,7 +1718,7 @@ func TestTUIChecklistCRUDAndRollup(t *testing.T) {
 	env := setupTestTUI(t, now)
 	ctx := context.Background()
 
-	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Deploy service"}); err != nil {
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Deploy service", Status: domain.StatusTodo}); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -1855,8 +1882,8 @@ func TestTUIProjectReassignmentSingleEditAndBatchModal(t *testing.T) {
 	m = next.(Model)
 	m = runModelCmd(t, m, m.RefreshCmd())
 
-	// Create 2 tasks on the fly in INBOX using 'n'.
-	for _, title := range []string{"Quick task A", "Quick task B"} {
+	// Create 2 tasks on the fly in INBOX with #todo using 'n'.
+	for _, title := range []string{"Quick task A #todo", "Quick task B #todo"} {
 		m, _ = sendKey(t, m, tea.KeyRunes, 'n')
 		m = sendRunesAndExec(t, m, title)
 		m, cmd = sendKey(t, m, tea.KeyEnter)
@@ -1920,9 +1947,9 @@ func TestTUIFocusStabilityNoRaceOrJump(t *testing.T) {
 	env := setupTestTUI(t, now)
 	ctx := context.Background()
 
-	t1, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "First"})
-	t2, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Second"})
-	t3, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Third"})
+	t1, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "First", Status: domain.StatusTodo})
+	t2, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Second", Status: domain.StatusTodo})
+	t3, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Third", Status: domain.StatusTodo})
 	if _, err := env.timerSvc.CreateManualTimeEntry(ctx, t1.Code, 10*time.Minute, "entry on first"); err != nil {
 		t.Fatalf("log entry: %v", err)
 	}
@@ -2033,7 +2060,7 @@ func TestTUIGoalsModalProgressAndBreakReminder(t *testing.T) {
 	env := setupTestTUI(t, now)
 	ctx := context.Background()
 
-	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Deep work session"}); err != nil {
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Deep work session", Status: domain.StatusTodo}); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -2399,9 +2426,9 @@ func TestTUIDailyReviewMouseSelectionAndBatchActions(t *testing.T) {
 	env := setupTestTUI(t, now)
 	ctx := context.Background()
 
-	t1, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Review alpha"})
-	t2, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Review beta"})
-	t3, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Review gamma"})
+	t1, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Review alpha", Status: domain.StatusTodo})
+	t2, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Review beta", Status: domain.StatusTodo})
+	t3, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Review gamma", Status: domain.StatusTodo})
 
 	m := env.model
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 34})

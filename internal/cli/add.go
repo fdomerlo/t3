@@ -40,7 +40,7 @@ func newAddCmd(rt *appRuntime) *cobra.Command {
 				}
 			}
 
-			status := domain.StatusTodo
+			var status domain.TaskStatus
 			if strings.TrimSpace(statusRaw) != "" {
 				status, err = domain.ParseTaskStatus(statusRaw)
 				if err != nil {

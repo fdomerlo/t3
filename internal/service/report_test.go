@@ -39,6 +39,7 @@ func TestReportServiceTimezoneOverlapFiltersAndCompliance(t *testing.T) {
 	coreTask, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{
 		ProjectKey:      "INBOX",
 		Title:           "API endpoints",
+		Status:          domain.StatusTodo,
 		EstimateMinutes: 120,
 	})
 	if err != nil {

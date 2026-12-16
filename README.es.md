@@ -116,7 +116,7 @@ t3 cycle activate 2
 t3 cycle list   # verifica el estado: upcoming | active | closed
 ```
 
-`t3 cycle close 1 --next 2` mueve automáticamente las tareas en `backlog`, `todo` e `in_progress` al ciclo 2 y deja intactas las `done`/`canceled`. Solo puede haber un ciclo `active` a la vez; las tareas nuevas se asocian a él salvo que sean de backlog.
+`t3 cycle close 1 --next 2` mueve automáticamente las tareas en `backlog`, `todo` e `in_progress` al ciclo 2 y deja intactas las `done`/`canceled`. Solo puede haber un ciclo `active` a la vez. Las tareas nuevas en `INBOX` sin fecha límite ni estado explícito nacen en `backlog` (sin ensuciar el sprint activo); si especificás fecha (`due:hoy`), `#todo`/`-s todo` u otro proyecto (`@OPS`/`-p OPS`), entran en `todo` y se asocian al ciclo activo. Asignar una tarea `backlog` a un ciclo la promueve a `todo`.
 
 ### Cronómetro, reportes y resumen diario
 
@@ -264,7 +264,7 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | :--- | :--- | :--- |
 | `t3_list_projects` | Lista los proyectos disponibles (`key`, `name`) | *(ninguno)* |
 | `t3_list_tasks` | Lista tareas con filtros opcionales | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label` |
-| `t3_create_task` | Crea una nueva tarea (por defecto `INBOX` / `todo`) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
+| `t3_create_task` | Crea una nueva tarea (por defecto `INBOX` / `backlog`, o `todo` si tiene `due` o proyecto) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
 | `t3_list_labels` | Lista los labels reutilizables | *(ninguno)* |
 | `t3_update_task_status` | Cambia el estado de una tarea por su código | `code` *(requerido)*, `status` *(requerido: `backlog\|todo\|in_progress\|done\|canceled`)* |
 | `t3_move_task` | Mueve una o varias tareas de proyecto, estado, prioridad o ciclo | `code` o `codes`, `project`, `status`, `priority`, `cycle` |

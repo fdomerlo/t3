@@ -97,6 +97,7 @@
 - **Reasignación entre proyectos:** mover una o varias tareas a otro proyecto recalcula su `code` correlativo en el proyecto destino dentro de una transacción preservando `id`, sesiones de tiempo, labels y checklists.
 - **Metas de foco y pausas:** objetivos diario y semanal evaluados contra los reportes locales en la zona horaria del usuario y recordatorio periódico cuando una sesión continua supera `break_every_minutes`.
 - **Soporte TUI keyboard-first + mouse:** toda la operativa sigue siendo 100% utilizable por teclado, complementada con selección por click, doble-click para detalle, `Ctrl`/`Shift+Click` para multiselección y scroll con rueda.
+- **Bandeja `INBOX` -> `Backlog` -> Ciclo/Activas:** crear una tarea en `INBOX` sin fecha límite, ciclo ni estado explícito entra en `backlog` (sin contaminar el ciclo activo); especificar otro proyecto (`@OPS`), fecha (`due:`) o `#todo`/`-s todo` la crea en `todo` (y en el ciclo activo si existe). Asignar una tarea `backlog` a un ciclo la promueve automáticamente a `todo` (salvo que se indique `backlog`).
 - **Un solo timer activo:** solo puede existir un registro en `time_entries` con `ended_at IS NULL` a la vez. Iniciar un timer nuevo cierra automáticamente el anterior en la misma transacción.
 - **Un solo ciclo activo:** solo puede existir un ciclo con estado `active` a la vez (índice único parcial en SQLite).
 - **Transición automática:** iniciar el timer en una tarea `backlog` o `todo` la pasa automáticamente a `in_progress`.

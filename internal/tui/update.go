@@ -329,7 +329,11 @@ func (m Model) createTaskCmd(input service.CreateTaskInput) tea.Cmd {
 		if err != nil {
 			return dataLoadedMsg{err: err}
 		}
-		return m.loadDataCmd(created.ID, fmt.Sprintf("Creada %s: %s", created.Code, created.Title))()
+		feedback := fmt.Sprintf("Creada %s: %s", created.Code, created.Title)
+		if created.Status == domain.StatusBacklog {
+			feedback = fmt.Sprintf("Creada en Backlog %s: %s", created.Code, created.Title)
+		}
+		return m.loadDataCmd(created.ID, feedback)()
 	}
 }
 

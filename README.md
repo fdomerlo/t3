@@ -116,7 +116,7 @@ t3 cycle activate 2
 t3 cycle list   # verify status: upcoming | active | closed
 ```
 
-`t3 cycle close 1 --next 2` moves `backlog`, `todo`, and `in_progress` tasks to cycle 2 while leaving `done`/`canceled` tasks untouched. Only one cycle can be `active` at a time; new tasks join it automatically unless they are backlog tasks.
+`t3 cycle close 1 --next 2` moves `backlog`, `todo`, and `in_progress` tasks to cycle 2 while leaving `done`/`canceled` tasks untouched. Only one cycle can be `active` at a time. New tasks created in `INBOX` without a due date or explicit status start in `backlog` (outside the active cycle) so quick captures don't clutter your sprint; tasks with a due date (`due:today`), explicit `#todo`/`-s todo`, or a specific project (`@OPS`/`-p OPS`) enter `todo` and join the active cycle automatically. Assigning a `backlog` task to a cycle promotes it to `todo`.
 
 ### Time Tracking, Reports & Daily Review
 
@@ -264,7 +264,7 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | :--- | :--- | :--- |
 | `t3_list_projects` | List available projects (`key`, `name`) | *(none)* |
 | `t3_list_tasks` | List tasks with optional filters | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label` |
-| `t3_create_task` | Create a new task (defaults to `INBOX` / `todo`) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
+| `t3_create_task` | Create a new task (defaults to `INBOX` / `backlog`, or `todo` when `due`/`project` is set) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels` |
 | `t3_list_labels` | List reusable labels | *(none)* |
 | `t3_update_task_status` | Update a task's status by code | `code` *(required)*, `status` *(required: `backlog\|todo\|in_progress\|done\|canceled`)* |
 | `t3_move_task` | Move task(s) between projects, status, priority, or cycle | `code` or `codes`, `project`, `status`, `priority`, `cycle` |

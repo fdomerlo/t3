@@ -320,7 +320,7 @@ func TestCLIReportTableJSONAndTimezones(t *testing.T) {
 	if _, err := execCLI(t, opts, "--db", dbPath, "cycle", "add", "Sprint 1", "--active"); err != nil {
 		t.Fatalf("cycle add: %v", err)
 	}
-	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Build report", "-e", "1h"); err != nil {
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Build report", "-s", "todo", "-e", "1h"); err != nil {
 		t.Fatalf("add INBOX-1: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Deploy", "-p", "OPS", "-e", "30m"); err != nil {
@@ -734,7 +734,7 @@ func TestCLIStatusJSONWarnAfterAndListJSON(t *testing.T) {
 	}
 
 	// Seed tasks across statuses.
-	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Focus task", "-e", "1h", "--priority", "urgent"); err != nil {
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Focus task", "-s", "todo", "-e", "1h", "--priority", "urgent"); err != nil {
 		t.Fatalf("add INBOX-1: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Queued task", "-s", "todo"); err != nil {

@@ -78,7 +78,7 @@ func (s *Server) registerTools() {
 		},
 		{
 			Name:        "t3_create_task",
-			Description: "Create a new task in a project (defaults to project INBOX and status todo).",
+			Description: "Create a new task in a project (defaults to project INBOX / backlog unless due, explicit status, or another project is set).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -107,7 +107,7 @@ func (s *Server) registerTools() {
 					"status": map[string]any{
 						"type":        "string",
 						"enum":        []string{"backlog", "todo"},
-						"description": "Optional initial status (backlog or todo; defaults to todo)",
+						"description": "Optional initial status (backlog or todo; defaults to backlog in INBOX without due date, or todo otherwise)",
 					},
 					"due": map[string]any{
 						"type":        "string",
@@ -499,7 +499,7 @@ func (s *Server) handleCreateTask(ctx context.Context, rawArgs json.RawMessage) 
 		priority = parsed
 	}
 
-	status := domain.StatusTodo
+	var status domain.TaskStatus
 	if strings.TrimSpace(args.Status) != "" {
 		parsed, err := domain.ParseTaskStatus(args.Status)
 		if err != nil {
