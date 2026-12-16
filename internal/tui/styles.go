@@ -264,7 +264,7 @@ func renderStatusBadgeStyled(status domain.TaskStatus, compact bool, styles Styl
 	if compact {
 		return st.Render(icon)
 	}
-	text := fmt.Sprintf("%-13s", icon+" "+label)
+	text := padRight(icon+" "+label, 13)
 	return st.Render(text)
 }
 
@@ -330,6 +330,20 @@ func formatEstimate(minutes int) string {
 	default:
 		return fmt.Sprintf("%dm", m)
 	}
+}
+
+// safeDisplayWidth estimates rendered terminal width including +1 safety cell
+// for Unicode symbols (⏱, ⚠, ☑) that Go's displaywidth counts as 1 cell but
+// GPU terminals like Kitty with emoji/Nerd Font fallback render as 2 cells.
+func safeDisplayWidth(s string) int {
+	w := lipgloss.Width(s)
+	for _, r := range ansi.Strip(s) {
+		switch r {
+		case '⏱', '⚠', '☑':
+			w++
+		}
+	}
+	return w
 }
 
 func padRight(s string, width int) string {

@@ -65,8 +65,8 @@ func Run(ctx context.Context, cfg Config, out io.Writer) error {
 	}
 
 	programOut := out
-	if isTerminalWriter(out) {
-		programOut = newSyncOutputWriter(out)
+	if f, ok := terminalFile(out); ok {
+		programOut = newSyncTTYWriter(f)
 	}
 
 	m := NewModel(ctx, cfg)
@@ -74,6 +74,7 @@ func Run(ctx context.Context, cfg Config, out io.Writer) error {
 		m,
 		tea.WithAltScreen(),
 		tea.WithMouseCellMotion(),
+		tea.WithFPS(120),
 		tea.WithContext(ctx),
 		tea.WithOutput(programOut),
 	)
@@ -116,16 +117,38 @@ func (w *syncOutputWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func isTerminalWriter(w io.Writer) bool {
+// syncTTYWriter embeds *os.File so Bubble Tea still recognizes it as a term.File
+// (io.ReadWriteCloser + Fd() uintptr) for SIGWINCH / term.GetSize window resizes,
+// while routing all frame writes through DEC Mode 2026 synchronized output.
+type syncTTYWriter struct {
+	*os.File
+	sw *syncOutputWriter
+}
+
+func newSyncTTYWriter(f *os.File) *syncTTYWriter {
+	return &syncTTYWriter{
+		File: f,
+		sw:   newSyncOutputWriter(f),
+	}
+}
+
+func (w *syncTTYWriter) Write(p []byte) (int, error) {
+	return w.sw.Write(p)
+}
+
+func terminalFile(w io.Writer) (*os.File, bool) {
 	f, ok := w.(*os.File)
-	if !ok {
-		return false
+	if !ok || f == nil {
+		return nil, false
 	}
 	info, err := f.Stat()
 	if err != nil {
-		return false
+		return nil, false
 	}
-	return (info.Mode() & os.ModeCharDevice) != 0
+	if (info.Mode() & os.ModeCharDevice) == 0 {
+		return nil, false
+	}
+	return f, true
 }
 
 func defaultDesktopNotify(title, body string) {

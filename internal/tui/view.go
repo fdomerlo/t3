@@ -493,15 +493,15 @@ func (m Model) buildContextBar(w int) (string, []contextHit) {
 		candidates = append(candidates, composeRight(false, false))
 	}
 
-	leftW := lipgloss.Width(left)
+	leftW := safeDisplayWidth(left)
 	for _, right := range candidates {
 		if right == "" {
 			continue
 		}
-		gap := w - leftW - lipgloss.Width(right)
+		gap := w - leftW - safeDisplayWidth(right)
 		if gap >= 2 {
 			if overdueRendered != "" {
-				overdueStart := leftW + gap
+				overdueStart := lipgloss.Width(left) + gap
 				hits = append(hits, contextHit{
 					startX: overdueStart,
 					endX:   overdueStart + lipgloss.Width(overdueRendered),
@@ -1365,10 +1365,12 @@ func (m Model) renderFooter(w int) string {
 	if rightBadge == "" {
 		return left
 	}
-	if lipgloss.Width(left)+2+rightW > w {
+	safeLeftW := safeDisplayWidth(left)
+	safeRightW := safeDisplayWidth(rightBadge)
+	if safeLeftW+2+safeRightW > w {
 		return lipgloss.NewStyle().MaxWidth(w).Render(rightBadge + " " + left)
 	}
-	gap := strings.Repeat(" ", w-lipgloss.Width(left)-rightW)
+	gap := strings.Repeat(" ", w-safeLeftW-safeRightW)
 	return left + gap + rightBadge
 }
 

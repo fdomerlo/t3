@@ -985,7 +985,11 @@ func (m Model) computeTableLayout(w int) tableLayout {
 	compactStatus := w < 56
 
 	codeWidth := 8
-	for _, t := range m.filteredTasks {
+	codeSource := m.allTasks
+	if len(codeSource) == 0 {
+		codeSource = m.filteredTasks
+	}
+	for _, t := range codeSource {
 		if lw := len([]rune(t.Code)); lw > codeWidth {
 			codeWidth = lw
 		}

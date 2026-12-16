@@ -2906,7 +2906,8 @@ func TestTUIDeleteEmptyProjectViaPalette(t *testing.T) {
 }
 
 func TestTUIRenderFlickerAndAsyncFocusStability(t *testing.T) {
-	// 1. DEC Mode 2026 synchronized output writer wraps each frame atomically.
+	// 1. DEC Mode 2026 synchronized output writer wraps each frame atomically,
+	// and syncTTYWriter preserves term.File (Read/Write/Close/Fd) so SIGWINCH resize works.
 	var sb strings.Builder
 	sw := newSyncOutputWriter(&sb)
 	n, err := sw.Write([]byte("frame-data"))
@@ -2915,6 +2916,29 @@ func TestTUIRenderFlickerAndAsyncFocusStability(t *testing.T) {
 	}
 	if got, want := sb.String(), "\x1b[?2026hframe-data\x1b[?2026l"; got != want {
 		t.Fatalf("syncOutputWriter output = %q, want %q", got, want)
+	}
+	type ttyFile interface {
+		Read([]byte) (int, error)
+		Write([]byte) (int, error)
+		Close() error
+		Fd() uintptr
+	}
+	tmpOut, err := os.CreateTemp(t.TempDir(), "tty-test-*")
+	if err != nil {
+		t.Fatalf("create temp file: %v", err)
+	}
+	defer tmpOut.Close()
+	ttyW := newSyncTTYWriter(tmpOut)
+	var asTTY ttyFile = ttyW
+	if asTTY.Fd() != tmpOut.Fd() {
+		t.Fatalf("expected syncTTYWriter.Fd()=%d, got %d", tmpOut.Fd(), asTTY.Fd())
+	}
+	if _, err := asTTY.Write([]byte("ok")); err != nil {
+		t.Fatalf("syncTTYWriter write: %v", err)
+	}
+	rawWritten, err := os.ReadFile(tmpOut.Name())
+	if err != nil || string(rawWritten) != "\x1b[?2026hok\x1b[?2026l" {
+		t.Fatalf("unexpected syncTTYWriter content: %q err=%v", string(rawWritten), err)
 	}
 
 	// 2. Async action (p / s) followed immediately by 'j' must NOT snap focus back to previous row.
@@ -2976,5 +3000,17 @@ func TestTUIRenderFlickerAndAsyncFocusStability(t *testing.T) {
 	m, _ = sendKey(t, m, tea.KeyRunes, '?')
 	if got := len(strings.Split(m.View(), "\n")); got != 26 {
 		t.Fatalf("expected constant 26 lines in View() with full help, got %d", got)
+	}
+
+	// 6. Status badges share exact display width (13) so columns never wobble across statuses/filters,
+	// and context bar never exceeds terminal width even with ambiguous-width symbols (⚠, ⏱, ☑).
+	for _, st := range []domain.TaskStatus{domain.StatusBacklog, domain.StatusTodo, domain.StatusInProgress, domain.StatusDone, domain.StatusCanceled} {
+		rendered := renderStatusBadgeStyled(st, false, m.styles, false)
+		if gotW := lipgloss.Width(rendered); gotW != 13 {
+			t.Fatalf("status badge %q display width = %d, want 13", st, gotW)
+		}
+	}
+	if ctxW := safeDisplayWidth(m.renderContextBar(110)); ctxW > 110 {
+		t.Fatalf("context bar safeDisplayWidth = %d, exceeds 110", ctxW)
 	}
 }
