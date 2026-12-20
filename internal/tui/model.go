@@ -12,9 +12,9 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
-	"github.com/fdomerlo/tui-task-traker/internal/service"
-	"github.com/fdomerlo/tui-task-traker/internal/version"
+	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/service"
+	"github.com/fdomerlo/t3/internal/version"
 )
 
 const splitViewMinWidth = 110

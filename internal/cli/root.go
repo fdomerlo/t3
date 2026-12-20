@@ -8,12 +8,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
-	"github.com/fdomerlo/tui-task-traker/internal/service"
-	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
-	"github.com/fdomerlo/tui-task-traker/internal/sync/git"
-	"github.com/fdomerlo/tui-task-traker/internal/tui"
-	"github.com/fdomerlo/tui-task-traker/internal/version"
+	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/service"
+	"github.com/fdomerlo/t3/internal/storage/sqlite"
+	"github.com/fdomerlo/t3/internal/sync/git"
+	"github.com/fdomerlo/t3/internal/tui"
+	"github.com/fdomerlo/t3/internal/version"
 )
 
 type TUIRunner func(ctx context.Context, cfg tui.Config, out io.Writer) error
@@ -191,7 +191,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 
 	rootCmd := &cobra.Command{
 		Use:           "t3",
-		Short:         "CLI/TUI task tracker and time tracker",
+		Short:         "t3 — Time & Task Tracker (CLI/TUI/MCP)",
 		Version:       verInfo.Short(),
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,

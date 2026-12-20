@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fdomerlo/tui-task-traker/internal/cli"
-	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
+	"github.com/fdomerlo/t3/internal/cli"
+	"github.com/fdomerlo/t3/internal/storage/sqlite"
 )
 
 func TestCLIDoctorHealthyCorruptPendingAndRedaction(t *testing.T) {

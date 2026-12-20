@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/t3/internal/domain"
 )
 
 type jsonTaskNote struct {

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
-	"github.com/fdomerlo/tui-task-traker/internal/sync/config"
-	"github.com/fdomerlo/tui-task-traker/internal/sync/git"
+	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/sync/config"
+	"github.com/fdomerlo/t3/internal/sync/git"
 )
 
 // RcloneBackend abstracts rclone push/pull so service does not depend on storage/sqlite directly.

@@ -53,7 +53,8 @@ type fileViewStore struct {
 	path string
 }
 
-// DefaultViewStore persists saved views in $XDG_CONFIG_HOME/tui-task-traker/views.json.
+// DefaultViewStore persists saved views in $XDG_CONFIG_HOME/t3/views.json
+// (falling back to legacy tui-task-traker/views.json if only the legacy file exists).
 func DefaultViewStore() ViewStore {
 	return &fileViewStore{path: defaultViewsPath()}
 }
@@ -67,7 +68,15 @@ func defaultViewsPath() string {
 		}
 		base = filepath.Join(home, ".config")
 	}
-	return filepath.Join(base, "tui-task-traker", "views.json")
+	newPath := filepath.Join(base, "t3", "views.json")
+	if _, err := os.Stat(newPath); err == nil {
+		return newPath
+	}
+	legacyPath := filepath.Join(base, "tui-task-traker", "views.json")
+	if _, err := os.Stat(legacyPath); err == nil {
+		return legacyPath
+	}
+	return newPath
 }
 
 func (s *fileViewStore) Load() ([]SavedView, error) {

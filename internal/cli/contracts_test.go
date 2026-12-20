@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fdomerlo/tui-task-traker/internal/cli"
+	"github.com/fdomerlo/t3/internal/cli"
 )
 
 func assertJSONKeysAndNoANSI(t *testing.T, label, out string, requiredKeys []string) map[string]any {

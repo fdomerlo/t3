@@ -3,7 +3,7 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/fdomerlo/tui-task-traker/internal/mcp"
+	"github.com/fdomerlo/t3/internal/mcp"
 )
 
 func newMCPCmd(rt *appRuntime) *cobra.Command {

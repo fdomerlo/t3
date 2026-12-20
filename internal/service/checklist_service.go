@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/t3/internal/domain"
 )
 
 // ChecklistService orchestrates embedded checklist items on parent tasks.

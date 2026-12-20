@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/t3/internal/domain"
 )
 
 type LabelService struct {

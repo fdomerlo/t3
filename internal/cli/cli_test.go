@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fdomerlo/tui-task-traker/internal/cli"
-	"github.com/fdomerlo/tui-task-traker/internal/sync/git"
-	"github.com/fdomerlo/tui-task-traker/internal/tui"
-	"github.com/fdomerlo/tui-task-traker/internal/version"
+	"github.com/fdomerlo/t3/internal/cli"
+	"github.com/fdomerlo/t3/internal/sync/git"
+	"github.com/fdomerlo/t3/internal/tui"
+	"github.com/fdomerlo/t3/internal/version"
 )
 
 func execCLI(t *testing.T, opts cli.Options, args ...string) (string, error) {

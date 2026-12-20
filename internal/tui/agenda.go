@@ -9,8 +9,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
-	"github.com/fdomerlo/tui-task-traker/internal/service"
+	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/service"
 )
 
 type agendaLoadedMsg struct {

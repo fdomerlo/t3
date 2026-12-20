@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fdomerlo/tui-task-traker/internal/service"
-	"github.com/fdomerlo/tui-task-traker/internal/version"
+	"github.com/fdomerlo/t3/internal/service"
+	"github.com/fdomerlo/t3/internal/version"
 )
 
 const (

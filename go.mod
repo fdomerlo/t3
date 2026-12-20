@@ -1,4 +1,4 @@
-module github.com/fdomerlo/tui-task-traker
+module github.com/fdomerlo/t3
 
 go 1.26.0
 

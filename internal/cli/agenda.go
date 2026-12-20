@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
-	"github.com/fdomerlo/tui-task-traker/internal/service"
+	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/service"
 )
 
 func newAgendaCmd(rt *appRuntime) *cobra.Command {

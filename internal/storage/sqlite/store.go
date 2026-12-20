@@ -12,7 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/t3/internal/domain"
 )
 
 var (

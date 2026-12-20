@@ -105,3 +105,66 @@ func TestGenerateDeviceID(t *testing.T) {
 		}
 	}
 }
+
+func TestXDGPathsLegacyFallbackAndPrecedence(t *testing.T) {
+	tmp := t.TempDir()
+	xdgConfig := filepath.Join(tmp, "cfg")
+	xdgData := filepath.Join(tmp, "data")
+	envMap := map[string]string{
+		EnvXDGConfig: xdgConfig,
+		EnvXDGData:   xdgData,
+	}
+	getenv := func(k string) string { return envMap[k] }
+	homeFn := func() (string, error) { return filepath.Join(tmp, "home"), nil }
+
+	// 1. Fresh install -> new t3 paths.
+	if got, _ := defaultConfigPath(getenv, homeFn); got != filepath.Join(xdgConfig, "t3", "sync.json") {
+		t.Fatalf("fresh config path = %q", got)
+	}
+	if got, _ := defaultRepoDir(getenv, homeFn); got != filepath.Join(xdgData, "t3", "sync-repo") {
+		t.Fatalf("fresh repo dir = %q", got)
+	}
+	if got, _ := defaultViewsPath(getenv, homeFn); got != filepath.Join(xdgConfig, "t3", "views.json") {
+		t.Fatalf("fresh views path = %q", got)
+	}
+
+	// 2. Only legacy exists -> fallback cleanly.
+	legacyCfg := filepath.Join(xdgConfig, "tui-task-traker", "sync.json")
+	legacyViews := filepath.Join(xdgConfig, "tui-task-traker", "views.json")
+	legacyRepo := filepath.Join(xdgData, "tui-task-traker", "sync-repo")
+	for _, f := range []string{legacyCfg, legacyViews} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(f, []byte("{}"), 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	if err := os.MkdirAll(legacyRepo, 0o755); err != nil {
+		t.Fatalf("mkdir legacy repo: %v", err)
+	}
+	if got, _ := defaultConfigPath(getenv, homeFn); got != legacyCfg {
+		t.Fatalf("expected legacy config fallback %q, got %q", legacyCfg, got)
+	}
+	if got, _ := defaultViewsPath(getenv, homeFn); got != legacyViews {
+		t.Fatalf("expected legacy views fallback %q, got %q", legacyViews, got)
+	}
+	if got, _ := defaultRepoDir(getenv, homeFn); got != legacyRepo {
+		t.Fatalf("expected legacy repo fallback %q, got %q", legacyRepo, got)
+	}
+
+	// 3. New path created -> takes precedence over legacy without deleting legacy.
+	newCfg := filepath.Join(xdgConfig, "t3", "sync.json")
+	if err := os.MkdirAll(filepath.Dir(newCfg), 0o755); err != nil {
+		t.Fatalf("mkdir new: %v", err)
+	}
+	if err := os.WriteFile(newCfg, []byte("{}"), 0o600); err != nil {
+		t.Fatalf("write new: %v", err)
+	}
+	if got, _ := defaultConfigPath(getenv, homeFn); got != newCfg {
+		t.Fatalf("expected new config precedence %q, got %q", newCfg, got)
+	}
+	if _, err := os.Stat(legacyCfg); err != nil {
+		t.Fatalf("legacy config must not be deleted automatically: %v", err)
+	}
+}

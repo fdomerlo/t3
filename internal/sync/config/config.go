@@ -26,10 +26,23 @@ const (
 	EnvXDGConfig = "XDG_CONFIG_HOME"
 	EnvXDGData   = "XDG_DATA_HOME"
 
-	appDirName      = "tui-task-traker"
-	configFileName  = "sync.json"
-	defaultRepoName = "sync-repo"
+	appDirName       = "t3"
+	legacyAppDirName = "tui-task-traker"
+	configFileName   = "sync.json"
+	defaultRepoName  = "sync-repo"
 )
+
+func resolveWithLegacyFallback(base, name string) string {
+	newPath := filepath.Join(base, appDirName, name)
+	if _, err := os.Stat(newPath); err == nil {
+		return newPath
+	}
+	legacyPath := filepath.Join(base, legacyAppDirName, name)
+	if _, err := os.Stat(legacyPath); err == nil {
+		return legacyPath
+	}
+	return newPath
+}
 
 var ErrNotConfigured = errors.New("sync is not configured")
 
@@ -60,69 +73,82 @@ type Resolved struct {
 	Configured bool
 }
 
-// DefaultConfigPath returns $XDG_CONFIG_HOME/tui-task-traker/sync.json
-// (or ~/.config/tui-task-traker/sync.json when XDG_CONFIG_HOME is unset).
+// DefaultConfigPath returns $XDG_CONFIG_HOME/t3/sync.json (falling back to
+// legacy tui-task-traker/sync.json if only the legacy file exists).
 func DefaultConfigPath() (string, error) {
 	return defaultConfigPath(os.Getenv, os.UserHomeDir)
 }
 
 func defaultConfigPath(getenv func(string) string, homeDir func() (string, error)) (string, error) {
+	var base string
 	if getenv != nil {
 		if xdg := strings.TrimSpace(getenv(EnvXDGConfig)); xdg != "" {
-			return filepath.Join(xdg, appDirName, configFileName), nil
+			base = xdg
 		}
 	}
-	home, err := homeDir()
-	if err != nil {
-		return "", fmt.Errorf("resolve user home directory: %w", err)
+	if base == "" {
+		home, err := homeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve user home directory: %w", err)
+		}
+		if strings.TrimSpace(home) == "" {
+			return "", fmt.Errorf("user home directory is empty")
+		}
+		base = filepath.Join(home, ".config")
 	}
-	if strings.TrimSpace(home) == "" {
-		return "", fmt.Errorf("user home directory is empty")
-	}
-	return filepath.Join(home, ".config", appDirName, configFileName), nil
+	return resolveWithLegacyFallback(base, configFileName), nil
 }
 
-// DefaultRepoDir returns $XDG_DATA_HOME/tui-task-traker/sync-repo
-// (or ~/.local/share/tui-task-traker/sync-repo when XDG_DATA_HOME is unset).
+// DefaultRepoDir returns $XDG_DATA_HOME/t3/sync-repo (falling back to legacy
+// tui-task-traker/sync-repo if only the legacy directory exists).
 func DefaultRepoDir() (string, error) {
 	return defaultRepoDir(os.Getenv, os.UserHomeDir)
 }
 
 func defaultRepoDir(getenv func(string) string, homeDir func() (string, error)) (string, error) {
+	var base string
 	if getenv != nil {
 		if xdg := strings.TrimSpace(getenv(EnvXDGData)); xdg != "" {
-			return filepath.Join(xdg, appDirName, defaultRepoName), nil
+			base = xdg
 		}
 	}
-	home, err := homeDir()
-	if err != nil {
-		return "", fmt.Errorf("resolve user home directory: %w", err)
+	if base == "" {
+		home, err := homeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve user home directory: %w", err)
+		}
+		if strings.TrimSpace(home) == "" {
+			return "", fmt.Errorf("user home directory is empty")
+		}
+		base = filepath.Join(home, ".local", "share")
 	}
-	if strings.TrimSpace(home) == "" {
-		return "", fmt.Errorf("user home directory is empty")
-	}
-	return filepath.Join(home, ".local", "share", appDirName, defaultRepoName), nil
+	return resolveWithLegacyFallback(base, defaultRepoName), nil
 }
 
-// DefaultViewsPath returns $XDG_CONFIG_HOME/tui-task-traker/views.json.
+// DefaultViewsPath returns $XDG_CONFIG_HOME/t3/views.json (falling back to
+// legacy tui-task-traker/views.json if only the legacy file exists).
 func DefaultViewsPath() (string, error) {
 	return defaultViewsPath(os.Getenv, os.UserHomeDir)
 }
 
 func defaultViewsPath(getenv func(string) string, homeDir func() (string, error)) (string, error) {
+	var base string
 	if getenv != nil {
 		if xdg := strings.TrimSpace(getenv(EnvXDGConfig)); xdg != "" {
-			return filepath.Join(xdg, appDirName, "views.json"), nil
+			base = xdg
 		}
 	}
-	home, err := homeDir()
-	if err != nil {
-		return "", fmt.Errorf("resolve user home directory: %w", err)
+	if base == "" {
+		home, err := homeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve user home directory: %w", err)
+		}
+		if strings.TrimSpace(home) == "" {
+			return "", fmt.Errorf("user home directory is empty")
+		}
+		base = filepath.Join(home, ".config")
 	}
-	if strings.TrimSpace(home) == "" {
-		return "", fmt.Errorf("user home directory is empty")
-	}
-	return filepath.Join(home, ".config", appDirName, "views.json"), nil
+	return resolveWithLegacyFallback(base, "views.json"), nil
 }
 
 // Load reads sync.json from path. When the file does not exist, configured is false and err is nil.

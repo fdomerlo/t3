@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/t3/internal/domain"
 )
 
 var _ domain.FocusGoalRepository = (*Store)(nil)

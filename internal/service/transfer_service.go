@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/t3/internal/domain"
 )
 
 type TransferFormat string
@@ -994,7 +994,7 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 // FormatExportMarkdown renders an ExportBundle as readable and round-trip parseable GFM Markdown.
 func FormatExportMarkdown(bundle ExportBundle) string {
 	var b strings.Builder
-	b.WriteString("# tui-task-traker Export\n\n")
+	b.WriteString("# t3 Export\n\n")
 	b.WriteString(fmt.Sprintf("> Exported at: %s\n\n", bundle.ExportedAt.UTC().Format(time.RFC3339)))
 
 	projNameByKey := make(map[string]string, len(bundle.Projects))

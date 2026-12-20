@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -36,26 +37,67 @@ func TestResolveDBPathPriority(t *testing.T) {
 		}
 	})
 
-	t.Run("XDG_DATA_HOME used when flag and T3_DB_PATH empty", func(t *testing.T) {
+	t.Run("XDG_DATA_HOME defaults to t3/data.db on fresh install", func(t *testing.T) {
 		env := map[string]string{
-			EnvXDGData: "/xdg/data",
+			EnvXDGData: t.TempDir(),
 		}
 		got, err := resolveDBPath("   ", func(k string) string { return env[k] }, homeFn)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		want := filepath.Join("/xdg/data", "tui-task-traker", "data.db")
+		want := filepath.Join(env[EnvXDGData], "t3", "data.db")
 		if got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	})
 
-	t.Run("default ~/.local/share/tui-task-traker/data.db", func(t *testing.T) {
+	t.Run("falls back to legacy tui-task-traker/data.db when only legacy exists", func(t *testing.T) {
+		xdg := t.TempDir()
+		legacy := filepath.Join(xdg, "tui-task-traker", "data.db")
+		if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+			t.Fatalf("mkdir legacy: %v", err)
+		}
+		if err := os.WriteFile(legacy, []byte("legacy"), 0o600); err != nil {
+			t.Fatalf("write legacy: %v", err)
+		}
+		env := map[string]string{EnvXDGData: xdg}
+		got, err := resolveDBPath("", func(k string) string { return env[k] }, homeFn)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != legacy {
+			t.Fatalf("got %q, want legacy %q", got, legacy)
+		}
+	})
+
+	t.Run("new t3/data.db takes precedence when both new and legacy exist", func(t *testing.T) {
+		xdg := t.TempDir()
+		legacy := filepath.Join(xdg, "tui-task-traker", "data.db")
+		newPath := filepath.Join(xdg, "t3", "data.db")
+		for _, p := range []string{legacy, newPath} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			if err := os.WriteFile(p, []byte("db"), 0o600); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+		}
+		env := map[string]string{EnvXDGData: xdg}
+		got, err := resolveDBPath("", func(k string) string { return env[k] }, homeFn)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != newPath {
+			t.Fatalf("got %q, want new path %q", got, newPath)
+		}
+	})
+
+	t.Run("default ~/.local/share/t3/data.db", func(t *testing.T) {
 		got, err := resolveDBPath("", func(string) string { return "" }, homeFn)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		want := filepath.Join("/home/tester", ".local", "share", "tui-task-traker", "data.db")
+		want := filepath.Join("/home/tester", ".local", "share", "t3", "data.db")
 		if got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}

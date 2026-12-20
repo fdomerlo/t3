@@ -16,7 +16,7 @@ Type "export GIT_AUTHOR_NAME='t3 demo' GIT_AUTHOR_EMAIL='demo@t3.local' GIT_COMM
 Enter
 Type "export PATH=$T3_DEMO_DIR:$PATH"
 Enter
-Type 'T3_VER=$(git describe --tags --abbrev=0 2>/dev/null || echo dev) && go build -ldflags "-X github.com/fdomerlo/tui-task-traker/internal/version.Version=$T3_VER" -o $T3_DEMO_DIR/t3 ./cmd/t3'
+Type 'T3_VER=$(git describe --tags --abbrev=0 2>/dev/null || echo dev) && go build -ldflags "-X github.com/fdomerlo/t3/internal/version.Version=$T3_VER" -o $T3_DEMO_DIR/t3 ./cmd/t3'
 Enter
 Type "git init --bare -b main $T3_DEMO_DIR/remote.git"
 Enter

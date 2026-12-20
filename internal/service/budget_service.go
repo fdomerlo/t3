@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/t3/internal/domain"
 )
 
 // BudgetService manages time budgets per project/cycle and calculates

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
-	"github.com/fdomerlo/tui-task-traker/internal/service"
+	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/service"
 )
 
 const activeContextResourceURI = "t3://context/active"

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
+	"github.com/fdomerlo/t3/internal/domain"
 )
 
 func TestStoreDueDatesAndTemporalFilters(t *testing.T) {

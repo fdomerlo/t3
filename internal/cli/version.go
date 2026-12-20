@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/fdomerlo/tui-task-traker/internal/version"
+	"github.com/fdomerlo/t3/internal/version"
 )
 
 func newVersionCmd(info version.Info) *cobra.Command {

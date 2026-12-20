@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
+	"github.com/fdomerlo/t3/internal/storage/sqlite"
 )
 
 func newSnapshotCmd(rt *appRuntime) *cobra.Command {

@@ -8,7 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/fdomerlo/tui-task-traker/internal/service"
+	"github.com/fdomerlo/t3/internal/service"
 )
 
 func TestTUIReportsBudgetAndBurnDown(t *testing.T) {

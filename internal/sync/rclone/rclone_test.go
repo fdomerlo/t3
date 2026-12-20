@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
-	"github.com/fdomerlo/tui-task-traker/internal/storage/sqlite"
+	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/storage/sqlite"
 )
 
 func TestResolveRemotePriority(t *testing.T) {

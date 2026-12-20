@@ -1,6 +1,6 @@
-# t3 — tui-task-traker
+# t3 — Time & Task Tracker
 
-[![CI](https://github.com/fdomerlo/tui-task-traker/actions/workflows/ci.yml/badge.svg)](https://github.com/fdomerlo/tui-task-traker/actions/workflows/ci.yml)
+[![CI](https://github.com/fdomerlo/t3/actions/workflows/ci.yml/badge.svg)](https://github.com/fdomerlo/t3/actions/workflows/ci.yml)
 
 **Idioma:** [English](README.md) | **Español**
 
@@ -28,14 +28,14 @@ Gestor de tareas, ciclos/sprints y seguimiento de tiempo (*time tracking*) **loc
 ### Con `go install` (Go 1.26+)
 
 ```bash
-go install github.com/fdomerlo/tui-task-traker/cmd/t3@latest
+go install github.com/fdomerlo/t3/cmd/t3@latest
 ```
 
 ### Desde el código fuente
 
 ```bash
-git clone https://github.com/fdomerlo/tui-task-traker.git
-cd tui-task-traker
+git clone https://github.com/fdomerlo/t3.git
+cd t3
 
 # Compilar binario estático sin CGO en ./bin/t3
 make build
@@ -193,7 +193,7 @@ t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
      ```
   5. Volvé a correr `t3 doctor` para confirmar cero fallas.
 - **Garantías y runbook de sync:** Ver [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (`Sync Format Versioning, Guarantees, Limits & Recovery Runbook`) para compatibilidad de `meta.json`, límites por reloj desfasado y pasos de recuperación/rollback.
-- **Guía de upgrade:** Ver [`docs/ROADMAP.md`](docs/ROADMAP.md) para el plan de upgrade a v1.0.0 (la guía dedicada y `CHANGELOG.md` se publicarán en la Fase 6 / `T3-37`).
+- **Guía de upgrade y changelog:** Ver [`docs/UPGRADE_v1.md`](docs/UPGRADE_v1.md) (incluye migración segura desde rutas XDG legacy `tui-task-traker` y rollback) y [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Integración con barras de estado (`t3 status --json`)
 
@@ -330,14 +330,14 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 
 | Opción / Variable | Prioridad | Valor por defecto | Uso |
 | :--- | :--- | :--- | :--- |
-| `--db <ruta>` / `T3_DB_PATH` | 1. `--db`, 2. `T3_DB_PATH`, 3. `$XDG_DATA_HOME` | `~/.local/share/tui-task-traker/data.db` | Ruta al archivo SQLite local |
-| `XDG_DATA_HOME` | Usada si `--db` y `T3_DB_PATH` están vacías | `~/.local/share` | Directorio base XDG (`$XDG_DATA_HOME/tui-task-traker/data.db`) |
-| `$XDG_CONFIG_HOME/tui-task-traker/views.json` | Se crea on demand | `~/.config/tui-task-traker/views.json` | Vistas guardadas usadas por la paleta de comandos |
-| `$XDG_CONFIG_HOME/tui-task-traker/sync.json` | Creado por `t3 sync init` | `~/.config/tui-task-traker/sync.json` | Configuración persistente de sync (`backend`, `remote`, `branch`, `local_dir`, `device_id`, `include_views`) |
+| `--db <ruta>` / `T3_DB_PATH` | 1. `--db`, 2. `T3_DB_PATH`, 3. `$XDG_DATA_HOME` | `~/.local/share/t3/data.db` *(fallback legacy: `tui-task-traker/`)* | Ruta al archivo SQLite local |
+| `XDG_DATA_HOME` | Usada si `--db` y `T3_DB_PATH` están vacías | `~/.local/share` | Directorio base XDG (`$XDG_DATA_HOME/t3/data.db`) |
+| `$XDG_CONFIG_HOME/t3/views.json` | Se crea on demand *(fallback legacy)* | `~/.config/t3/views.json` | Vistas guardadas usadas por la paleta de comandos |
+| `$XDG_CONFIG_HOME/t3/sync.json` | Creado por `t3 sync init` *(fallback legacy)* | `~/.config/t3/sync.json` | Configuración persistente de sync (`backend`, `remote`, `branch`, `local_dir`, `device_id`, `include_views`) |
 | `--backend` / `T3_SYNC_BACKEND` | 1. `--backend`, 2. `T3_SYNC_BACKEND`, 3. `sync.json` | `git` (o `rclone` si se usa `T3_RCLONE_REMOTE`) | Backend de sincronización (`git` o `rclone`) |
 | `--remote` / `T3_SYNC_REMOTE` | 1. `--remote`, 2. `T3_SYNC_REMOTE`, 3. `sync.json` | *(ninguno)* | URL o ruta de repositorio Git para `t3 sync` |
 | `--branch` / `T3_SYNC_BRANCH` | 1. `--branch`, 2. `T3_SYNC_BRANCH`, 3. `sync.json` | `main` | Rama Git utilizada por `t3 sync` |
-| `--repo-dir` / `T3_SYNC_DIR` | 1. `--repo-dir`, 2. `T3_SYNC_DIR`, 3. `sync.json` | `~/.local/share/tui-task-traker/sync-repo` | Working tree local de Git para snapshots particionados |
+| `--repo-dir` / `T3_SYNC_DIR` | 1. `--repo-dir`, 2. `T3_SYNC_DIR`, 3. `sync.json` | `~/.local/share/t3/sync-repo` *(fallback legacy)* | Working tree local de Git para snapshots particionados |
 | `--remote <destino>` / `T3_RCLONE_REMOTE` | 1. `--remote`, 2. `T3_RCLONE_REMOTE` | `gdrive:apps/t3/data.db` | Destino remoto para el backend `rclone` (`t3 sync push\|pull --backend rclone`) |
 
 ---

@@ -10,10 +10,10 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/fdomerlo/tui-task-traker/internal/domain"
-	"github.com/fdomerlo/tui-task-traker/internal/service"
-	"github.com/fdomerlo/tui-task-traker/internal/sync/config"
-	"github.com/fdomerlo/tui-task-traker/internal/sync/git"
+	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/service"
+	"github.com/fdomerlo/t3/internal/sync/config"
+	"github.com/fdomerlo/t3/internal/sync/git"
 )
 
 type tickMsg time.Time

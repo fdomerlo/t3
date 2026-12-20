@@ -1,4 +1,4 @@
-# Roadmap — `tui-task-traker` (`t3`)
+# Roadmap — `t3` (Time & Task Tracker)
 
 Roadmap orientado a cerrar brechas concretas frente a **Linear** (estructura ágil) y **SuperProductivity** (planificación diaria y control de tiempo), manteniendo la premisa local-first, keyboard-first y de binario único.
 
@@ -83,7 +83,7 @@ Queda como propuesta a ejecutar dentro del plan de v1.0.0, no antes:
 | **Sync multi-dispositivo** | Contrato `meta.json` versionado (`min_compatible_version`), backup pre-sync, tests de incompatibilidad/reloj desfasado/timer activo/fallo parcial y runbook en `docs/ARCHITECTURE.md` (`T3-26`–`T3-28`) | Completo para v1.0.0 |
 | **Contratos CLI/MCP/TUI** | `--json` completo en todos los comandos de lectura (incl. `project/cycle/label/log list`), matriz de paridad en `docs/ARCHITECTURE.md` y tests de contrato JSON/MCP (`T3-29`–`T3-31`) | Completo para v1.0.0 |
 | **UX/Accesibilidad terminal** | Estados vacíos accionables y ayuda contextual de Reportes corregida (`1 hoy`, `2 ayer`, `3 semana`, `←/→ período`) (`T3-32`) | Completo para v1.0.0 |
-| **Identidad y documentación** | Documentación bilingüe; identidad mixta `t3`/`tui-task-traker`; sin `CHANGELOG` ni guía de upgrade v1 | Aplicar propuesta de identidad, migrar módulo/rutas con compatibilidad, crear guía de upgrade, changelog/política de versiones y documentar límites conocidos |
+| **Identidad y documentación** | Branding unificado `t3 — Time & Task Tracker`, módulo `github.com/fdomerlo/t3`, fallback XDG legacy, `CHANGELOG.md` y `docs/UPGRADE_v1.md` listos (`T3-33`–`T3-35`, `T3-37`) | Pendiente solo renombrar repo en GitHub (`T3-36`) y gate/tag `v1.0.0` (`T3-38`) |
 | **Calidad y release** | 137 tests, `go vet`, `go test -race`, CI en Ubuntu y release por tag | Smoke test E2E del binario release, checks de build de matriz y gate final v1.0.0 con verificación de GitHub Release |
 
 ### Criterios de salida (gate v1.0.0)

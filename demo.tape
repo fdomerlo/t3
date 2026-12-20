@@ -1,4 +1,4 @@
-# Charmbracelet VHS tape for t3 (tui-task-traker)
+# Charmbracelet VHS tape for t3 — Time & Task Tracker
 # Run with: vhs demo.tape
 
 Output assets/demo.gif
