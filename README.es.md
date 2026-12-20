@@ -192,6 +192,7 @@ t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
      t3 snapshot restore /ruta/a/data.db.pre-migration.20261220-120000.bak
      ```
   5. Volvé a correr `t3 doctor` para confirmar cero fallas.
+- **Garantías y runbook de sync:** Ver [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (`Sync Format Versioning, Guarantees, Limits & Recovery Runbook`) para compatibilidad de `meta.json`, límites por reloj desfasado y pasos de recuperación/rollback.
 - **Guía de upgrade:** Ver [`docs/ROADMAP.md`](docs/ROADMAP.md) para el plan de upgrade a v1.0.0 (la guía dedicada y `CHANGELOG.md` se publicarán en la Fase 6 / `T3-37`).
 
 ### Integración con barras de estado (`t3 status --json`)

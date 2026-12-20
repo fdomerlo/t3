@@ -192,6 +192,7 @@ t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
      t3 snapshot restore /path/to/data.db.pre-migration.20261220-120000.bak
      ```
   5. Re-run `t3 doctor` to confirm zero failures.
+- **Multi-device sync guarantees & recovery runbook:** See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (`Sync Format Versioning, Guarantees, Limits & Recovery Runbook`) for `meta.json` compatibility rules, clock-skew limits, and conflict/rollback steps.
 - **Upgrade guide:** See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the v1.0.0 upgrade plan (the standalone v1.0.0 upgrade guide and `CHANGELOG.md` are tracked in Phase 6 / `T3-37`).
 
 ### Status Bar Integration (`t3 status --json`)

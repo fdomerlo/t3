@@ -358,7 +358,7 @@ func writeDoctorTable(w io.Writer, rep doctorReport) error {
 		return err
 	}
 	if rep.FailedCount > 0 {
-		_, err := fmt.Fprintln(w, "\nRecovery guide: restore from a snapshot or .pre-migration.*.bak file (see README 'Backup, Restore & Recovery').")
+		_, err := fmt.Fprintln(w, "\nRecovery guide: restore from a snapshot, .pre-migration.*.bak, or .pre-sync.*.bak file (see README 'Backup, Restore & Recovery' and docs/ARCHITECTURE.md 'Sync Guarantees, Limits & Recovery Runbook').")
 		return err
 	}
 	return nil

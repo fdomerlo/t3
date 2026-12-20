@@ -18,8 +18,11 @@ import (
 )
 
 const (
-	syncSnapshotFormat        = "t3-git-sync"
-	syncSnapshotSchemaVersion = 2
+	SyncSnapshotFormat        = "t3-git-sync"
+	SyncSnapshotSchemaVersion = 2
+
+	syncSnapshotFormat        = SyncSnapshotFormat
+	syncSnapshotSchemaVersion = SyncSnapshotSchemaVersion
 )
 
 // ExportDirOptions configures ExportToDir.
@@ -69,8 +72,51 @@ type SyncSavedView struct {
 }
 
 type syncMetaFile struct {
-	Format        string `json:"format"`
-	SchemaVersion int    `json:"schema_version"`
+	Format               string `json:"format"`
+	SchemaVersion        int    `json:"schema_version"`
+	MinCompatibleVersion int    `json:"min_compatible_version,omitempty"`
+}
+
+// ValidateSyncSnapshotMeta checks meta.json in dir for format and schema compatibility.
+// It returns (false, nil) when meta.json does not exist (empty/uninitialized repo).
+func ValidateSyncSnapshotMeta(dir string) (bool, error) {
+	metaPath := filepath.Join(strings.TrimSpace(dir), "meta.json")
+	rawMeta, err := os.ReadFile(metaPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read sync meta.json: %w", err)
+	}
+	var meta syncMetaFile
+	if err := json.Unmarshal(rawMeta, &meta); err != nil {
+		return true, fmt.Errorf("%w: invalid sync meta.json: %v", domain.ErrInvalidInput, err)
+	}
+	if meta.Format != "" && meta.Format != syncSnapshotFormat {
+		return true, fmt.Errorf(
+			"%w: unsupported sync format %q (expected %q)",
+			domain.ErrInvalidInput, meta.Format, syncSnapshotFormat,
+		)
+	}
+	if meta.SchemaVersion < 0 {
+		return true, fmt.Errorf(
+			"%w: invalid sync schema version %d",
+			domain.ErrInvalidInput, meta.SchemaVersion,
+		)
+	}
+	if meta.SchemaVersion > syncSnapshotSchemaVersion {
+		return true, fmt.Errorf(
+			"%w: remote sync schema version %d is newer than supported version %d; upgrade t3 before syncing",
+			domain.ErrInvalidInput, meta.SchemaVersion, syncSnapshotSchemaVersion,
+		)
+	}
+	if meta.MinCompatibleVersion > syncSnapshotSchemaVersion {
+		return true, fmt.Errorf(
+			"%w: remote sync requires minimum version %d (this t3 supports up to %d); upgrade t3 before syncing",
+			domain.ErrInvalidInput, meta.MinCompatibleVersion, syncSnapshotSchemaVersion,
+		)
+	}
+	return true, nil
 }
 
 type syncProjectFile struct {
@@ -242,8 +288,9 @@ func (s *SyncSnapshotStore) ExportToDir(ctx context.Context, opts ExportDirOptio
 		return nil, err
 	}
 	if err := writeJSONIfChanged(filepath.Join(dir, "meta.json"), syncMetaFile{
-		Format:        syncSnapshotFormat,
-		SchemaVersion: syncSnapshotSchemaVersion,
+		Format:               syncSnapshotFormat,
+		SchemaVersion:        syncSnapshotSchemaVersion,
+		MinCompatibleVersion: 1,
 	}); err != nil {
 		return nil, err
 	}
@@ -565,21 +612,11 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 		return summary, fmt.Errorf("%w: sync directory cannot be empty", domain.ErrInvalidInput)
 	}
 
-	metaPath := filepath.Join(dir, "meta.json")
-	if rawMeta, err := os.ReadFile(metaPath); err == nil {
-		var meta syncMetaFile
-		if err := json.Unmarshal(rawMeta, &meta); err != nil {
-			return summary, fmt.Errorf("%w: invalid sync meta.json: %v", domain.ErrInvalidInput, err)
-		}
-		if meta.Format != "" && meta.Format != syncSnapshotFormat {
-			return summary, fmt.Errorf("%w: unsupported sync format %q", domain.ErrInvalidInput, meta.Format)
-		}
-		if meta.SchemaVersion > syncSnapshotSchemaVersion {
-			return summary, fmt.Errorf("%w: unsupported sync schema version %d", domain.ErrInvalidInput, meta.SchemaVersion)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return summary, fmt.Errorf("read sync meta.json: %w", err)
-	} else {
+	metaExists, err := ValidateSyncSnapshotMeta(dir)
+	if err != nil {
+		return summary, err
+	}
+	if !metaExists {
 		// Uninitialized/empty repo directory: nothing to import yet.
 		return summary, nil
 	}

@@ -56,7 +56,21 @@ type runtimeServices struct {
 	checklist   *service.ChecklistService
 	note        *service.NoteService
 	sync        *service.SyncService
+	syncBackup  service.SyncBackupFunc
 	dataVersion func(context.Context) (int64, error)
+}
+
+func makeSyncBackupFunc(store *sqlite.Store) service.SyncBackupFunc {
+	return func(ctx context.Context, dbPath string) (string, error) {
+		if dbPath == "" || dbPath == ":memory:" {
+			return "", nil
+		}
+		backupPath := fmt.Sprintf("%s.pre-sync.%s.bak", dbPath, time.Now().UTC().Format("20060102-150405"))
+		if err := store.CreateSnapshotWithOptions(ctx, backupPath, sqlite.SnapshotOptions{Overwrite: true}); err != nil {
+			return "", err
+		}
+		return backupPath, nil
+	}
 }
 
 func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() error, error) {
@@ -112,6 +126,7 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 	syncOpts := []service.SyncOption{
 		service.WithSyncDBPath(dbPath),
 		service.WithSyncClock(r.clock),
+		service.WithSyncBackupFunc(makeSyncBackupFunc(store)),
 	}
 	if r.syncConfigPath != "" {
 		syncOpts = append(syncOpts, service.WithSyncConfigPath(r.syncConfigPath))
@@ -145,6 +160,7 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		checklist:   service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
 		note:        service.NewNoteService(store, store, service.WithNoteClock(r.clock)),
 		sync:        service.NewSyncService(snapStore, syncOpts...),
+		syncBackup:  makeSyncBackupFunc(store),
 		dataVersion: store.DataVersion,
 	}
 	return svcs, store.Close, nil
@@ -197,6 +213,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 			tuiSyncOpts := []service.SyncOption{
 				service.WithSyncInProcessDB(true),
 				service.WithSyncClock(rt.clock),
+				service.WithSyncBackupFunc(svcs.syncBackup),
 			}
 			if rt.syncConfigPath != "" {
 				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncConfigPath(rt.syncConfigPath))

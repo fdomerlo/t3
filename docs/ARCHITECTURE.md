@@ -36,12 +36,12 @@ cmd/t3/main.go (entrypoint)
 ### Package Responsibilities
 
 - **`internal/domain`**: Pure Go entities (`Project`, `Cycle`, `Task`, `Label`, `ChecklistItem`, `TaskNote`, `TimeEntry`, `FocusSettings`, `Tombstone`), globally unique `sync_id` generation (`NewSyncID`), due-date and recurrence rules, status/priority enums, validation rules, sentinel errors (`ErrNotFound`, `ErrNoActiveTimer`, `ErrActiveCycleExists`, `ErrInvalidInput`, `ErrDuplicateKey`), and repository interfaces (including `NoteRepository` and `SyncRepository`).
-- **`internal/storage/sqlite`**: Concrete SQLite implementation of all repository interfaces, XDG database path resolution (`--db` > `T3_DB_PATH` > `$XDG_DATA_HOME` > `~/.local/share`), 10 embedded SQL migrations (`001_init.sql` through `010_task_notes.sql`) with automatic `sync_id` backfill on open, transactional checklist/note `updated_at` bumping, and snapshot/restore primitives.
+- **`internal/storage/sqlite`**: Concrete SQLite implementation of all repository interfaces, XDG database path resolution (`--db` > `T3_DB_PATH` > `$XDG_DATA_HOME` > `~/.local/share`), 11 embedded SQL migrations (`001_init.sql` through `011_time_budgets.sql`) with automatic pre-migration backup (`VACUUM INTO`) and `sync_id` backfill on open, transactional checklist/note `updated_at` bumping, and snapshot/restore primitives.
 - **`internal/service`**: Application services coordinating business logic, clock injection (`service.Clock` for deterministic UTC testing), local-timezone report slicing, daily review & agenda planning, recurring occurrence spawning, focus goals & progress calculation, structured task notes (`NoteService`), JSON v2 / Markdown export/import, and Git multi-device sync (`SyncService`, `SyncSnapshotStore`, LWW conflict resolution).
 - **`internal/sync/config` & `internal/sync/git`**: XDG configuration (`sync.json`) with flag > env > config > default precedence and a stdlib-only `os/exec` wrapper around the system `git` binary (no `go-git` dependency).
 - **`internal/cli`**: Thin Cobra adapters translating flags and arguments into service calls, formatting tables or clean JSON payloads (`--json`), including `t3 note` and `t3 sync` (`init`, `status`, `pull`, `push`).
 - **`internal/tui`**: Interactive Elm-architecture terminal UI using `bubbletea`, `bubbles` (`viewport`, `textinput`, `help`), and `lipgloss`, with a custom semantic-colored task table renderer, split-view pane focus, detail sections (`Checklist` / `Bitácora` / `Time Entries`), mouse row selection/wheel scrolling, inline quick-capture token parsing, Pomodoro/break notifications, integrated Git sync (`S`, `Ctrl+K`, setup modal, status badge), adaptive tick scheduling with `PRAGMA data_version` live external reload, and DEC 2026 synchronized rendering. Leaving the TUI does not stop active timers in SQLite.
-- **`internal/mcp`**: Stdlib-only Model Context Protocol server over `stdin`/`stdout` (`encoding/json` + `bufio.Scanner`), exposing 20 tool adapters (`t3_list_projects`, `t3_project`, `t3_cycle`, `t3_list_tasks`, `t3_get_task`, `t3_create_task`, `t3_update_task`, `t3_update_task_status`, `t3_move_task`, `t3_delete_task`, `t3_list_labels`, `t3_checklist`, `t3_note`, `t3_agenda`, `t3_goal`, `t3_report`, `t3_review`, `t3_sync`, `t3_timer`, `t3_log`) and MCP Resources (`resources/list`, `resources/read` for `t3://context/active`) backed directly by the application services.
+- **`internal/mcp`**: Stdlib-only Model Context Protocol server over `stdin`/`stdout` (`encoding/json` + `bufio.Scanner`), exposing 21 tool adapters (`t3_list_projects`, `t3_project`, `t3_cycle`, `t3_list_tasks`, `t3_get_task`, `t3_create_task`, `t3_update_task`, `t3_update_task_status`, `t3_move_task`, `t3_delete_task`, `t3_list_labels`, `t3_checklist`, `t3_note`, `t3_agenda`, `t3_goal`, `t3_budget`, `t3_report`, `t3_review`, `t3_sync`, `t3_timer`, `t3_log`) and MCP Resources (`resources/list`, `resources/read` for `t3://context/active`) backed directly by the application services.
 
 ## Key Design Decisions
 
@@ -96,6 +96,31 @@ To synchronize multiple workstations safely without overwriting binary SQLite fi
 - **Partitioned deterministic layout**: `projects.json`, `labels.json`, `cycles.json`, `focus_settings.json`, `views.json` (optional), `tombstones.json`, one JSON file per task (`tasks/<sync_id>.json`, embedding `labels`, `recurrence`, and `checklist`), and append-friendly monthly JSONL logs for closed time entries (`time_entries/YYYY-MM.jsonl`). Running timers (`ended_at == NULL`) remain strictly local until stopped.
 - **Rebase & automatic LWW conflict resolution**: `SyncService` executes `export -> commit -> git pull --rebase -> apply -> push`. If two devices edit the same file concurrently, `sync_conflict.go` resolves conflicts automatically (LWW by `updated_at` for tasks and `focus_settings.json`, set-union/deduplication for `projects.json`, `labels.json`, `tombstones.json`, and `time_entries/*.jsonl`). Code collisions (e.g., two devices creating `INBOX-5` offline) are resolved deterministically by reassigning the newer task to the next free correlative code in its project.
 - **Safe in-process TUI sync**: When invoked from the TUI (`S` or `Ctrl+K`), `SyncService` creates a safety backup snapshot via `VACUUM INTO` and applies imported changes in-process through `SyncSnapshotStore` so open SQLite connections remain valid and active views reload cleanly.
+
+#### Sync Format Versioning, Guarantees, Limits & Recovery Runbook
+
+- **Versioned snapshot contract (`meta.json`)**: Every Git sync snapshot writes `meta.json` with:
+  - `format`: `"t3-git-sync"`
+  - `schema_version`: `2` (current writer version)
+  - `min_compatible_version`: `1`
+  Before importing remote changes on `init` (clone), `pull`, or `sync`, `ValidateSyncSnapshotMeta` verifies `format`, `schema_version <= 2`, and `min_compatible_version <= 2`. Older/newer incompatible snapshots fail fast **before** touching local SQLite and still record a local safety backup (`<data.db>.pre-sync.<YYYYMMDD-HHMMSS>.bak`) when configured.
+- **Guarantees**:
+  - Single-file SQLite remains the local source of truth; sync never overwrites binary DB files when using Git.
+  - Closed time entries (`time_entries/YYYY-MM.jsonl`), projects, labels, and tombstones merge as idempotent unions.
+  - Task and `focus_settings.json` conflicts resolve via LWW (`updated_at`), with deterministic correlative code renumbering on offline code collisions.
+  - Active/running timers (`ended_at IS NULL`) remain strictly local and are never interrupted or overwritten by remote pulls.
+- **Known limits**:
+  - **Skewed device clocks:** LWW trusts each device's UTC `updated_at` timestamp; if a device clock is far ahead, its edits win until NTP is synchronized.
+  - **On-demand sync only:** `t3` does not run a background sync daemon; push/pull happens explicitly via `t3 sync`, `t3_sync`, or TUI `[S Sync]`.
+  - **Non-Git remotes / partial failures:** If `push` fails after a local `pull` + import (e.g., network drop), local SQLite stays internally consistent and the next `t3 sync` resumes cleanly.
+- **Recovery runbook**:
+  1. Run `t3 doctor` (or `t3 doctor --json`) to inspect DB integrity, migrations, and sync configuration.
+  2. If a remote snapshot reports an incompatible `schema_version`, **upgrade `t3`** on this workstation before retrying `t3 sync`.
+  3. If a rebase stalls or a manual conflict occurs in the sync repo (`$XDG_DATA_HOME/tui-task-traker/sync-repo`), inspect with `git status` inside that directory, resolve or `git rebase --abort`, then re-run `t3 sync`.
+  4. To roll back local state after an unwanted sync merge, close `t3` and restore the `.pre-sync.<timestamp>.bak` backup:
+     ```bash
+     t3 snapshot restore /path/to/data.db.pre-sync.<timestamp>.bak
+     ```
 
 ### 5. Zero-Dependency MCP Server (`internal/mcp`)
 

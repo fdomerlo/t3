@@ -63,11 +63,15 @@ type SyncResult struct {
 	Warnings          []string         `json:"warnings,omitempty"`
 }
 
+// SyncBackupFunc creates a local SQLite safety backup before importing remote sync changes.
+type SyncBackupFunc func(ctx context.Context, dbPath string) (string, error)
+
 // SyncService orchestrates Git and rclone multi-device synchronization for CLI and TUI.
 type SyncService struct {
 	snapshot   *SyncSnapshotStore
 	git        *git.Client
 	rclone     RcloneBackend
+	backupFunc SyncBackupFunc
 	configPath string
 	viewsPath  string
 	dbPath     string
@@ -131,6 +135,47 @@ func WithSyncClock(clock Clock) SyncOption {
 			s.now = clock
 		}
 	}
+}
+
+func WithSyncBackupFunc(fn SyncBackupFunc) SyncOption {
+	return func(s *SyncService) {
+		if fn != nil {
+			s.backupFunc = fn
+		}
+	}
+}
+
+func (s *SyncService) runSafetyBackup(ctx context.Context) (string, error) {
+	if s.backupFunc == nil {
+		return "", nil
+	}
+	return s.backupFunc(ctx, s.dbPath)
+}
+
+func (s *SyncService) validateAndImport(ctx context.Context, dir string, includeViews bool) (SyncApplySummary, string, error) {
+	if _, err := ValidateSyncSnapshotMeta(dir); err != nil {
+		backupPath, _ := s.runSafetyBackup(ctx)
+		if backupPath != "" {
+			return SyncApplySummary{}, backupPath, fmt.Errorf("%w (local backup saved at %s)", err, backupPath)
+		}
+		return SyncApplySummary{}, "", err
+	}
+	backupPath, err := s.runSafetyBackup(ctx)
+	if err != nil {
+		return SyncApplySummary{}, "", fmt.Errorf("create pre-sync backup: %w", err)
+	}
+	summary, err := s.snapshot.ImportFromDir(ctx, ImportDirOptions{
+		Dir:          dir,
+		ViewsPath:    s.viewsPath,
+		IncludeViews: includeViews,
+	})
+	if err != nil {
+		if backupPath != "" {
+			return summary, backupPath, fmt.Errorf("%w (local backup saved at %s)", err, backupPath)
+		}
+		return summary, "", err
+	}
+	return summary, backupPath, nil
 }
 
 func NewSyncService(snapshot *SyncSnapshotStore, opts ...SyncOption) *SyncService {
@@ -236,15 +281,12 @@ func (s *SyncService) Init(ctx context.Context, input InitSyncInput) (SyncResult
 	}
 
 	if cloned {
-		summary, err := s.snapshot.ImportFromDir(ctx, ImportDirOptions{
-			Dir:          cfg.LocalDir,
-			ViewsPath:    s.viewsPath,
-			IncludeViews: cfg.IncludeViews,
-		})
+		summary, backupPath, err := s.validateAndImport(ctx, cfg.LocalDir, cfg.IncludeViews)
 		if err != nil {
-			return SyncResult{}, err
+			return SyncResult{BackupPath: backupPath}, err
 		}
 		result.Pulled = true
+		result.BackupPath = backupPath
 		result.Summary = summary
 		result.Warnings = append(result.Warnings, summary.Warnings...)
 	}
@@ -369,13 +411,9 @@ func (s *SyncService) Pull(ctx context.Context, opts SyncOptions) (SyncResult, e
 		return SyncResult{}, err
 	}
 
-	summary, err := s.snapshot.ImportFromDir(ctx, ImportDirOptions{
-		Dir:          res.LocalDir,
-		ViewsPath:    s.viewsPath,
-		IncludeViews: res.IncludeViews,
-	})
+	summary, backupPath, err := s.validateAndImport(ctx, res.LocalDir, res.IncludeViews)
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{BackupPath: backupPath}, err
 	}
 
 	warnings := append([]string(nil), exportWarnings...)
@@ -387,6 +425,7 @@ func (s *SyncService) Pull(ctx context.Context, opts SyncOptions) (SyncResult, e
 		Remote:            res.Remote,
 		Branch:            res.Branch,
 		Pulled:            pullRes.Updated,
+		BackupPath:        backupPath,
 		ResolvedConflicts: pullRes.ResolvedConflicts,
 		Summary:           summary,
 		Warnings:          warnings,
@@ -506,13 +545,9 @@ func (s *SyncService) Sync(ctx context.Context, opts SyncOptions) (SyncResult, e
 		return SyncResult{}, err
 	}
 
-	summary, err := s.snapshot.ImportFromDir(ctx, ImportDirOptions{
-		Dir:          res.LocalDir,
-		ViewsPath:    s.viewsPath,
-		IncludeViews: res.IncludeViews,
-	})
+	summary, backupPath, err := s.validateAndImport(ctx, res.LocalDir, res.IncludeViews)
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{BackupPath: backupPath}, err
 	}
 
 	reExportWarnings, err := s.snapshot.ExportToDir(ctx, ExportDirOptions{
@@ -522,15 +557,15 @@ func (s *SyncService) Sync(ctx context.Context, opts SyncOptions) (SyncResult, e
 		IncludeViews: res.IncludeViews,
 	})
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{BackupPath: backupPath}, err
 	}
 	committed2, sha2, err := s.git.CommitAll(ctx, res.LocalDir, formatSyncCommitMsg(deviceID, "merge"))
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{BackupPath: backupPath}, err
 	}
 
 	if err := s.git.Push(ctx, res.LocalDir, res.Branch); err != nil {
-		return SyncResult{}, err
+		return SyncResult{BackupPath: backupPath}, err
 	}
 
 	finalSHA := sha1
@@ -555,6 +590,7 @@ func (s *SyncService) Sync(ctx context.Context, opts SyncOptions) (SyncResult, e
 		CommitSHA:         finalSHA,
 		Pulled:            pullRes.Updated,
 		Pushed:            committed1 || committed2 || pullRes.Updated,
+		BackupPath:        backupPath,
 		ResolvedConflicts: pullRes.ResolvedConflicts,
 		Summary:           summary,
 		Warnings:          warnings,
