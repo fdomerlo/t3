@@ -3,7 +3,7 @@
 All notable changes to **t3 — Time & Task Tracker** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
-## [1.0.0] — Unreleased (Release Candidate Ready)
+## [1.0.0] — 2026-12-20
 
 ### Breaking Changes
 
