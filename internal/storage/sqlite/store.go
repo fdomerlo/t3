@@ -24,22 +24,45 @@ var (
 )
 
 type Store struct {
-	db *sql.DB
+	db                  *sql.DB
+	migrationBackupPath string
+}
+
+// OpenOptions configures optional hooks when opening a SQLite store.
+type OpenOptions struct {
+	Now                  func() time.Time
+	OnPreMigrationBackup func(backupPath string, pending []string)
 }
 
 func Open(ctx context.Context, dbPath string) (*Store, error) {
+	return OpenWithOptions(ctx, dbPath, OpenOptions{})
+}
+
+func OpenWithOptions(ctx context.Context, dbPath string, opts OpenOptions) (*Store, error) {
 	dbPath = strings.TrimSpace(dbPath)
 	if dbPath == "" {
 		return nil, fmt.Errorf("%w: database path cannot be empty", domain.ErrInvalidInput)
 	}
 
 	isMemory := isInMemoryDSN(dbPath)
+	var (
+		absPath     string
+		hadExisting bool
+	)
 	if !isMemory {
-		dir := filepath.Dir(dbPath)
+		var err error
+		absPath, err = filepath.Abs(dbPath)
+		if err != nil {
+			return nil, fmt.Errorf("resolve database path %q: %w", dbPath, err)
+		}
+		dir := filepath.Dir(absPath)
 		if dir != "" && dir != "." {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return nil, fmt.Errorf("create database directory %q: %w", dir, err)
 			}
+		}
+		if info, err := os.Stat(absPath); err == nil && !info.IsDir() && info.Size() > 0 {
+			hadExisting = true
 		}
 	}
 
@@ -71,6 +94,41 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		}
 	}
 
+	var backupPath string
+	if !isMemory && hadExisting {
+		files, err := listMigrationFiles()
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		existsSchema, err := hasExistingSchema(ctx, db)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		if existsSchema {
+			status, err := inspectMigrationsDB(ctx, db, files)
+			if err != nil {
+				_ = db.Close()
+				return nil, err
+			}
+			if len(status.Pending) > 0 {
+				now := time.Now().UTC()
+				if opts.Now != nil {
+					now = opts.Now().UTC()
+				}
+				backupPath, err = createPreMigrationBackup(ctx, db, absPath, now)
+				if err != nil {
+					_ = db.Close()
+					return nil, err
+				}
+				if opts.OnPreMigrationBackup != nil {
+					opts.OnPreMigrationBackup(backupPath, status.Pending)
+				}
+			}
+		}
+	}
+
 	if err := runMigrations(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -86,7 +144,16 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		return nil, err
 	}
 
-	return &Store{db: db}, nil
+	return &Store{db: db, migrationBackupPath: backupPath}, nil
+}
+
+// LastMigrationBackupPath returns the path of the automatic pre-migration backup
+// created during Open, or empty if no backup was needed.
+func (s *Store) LastMigrationBackupPath() string {
+	if s == nil {
+		return ""
+	}
+	return s.migrationBackupPath
 }
 
 func (s *Store) Close() error {

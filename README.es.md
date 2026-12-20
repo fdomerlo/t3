@@ -158,6 +158,10 @@ t3 review close --carry-all --json
 t3 snapshot create ./backups/t3.db --overwrite
 t3 snapshot restore ./backups/t3.db
 
+# Diagnóstico de salud (solo lectura, exit no-cero ante fallas)
+t3 doctor
+t3 doctor --json
+
 # Exportar / importar en JSON (v2 preserva labels globales, vencimientos, recurrencia y checklists) o Markdown
 t3 export -f json -o tasks.json
 t3 export -f md -o tasks.md
@@ -174,6 +178,21 @@ t3 sync push             # exportar y subir cambios locales
 t3 sync push --backend rclone --remote gdrive:apps/t3/data.db
 t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
 ```
+
+### Respaldo, restauración y recuperación
+
+- **Backup automático previo a migraciones:** Cada vez que `t3` abre una base existente con migraciones pendientes, genera un backup consistente junto a la DB llamado `<data.db>.pre-migration.<YYYYMMDD-HHMMSS>.bak` (permisos `0600`) **antes** de aplicar cambios. Si una migración falla, la transacción hace rollback y el backup queda intacto.
+- **Diagnóstico (`t3 doctor`):** Verifica ruta de la DB, permisos, `PRAGMA integrity_check`, migraciones aplicadas/pendientes, configuración de sync (credenciales en URL redactadas) y herramientas opcionales (`git`, `rclone`, notificador). Retorna código distinto de cero ante fallas y mantiene salida JSON válida con `--json`.
+- **Recuperación paso a paso:**
+  1. Cerrá cualquier instancia abierta de `t3` (TUI o MCP).
+  2. Ejecutá `t3 doctor` para identificar la ruta de la DB y el fallo.
+  3. Ubicá el último snapshot o archivo `<data.db>.pre-migration.<timestamp>.bak`.
+  4. Restaurá de forma atómica (verifica integridad, respalda la DB actual como `.bak.<timestamp>` y limpia residuos `-wal`/`-shm`):
+     ```bash
+     t3 snapshot restore /ruta/a/data.db.pre-migration.20261220-120000.bak
+     ```
+  5. Volvé a correr `t3 doctor` para confirmar cero fallas.
+- **Guía de upgrade:** Ver [`docs/ROADMAP.md`](docs/ROADMAP.md) para el plan de upgrade a v1.0.0 (la guía dedicada y `CHANGELOG.md` se publicarán en la Fase 6 / `T3-37`).
 
 ### Integración con barras de estado (`t3 status --json`)
 

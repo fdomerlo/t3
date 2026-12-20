@@ -284,6 +284,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newImportCmd(rt),
 		newSnapshotCmd(rt),
 		newSyncCmd(rt),
+		newDoctorCmd(rt),
 		newMCPCmd(rt),
 		newVersionCmd(verInfo),
 	)

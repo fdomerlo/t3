@@ -158,6 +158,10 @@ t3 review close --carry-all --json
 t3 snapshot create ./backups/t3.db --overwrite
 t3 snapshot restore ./backups/t3.db
 
+# Health diagnostics (read-only, non-zero exit on failures)
+t3 doctor
+t3 doctor --json
+
 # Export / import JSON (v2 preserves global labels, due dates, recurrence & checklists) or Markdown
 t3 export -f json -o tasks.json
 t3 export -f md -o tasks.md
@@ -174,6 +178,21 @@ t3 sync push             # export and push local changes
 t3 sync push --backend rclone --remote gdrive:apps/t3/data.db
 t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
 ```
+
+### Backup, Restore & Recovery
+
+- **Automatic pre-migration backup:** Whenever `t3` opens an existing database with pending schema migrations, it writes a consistent backup next to the DB file named `<data.db>.pre-migration.<YYYYMMDD-HHMMSS>.bak` (mode `0600`) **before** applying any migration. If a migration fails, the transaction rolls back and the backup remains intact.
+- **Health diagnostics (`t3 doctor`):** Checks DB path, permissions, `PRAGMA integrity_check`, applied/pending migrations, sync config (URL credentials redacted), and optional tools (`git`, `rclone`, notifier). Exits non-zero on failures and still emits valid JSON with `--json`.
+- **Step-by-step recovery:**
+  1. Close any running `t3` TUI or MCP instances.
+  2. Run `t3 doctor` to identify the DB path and failing check.
+  3. Locate your latest snapshot or `<data.db>.pre-migration.<timestamp>.bak` file.
+  4. Restore atomically (verifies integrity, backs up the current DB to `.bak.<timestamp>`, and cleans residual `-wal`/`-shm` files):
+     ```bash
+     t3 snapshot restore /path/to/data.db.pre-migration.20261220-120000.bak
+     ```
+  5. Re-run `t3 doctor` to confirm zero failures.
+- **Upgrade guide:** See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the v1.0.0 upgrade plan (the standalone v1.0.0 upgrade guide and `CHANGELOG.md` are tracked in Phase 6 / `T3-37`).
 
 ### Status Bar Integration (`t3 status --json`)
 

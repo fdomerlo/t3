@@ -110,4 +110,8 @@ assert_contains "${import_list}" "OPS-1" "imported task list"
 import_budget="$(run --db "${IMPORT_DB}" budget list --json)"
 assert_contains "${import_budget}" '"target_minutes": 60' "imported budget list"
 
+# 10. Health diagnostics (read-only)
+doctor_json="$(run doctor --json)"
+assert_contains "${doctor_json}" '"failed_count": 0' "doctor --json"
+
 echo "[smoke] PASS"
