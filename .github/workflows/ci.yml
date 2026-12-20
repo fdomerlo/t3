@@ -31,3 +31,6 @@ jobs:
 
       - name: Build static binary
         run: CGO_ENABLED=0 go build -trimpath -o bin/t3 ./cmd/t3
+
+      - name: Run E2E smoke test
+        run: ./scripts/smoke-e2e.sh ./bin/t3

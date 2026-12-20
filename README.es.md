@@ -330,11 +330,28 @@ Consulta [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) para ver la separación 
 make vet      # Ejecuta go vet ./...
 make test     # Ejecuta go test -v ./...
 make build    # Compila ./bin/t3 con metadatos de versión
-make dist     # Genera paquete distribuible + checksums.txt en ./dist/
+make smoke    # Ejecuta smoke test E2E aislado sobre ./bin/t3
+make dist     # Genera paquetes multiplataforma + checksums.txt en ./dist/
 make release  # Valida, incrementa SemVer (BUMP=patch|minor|major), crea tag y genera ./dist/
 ```
 
-Al pushear un tag `v*` se dispara el workflow **Release**, que corre los tests, compila los assets y publica la GitHub Release. `make gh-release` queda disponible como fallback manual.
+### Plataformas soportadas
+
+Todos los binarios de release se compilan estáticos (`CGO_ENABLED=0`) usando SQLite en Go puro (`modernc.org/sqlite`):
+
+| SO | Arquitectura | Artefacto | Smoke test | Notas / Limitaciones |
+|---|---|---|---|---|
+| Linux | `amd64` | `.tar.gz` | E2E automatizado (`scripts/smoke-e2e.sh` en CI y Release) | Plataforma principal; alertas de escritorio vía `notify-send` si está disponible |
+| Linux | `arm64` | `.tar.gz` | Compilación cruzada CGO-free + checksum verificado | Mismo comportamiento CLI/TUI/MCP que `linux/amd64` |
+| macOS (Darwin) | `amd64` | `.tar.gz` | Compilación cruzada CGO-free + checksum verificado | Alertas de escritorio degradan sin error si no hay notificador |
+| macOS (Darwin) | `arm64` | `.tar.gz` | Compilación cruzada CGO-free + checksum verificado | Binario nativo Apple Silicon |
+| Windows | `amd64` | `.zip` (`t3.exe`) | Compilación cruzada CGO-free + checksum verificado | Colores/mouse dependen de la terminal (Windows Terminal recomendado); Git sync requiere `git` en `PATH` |
+
+Se puede sobrescribir `PLATFORMS` (por ejemplo: `make dist PLATFORMS="linux/amd64"`).
+
+`make smoke` ejecuta [`scripts/smoke-e2e.sh`](scripts/smoke-e2e.sh) sobre un directorio temporal aislado (`XDG_*` y `T3_DB_PATH`) sin tocar datos reales. Valida: `version` (`--json`), creación de proyecto y ciclo, captura y asignación a ciclo, checklist, `note` estructurada, timer `start`/`status`/`stop` + `log` manual, `budget` + burn-down, `agenda`, `report` (`--json` con `budget`), `review`, `snapshot` create/restore y round-trip `export`/`import` JSON hacia una segunda DB.
+
+Al pushear un tag `v*` se dispara el workflow **Release**, que corre los tests, `smoke-e2e.sh`, compila la matriz de plataformas, verifica `checksums.txt` y publica la GitHub Release. `make gh-release` queda disponible como fallback manual.
 
 ---
 

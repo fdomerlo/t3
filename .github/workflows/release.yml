@@ -32,8 +32,17 @@ jobs:
       - name: Run unit and integration tests
         run: go test -race -count=1 ./...
 
+      - name: Build smoke-test binary
+        run: make build VERSION="${GITHUB_REF_NAME}"
+
+      - name: Run E2E smoke test
+        run: ./scripts/smoke-e2e.sh ./bin/t3
+
       - name: Build release assets
         run: make dist VERSION="${GITHUB_REF_NAME}"
+
+      - name: Verify checksums
+        run: cd dist && sha256sum -c checksums.txt
 
       - name: Publish GitHub release
         env:

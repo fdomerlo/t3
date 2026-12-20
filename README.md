@@ -330,11 +330,28 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the strict package layeri
 make vet      # Run go vet ./...
 make test     # Run go test -v ./...
 make build    # Build ./bin/t3 with version ldflags
-make dist     # Build release tarball + checksums.txt in ./dist/
+make smoke    # Run isolated E2E smoke test against ./bin/t3
+make dist     # Build multi-platform archives + checksums.txt in ./dist/
 make release  # Validate, bump SemVer (BUMP=patch|minor|major), create tag, and build ./dist/
 ```
 
-Pushing a `v*` tag triggers the **Release** workflow, which runs tests, builds the assets, and publishes the GitHub Release. `make gh-release` remains available as a manual fallback.
+### Supported Platforms
+
+All release binaries are built static (`CGO_ENABLED=0`) using pure-Go SQLite (`modernc.org/sqlite`):
+
+| OS | Arch | Archive | Smoke Verification | Notes / Limitations |
+|---|---|---|---|---|
+| Linux | `amd64` | `.tar.gz` | Automated E2E (`scripts/smoke-e2e.sh` in CI & Release) | Primary development target; desktop alerts use `notify-send` when available |
+| Linux | `arm64` | `.tar.gz` | Cross-compiled CGO-free + checksum verified | Same CLI/TUI/MCP behavior as `linux/amd64` |
+| macOS (Darwin) | `amd64` | `.tar.gz` | Cross-compiled CGO-free + checksum verified | Desktop alerts fall back gracefully if no notifier is available |
+| macOS (Darwin) | `arm64` | `.tar.gz` | Cross-compiled CGO-free + checksum verified | Apple Silicon native binary |
+| Windows | `amd64` | `.zip` (`t3.exe`) | Cross-compiled CGO-free + checksum verified | Terminal colors/mouse depend on terminal emulator (Windows Terminal recommended); Git sync requires `git` on `PATH` |
+
+Override `PLATFORMS` when needed (for example: `make dist PLATFORMS="linux/amd64"`).
+
+`make smoke` runs [`scripts/smoke-e2e.sh`](scripts/smoke-e2e.sh) against an isolated temporary directory (`XDG_*` and `T3_DB_PATH`) and never touches real data. It validates: `version` (`--json`), project/cycle creation, task capture and cycle assignment, checklist CRUD, structured `note`, timer `start`/`status`/`stop` + manual `log`, `budget` + burn-down, `agenda`, `report` (`--json` with `budget`), `review`, `snapshot` create/restore, and JSON `export`/`import` round-trip into a second DB.
+
+Pushing a `v*` tag triggers the **Release** workflow, which runs tests, `smoke-e2e.sh`, builds the platform matrix, verifies `checksums.txt`, and publishes the GitHub Release. `make gh-release` remains available as a manual fallback.
 
 ---
 

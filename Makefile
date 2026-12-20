@@ -5,7 +5,7 @@ CMD_PATH := ./cmd/t3
 INSTALL_DIR ?= $(if $(GOPATH),$(GOPATH)/bin,$(HOME)/.local/bin)
 
 VERSION_PKG := github.com/fdomerlo/tui-task-traker/internal/version
-DEFAULT_VERSION := v0.1.0
+DEFAULT_VERSION := v1.0.0
 LATEST_TAG := $(shell git describe --tags --abbrev=0 2>/dev/null || echo v0.0.0)
 VERSION ?= $(shell git describe --tags --dirty 2>/dev/null || echo $(DEFAULT_VERSION))
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -28,9 +28,9 @@ NEXT_VERSION := $(shell echo "$(LATEST_TAG)" | awk -F. -v bump="$(BUMP)" '{ \
 }')
 RELEASE_TAG ?= $(NEXT_VERSION)
 
-PLATFORMS ?= linux/amd64
+PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
-.PHONY: build install test vet dist tag release gh-release demo publish clean
+.PHONY: build install test vet smoke dist tag release gh-release demo publish clean
 
 build:
 	@mkdir -p $(BUILD_DIR)
@@ -45,6 +45,9 @@ test:
 
 vet:
 	go vet ./...
+
+smoke: build
+	./scripts/smoke-e2e.sh $(BUILD_DIR)/$(BINARY_NAME)
 
 dist:
 	@rm -rf $(DIST_DIR)

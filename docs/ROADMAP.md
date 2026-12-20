@@ -77,8 +77,8 @@ Queda como propuesta a ejecutar dentro del plan de v1.0.0, no antes:
 
 | Área | Estado actual | Objetivo de completitud v1.0.0 |
 |---|---|---|
-| **Alcance funcional** | Núcleo completo; presupuesto/burn-down pendiente | Implementar presupuesto/burn-down con paridad CLI/MCP/TUI; congelar el resto de features |
-| **Distribución** | `make dist` y Release workflow generan solo `linux/amd64` | Definir matriz soportada (propuesta: Linux/Darwin `amd64`+`arm64`, Windows `amd64`), generar artefactos y checksums para toda la matriz y ejecutar smoke tests del binario |
+| **Alcance funcional** | Núcleo completo + presupuesto/burn-down implementado (`T3-13`–`T3-17`, commit `c908705`) | Congelar features y pasar al endurecimiento previo a `v1.0.0` |
+| **Distribución** | Matriz `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64` compilada CGO-free; `make dist`, `make smoke` y `release.yml` actualizados (`T3-18`–`T3-21`) | Verificar GitHub Release final en tag `v1.0.0` |
 | **Datos y migraciones** | Migraciones embebidas transaccionales, snapshots/restore atómico e integrity check | Backup automático antes de migraciones pendientes, tests de upgrade desde DBs `v0.8`/`v0.10`/`v0.13`, comando `t3 doctor` y guía de recuperación |
 | **Sync multi-dispositivo** | LWW, tombstones, resolución de colisiones de códigos y sync in-process en TUI | Versionar/validar compatibilidad del snapshot sync, ampliar tests multi-dispositivo (incluyendo fallos parciales y reloj desfasado) y documentar garantías/límites/runbook |
 | **Contratos CLI/MCP/TUI** | Buena cobertura de tests y paridad amplia, con gaps de `--json` en algunos comandos de lectura | Completar `--json` faltante, fijar esquemas de salida y errores MCP con tests de contrato, documentar matriz de paridad y diferencias intencionales |
