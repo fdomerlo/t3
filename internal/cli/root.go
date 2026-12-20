@@ -50,6 +50,7 @@ type runtimeServices struct {
 	review      *service.ReviewService
 	agenda      *service.AgendaService
 	goal        *service.GoalService
+	budget      *service.BudgetService
 	transfer    *service.TransferService
 	label       *service.LabelService
 	checklist   *service.ChecklistService
@@ -92,6 +93,15 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		service.WithGoalClock(r.clock),
 		service.WithGoalLocation(r.location),
 	)
+	budgetSvc := service.NewBudgetService(
+		store,
+		store,
+		store,
+		store,
+		store,
+		service.WithBudgetClock(r.clock),
+		service.WithBudgetLocation(r.location),
+	)
 
 	snapStore := service.NewSyncSnapshotStore(
 		store, store, store, store, store, store, r.clock,
@@ -129,7 +139,8 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		review:    reviewSvc,
 		agenda:    agendaSvc,
 		goal:      goalSvc,
-		transfer:  service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store), service.WithTransferNoteRepository(store)),
+		budget:    budgetSvc,
+		transfer:  service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store), service.WithTransferNoteRepository(store), service.WithTransferBudgetRepository(store)),
 		label:       service.NewLabelService(store),
 		checklist:   service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
 		note:        service.NewNoteService(store, store, service.WithNoteClock(r.clock)),
@@ -209,6 +220,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 				ReviewSvc:        svcs.review,
 				AgendaSvc:        svcs.agenda,
 				GoalSvc:          svcs.goal,
+				BudgetSvc:        svcs.budget,
 				LabelSvc:         svcs.label,
 				ChecklistSvc:     svcs.checklist,
 				NoteSvc:          svcs.note,
@@ -267,6 +279,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newReviewCmd(rt),
 		newAgendaCmd(rt),
 		newGoalCmd(rt),
+		newBudgetCmd(rt),
 		newExportCmd(rt),
 		newImportCmd(rt),
 		newSnapshotCmd(rt),

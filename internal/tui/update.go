@@ -707,6 +707,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.reportData = msg.report
+		m.reportBudget = msg.budget
+		m.reportBudgets = msg.budgets
 		if msg.period != "" {
 			m.reportPeriod = msg.period
 		}

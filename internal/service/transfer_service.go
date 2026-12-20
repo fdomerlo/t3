@@ -105,12 +105,20 @@ type ExportTimeEntry struct {
 	Note      string     `json:"note,omitempty"`
 }
 
+type ExportBudget struct {
+	ProjectKey    string    `json:"project_key,omitempty"`
+	CycleName     string    `json:"cycle_name,omitempty"`
+	TargetMinutes int       `json:"target_minutes"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
 type ExportBundle struct {
 	Version     int               `json:"version"`
 	ExportedAt  time.Time         `json:"exported_at"`
 	Projects    []ExportProject   `json:"projects"`
 	Cycles      []ExportCycle     `json:"cycles"`
 	Labels      []string          `json:"labels,omitempty"`
+	Budgets     []ExportBudget    `json:"budgets,omitempty"`
 	Tasks       []ExportTask      `json:"tasks"`
 	TimeEntries []ExportTimeEntry `json:"time_entries"`
 }
@@ -150,6 +158,7 @@ type TransferService struct {
 	labels     domain.LabelRepository
 	checklists domain.ChecklistRepository
 	notes      domain.NoteRepository
+	budgets    domain.TimeBudgetRepository
 	now        Clock
 }
 
@@ -187,6 +196,14 @@ func WithTransferNoteRepository(notes domain.NoteRepository) TransferOption {
 	}
 }
 
+func WithTransferBudgetRepository(budgets domain.TimeBudgetRepository) TransferOption {
+	return func(s *TransferService) {
+		if budgets != nil {
+			s.budgets = budgets
+		}
+	}
+}
+
 func NewTransferService(
 	projects domain.ProjectRepository,
 	cycles domain.CycleRepository,
@@ -219,6 +236,11 @@ func NewTransferService(
 	if svc.notes == nil {
 		if nr, ok := tasks.(domain.NoteRepository); ok {
 			svc.notes = nr
+		}
+	}
+	if svc.budgets == nil {
+		if br, ok := tasks.(domain.TimeBudgetRepository); ok {
+			svc.budgets = br
 		}
 	}
 	return svc
@@ -421,6 +443,45 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 
 	if normalizedGlobal := domain.NormalizeLabels(usedLabels); len(normalizedGlobal) > 0 {
 		bundle.Labels = normalizedGlobal
+	}
+
+	if s.budgets != nil {
+		budgets, err := s.budgets.ListBudgets(ctx)
+		if err != nil {
+			return ExportBundle{}, nil, err
+		}
+		for _, b := range budgets {
+			if hasFilter {
+				if b.ProjectID != nil && !usedProjIDs[*b.ProjectID] {
+					continue
+				}
+				if b.CycleID != nil && !usedCycleIDs[*b.CycleID] {
+					continue
+				}
+			}
+			eb := ExportBudget{
+				TargetMinutes: b.TargetMinutes,
+				UpdatedAt:     b.UpdatedAt.UTC(),
+			}
+			if b.ProjectID != nil {
+				if p, ok := projectByID[*b.ProjectID]; ok {
+					eb.ProjectKey = p.Key
+				} else {
+					continue
+				}
+			}
+			if b.CycleID != nil {
+				if c, ok := cycleByID[*b.CycleID]; ok {
+					eb.CycleName = c.Name
+				} else {
+					continue
+				}
+			}
+			if eb.ProjectKey == "" && eb.CycleName == "" {
+				continue
+			}
+			bundle.Budgets = append(bundle.Budgets, eb)
+		}
 	}
 
 	var encoded []byte
@@ -879,6 +940,51 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 			}
 			existingByTask[targetTask.ID] = append(existingByTask[targetTask.ID], createdEntry)
 			outcome.TimeEntriesCreated++
+		}
+	}
+
+	// 5. Import TimeBudgets idempotently.
+	if s.budgets != nil && len(bundle.Budgets) > 0 {
+		for _, eb := range bundle.Budgets {
+			if eb.TargetMinutes < 0 {
+				outcome.Warnings = append(outcome.Warnings, "skipped budget with negative target_minutes")
+				continue
+			}
+			var projID *int64
+			if pk := domain.NormalizeProjectKey(eb.ProjectKey); pk != "" {
+				if p, ok := projMap[pk]; ok {
+					id := p.ID
+					projID = &id
+				} else {
+					outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("skipped budget for unknown project %q", eb.ProjectKey))
+					continue
+				}
+			}
+			var cycleID *int64
+			if cn := strings.TrimSpace(eb.CycleName); cn != "" {
+				if c, ok := cycleByName[strings.ToLower(cn)]; ok {
+					id := c.ID
+					cycleID = &id
+				} else {
+					outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("skipped budget for unknown cycle %q", eb.CycleName))
+					continue
+				}
+			}
+			if projID == nil && cycleID == nil {
+				continue
+			}
+			updatedAt := eb.UpdatedAt
+			if updatedAt.IsZero() {
+				updatedAt = now
+			}
+			if _, err := s.budgets.UpsertBudget(ctx, domain.TimeBudget{
+				ProjectID:     projID,
+				CycleID:       cycleID,
+				TargetMinutes: eb.TargetMinutes,
+				UpdatedAt:     updatedAt.UTC(),
+			}); err != nil {
+				return outcome, err
+			}
 		}
 	}
 

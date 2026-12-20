@@ -13,6 +13,7 @@ var (
 	ErrTimeEntryNotFound     = fmt.Errorf("time entry %w", ErrNotFound)
 	ErrChecklistItemNotFound = fmt.Errorf("checklist item %w", ErrNotFound)
 	ErrNoteNotFound          = fmt.Errorf("task note %w", ErrNotFound)
+	ErrBudgetNotFound        = fmt.Errorf("time budget %w", ErrNotFound)
 	ErrNoActiveTimer         = errors.New("no active timer")
 	ErrNoPreviousTimer   = errors.New("no previous timer")
 	ErrActiveCycleExists = errors.New("an active cycle already exists")

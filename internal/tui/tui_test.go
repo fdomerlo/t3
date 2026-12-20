@@ -29,6 +29,7 @@ type testTUIEnv struct {
 	reportSvc    *service.ReportService
 	agendaSvc    *service.AgendaService
 	goalSvc      *service.GoalService
+	budgetSvc    *service.BudgetService
 	labelSvc     *service.LabelService
 	checklistSvc *service.ChecklistService
 	noteSvc      *service.NoteService
@@ -61,6 +62,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(loc))
 	agendaSvc := service.NewAgendaService(store, store, store, store, service.WithAgendaClock(clock), service.WithAgendaLocation(loc))
 	goalSvc := service.NewGoalService(store, reportSvc, service.WithGoalClock(clock), service.WithGoalLocation(loc))
+	budgetSvc := service.NewBudgetService(store, store, store, store, store, service.WithBudgetClock(clock), service.WithBudgetLocation(loc))
 	labelSvc := service.NewLabelService(store)
 	checklistSvc := service.NewChecklistService(store, store, service.WithChecklistClock(clock))
 	noteSvc := service.NewNoteService(store, store, service.WithNoteClock(clock))
@@ -76,6 +78,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		ReviewSvc:        reviewSvc,
 		AgendaSvc:        agendaSvc,
 		GoalSvc:          goalSvc,
+		BudgetSvc:        budgetSvc,
 		LabelSvc:         labelSvc,
 		ChecklistSvc:     checklistSvc,
 		NoteSvc:          noteSvc,
@@ -99,6 +102,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		reportSvc:    reportSvc,
 		agendaSvc:    agendaSvc,
 		goalSvc:      goalSvc,
+		budgetSvc:    budgetSvc,
 		labelSvc:     labelSvc,
 		checklistSvc: checklistSvc,
 		noteSvc:      noteSvc,

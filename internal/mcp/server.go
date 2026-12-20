@@ -38,6 +38,7 @@ type Dependencies struct {
 	Notes      *service.NoteService
 	Agenda     *service.AgendaService
 	Goals      *service.GoalService
+	Budgets    *service.BudgetService
 	Reports    *service.ReportService
 	Reviews    *service.ReviewService
 	Sync       *service.SyncService
@@ -61,6 +62,7 @@ type Server struct {
 	notes      *service.NoteService
 	agenda     *service.AgendaService
 	goals      *service.GoalService
+	budgets    *service.BudgetService
 	reports    *service.ReportService
 	reviews    *service.ReviewService
 	syncSvc    *service.SyncService
@@ -120,6 +122,7 @@ func NewServer(deps Dependencies) (*Server, error) {
 		notes:      deps.Notes,
 		agenda:     deps.Agenda,
 		goals:      deps.Goals,
+		budgets:    deps.Budgets,
 		reports:    deps.Reports,
 		reviews:    deps.Reviews,
 		syncSvc:    deps.Sync,

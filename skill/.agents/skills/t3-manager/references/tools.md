@@ -22,7 +22,8 @@
 | `t3_note` | Manage structured work log (`TaskNote`) | `action` (`add\|list\|delete`), `code`, `kind` (`note\|decision\|blocker\|handoff`), `author`, `body`, `note_id` |
 | `t3_agenda` | Inspect daily agenda timeline or schedule `due_date` | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_goal` | Inspect or set daily/weekly focus goals & break interval | `action` (`status\|set`), `daily_minutes`, `weekly_minutes`, `break_every_minutes` |
-| `t3_report` | Time & completion report by project/task | `period` (`today\|yesterday\|week\|custom`), `from`, `to`, `project`, `cycle` |
+| `t3_budget` | Inspect, list, set, or delete project/cycle time budgets and burn-down | `action` (`list\|show\|set\|delete`), `project`, `cycle`, `target_minutes` |
+| `t3_report` | Time & completion report by project/task (includes `budget` & burn-down when filtered by project/cycle) | `period` (`today\|yesterday\|week\|custom`), `from`, `to`, `project`, `cycle` |
 | `t3_review` | Daily review status or close workday carry-over | `action` (`status\|close`), `project`, `cycle`, `decisions`, `carry_all_pending`, `stop_active_timer` |
 | `t3_sync` | Explicit on-demand Git/rclone sync | `action` (`status\|pull\|push\|sync`), `fetch` |
 | `t3_timer` | Start, resume, stop, or inspect active timer | `action` (`start\|resume\|stop\|status`), `code`, `note` |

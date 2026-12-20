@@ -143,6 +143,10 @@ t3 report --period week --project INBOX
 t3 report --from 2026-12-01 --to 2026-12-14 --json
 t3 goal set --daily 4h --weekly 20h --break-every 50m
 t3 goal --json
+t3 budget set 10h --project INBOX
+t3 budget set 20h --cycle active
+t3 budget show --cycle active --json
+t3 budget list
 t3 review
 t3 review close --carry-all --json
 ```

@@ -191,6 +191,7 @@ type Model struct {
 	reviewSvc    *service.ReviewService
 	agendaSvc    *service.AgendaService
 	goalSvc      *service.GoalService
+	budgetSvc    *service.BudgetService
 	labelSvc     *service.LabelService
 	checklistSvc *service.ChecklistService
 	noteSvc      *service.NoteService
@@ -245,9 +246,11 @@ type Model struct {
 	reviewSelectedIDs map[int64]bool
 	reviewCursor      int
 
-	reportOpen   bool
-	reportPeriod string
-	reportData   *service.Report
+	reportOpen    bool
+	reportPeriod  string
+	reportData    *service.Report
+	reportBudget  *service.BudgetSummary
+	reportBudgets []service.BudgetSummary
 
 	agendaOpen        bool
 	agendaDate        string
@@ -603,6 +606,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		reviewSvc:         cfg.ReviewSvc,
 		agendaSvc:         cfg.AgendaSvc,
 		goalSvc:           cfg.GoalSvc,
+		budgetSvc:         cfg.BudgetSvc,
 		labelSvc:          cfg.LabelSvc,
 		checklistSvc:      cfg.ChecklistSvc,
 		noteSvc:           cfg.NoteSvc,

@@ -28,6 +28,7 @@ func newMCPCmd(rt *appRuntime) *cobra.Command {
 				Notes:      svcs.note,
 				Agenda:     svcs.agenda,
 				Goals:      svcs.goal,
+				Budgets:    svcs.budget,
 				Reports:    svcs.report,
 				Reviews:    svcs.review,
 				Sync:       svcs.sync,

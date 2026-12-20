@@ -18,9 +18,11 @@ import (
 )
 
 type reportLoadedMsg struct {
-	report *service.Report
-	period string
-	err    error
+	report  *service.Report
+	budget  *service.BudgetSummary
+	budgets []service.BudgetSummary
+	period  string
+	err     error
 }
 
 type transferDoneMsg struct {
@@ -53,7 +55,25 @@ func (m Model) loadReportCmd(period string) tea.Cmd {
 		if err != nil {
 			return reportLoadedMsg{err: err}
 		}
-		return reportLoadedMsg{report: &rep, period: period}
+		var (
+			budgetSum  *service.BudgetSummary
+			budgetList []service.BudgetSummary
+		)
+		if m.budgetSvc != nil {
+			if strings.TrimSpace(projectKey) != "" || cycleID != nil {
+				if bs, berr := m.budgetSvc.Summary(m.ctx, service.BudgetScopeInput{
+					ProjectKey: projectKey,
+					CycleID:    cycleID,
+				}, loc); berr == nil {
+					budgetSum = &bs
+				}
+			} else {
+				if items, berr := m.budgetSvc.List(m.ctx, loc); berr == nil {
+					budgetList = items
+				}
+			}
+		}
+		return reportLoadedMsg{report: &rep, budget: budgetSum, budgets: budgetList, period: period}
 	}
 }
 
@@ -91,6 +111,8 @@ func (m Model) updateReportsMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Clear), key.Matches(msg, m.keys.Reports):
 		m.reportOpen = false
 		m.reportData = nil
+		m.reportBudget = nil
+		m.reportBudgets = nil
 		m.syncWidgets()
 		return m, nil
 	case key.Matches(msg, m.keys.Down):
@@ -221,6 +243,9 @@ func (m Model) renderReportsContent(innerW int) string {
 	}
 
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+	lines = append(lines, m.renderBudgetSection(innerW)...)
+
+	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 	lines = append(lines, m.styles.SectionTitle.Render("Desglose por proyecto"))
 	if len(rep.ByProject) == 0 {
 		lines = append(lines, m.styles.EmptyState.Render("Sin registros de tiempo en este período."))
@@ -278,6 +303,104 @@ func (m Model) renderReportsContent(innerW int) string {
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+func (m Model) renderBudgetSection(innerW int) []string {
+	lines := []string{m.styles.SectionTitle.Render("Presupuesto y burn-down")}
+	barW := reportBarWidth(innerW)
+
+	if m.reportBudget != nil {
+		b := m.reportBudget
+		if !b.HasTarget && b.EstimatedMinutes == 0 && b.Tracked == 0 {
+			lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin presupuesto ni estimaciones. Usá: t3 budget set <dur> -p <PROY> | --cycle active", innerW)))
+			return lines
+		}
+
+		if b.HasTarget {
+			fillStyle := m.styles.Code
+			statusTag := ""
+			if b.OverBudget {
+				fillStyle = m.styles.StatusOverEst
+				statusTag = m.styles.StatusOverEst.Render(" [excedido]")
+			} else if b.TaskCount > 0 && b.CompletedTaskCount == b.TaskCount {
+				fillStyle = m.styles.StatusDone
+			}
+			bar := m.renderProgressBar(b.PercentUsed, barW, fillStyle, m.styles.Muted)
+			row := fmt.Sprintf("  %s  %s %3.0f%%  real:%s / obj:%s%s", b.ScopeLabel, bar, b.PercentUsed, formatHMS(b.Tracked), formatEstimate(b.TargetMinutes), statusTag)
+			lines = append(lines, truncateText(row, innerW))
+			remLabel := "Restante"
+			remVal := formatHMS(b.Remaining)
+			if b.OverBudget {
+				remLabel = "Excedido"
+				remVal = "-" + formatHMS(-b.Remaining)
+			}
+			lines = append(lines, m.styles.Muted.Render(truncateText(
+				fmt.Sprintf("  Estimado: %s (%d/%d tareas estimadas) · %s: %s", formatEstimate(b.EstimatedMinutes), b.EstimatedTaskCount, b.TaskCount, remLabel, remVal),
+				innerW,
+			)))
+		} else {
+			lines = append(lines, m.styles.Muted.Render(truncateText(
+				fmt.Sprintf("  Sin objetivo fijado · Estimado: %s (%d/%d tareas) · Real: %s", formatEstimate(b.EstimatedMinutes), b.EstimatedTaskCount, b.TaskCount, formatHMS(b.Tracked)),
+				innerW,
+			)))
+			lines = append(lines, m.styles.Muted.Render(truncateText("  Fijá uno con: t3 budget set <dur> -p <PROY> | --cycle active", innerW)))
+		}
+
+		if len(b.BurnDown) > 0 && b.BurnDownBaselineMin > 0 {
+			src := "estimado"
+			if b.BurnDownSource == "target" {
+				src = "objetivo"
+			}
+			lines = append(lines, m.styles.Muted.Render(truncateText(
+				fmt.Sprintf("  Burn-down (base %s: %s)", src, formatEstimate(b.BurnDownBaselineMin)),
+				innerW,
+			)))
+			bdBarW := minInt(barW, 12)
+			for _, pt := range b.BurnDown {
+				shortDate := pt.Date
+				if len(shortDate) >= 10 {
+					shortDate = shortDate[5:10]
+				}
+				if pt.IsFuture || pt.RemainingMinutes == nil {
+					empty := m.styles.Muted.Render(strings.Repeat("·", bdBarW))
+					row := fmt.Sprintf("    D%-2d %s  [%s]  - / ideal %.0fm", pt.DayIndex, shortDate, empty, pt.IdealMinutes)
+					lines = append(lines, truncateText(row, innerW))
+					continue
+				}
+				rem := *pt.RemainingMinutes
+				pctLeft := (rem / float64(b.BurnDownBaselineMin)) * 100.0
+				fillStyle := m.styles.Code
+				extra := ""
+				if rem < 0 {
+					pctLeft = 100
+					fillStyle = m.styles.StatusOverEst
+					extra = m.styles.StatusOverEst.Render(" [over]")
+				}
+				bar := m.renderProgressBar(pctLeft, bdBarW, fillStyle, m.styles.Muted)
+				row := fmt.Sprintf("    D%-2d %s  %s  %.0fm / ideal %.0fm%s", pt.DayIndex, shortDate, bar, rem, pt.IdealMinutes, extra)
+				lines = append(lines, truncateText(row, innerW))
+			}
+		}
+		return lines
+	}
+
+	if len(m.reportBudgets) > 0 {
+		for _, b := range m.reportBudgets {
+			fillStyle := m.styles.Code
+			tag := ""
+			if b.OverBudget {
+				fillStyle = m.styles.StatusOverEst
+				tag = m.styles.StatusOverEst.Render(" [excedido]")
+			}
+			bar := m.renderProgressBar(b.PercentUsed, barW, fillStyle, m.styles.Muted)
+			row := fmt.Sprintf("  %s  %s %3.0f%%  %s / %s%s", b.ScopeLabel, bar, b.PercentUsed, formatHMS(b.Tracked), formatEstimate(b.TargetMinutes), tag)
+			lines = append(lines, truncateText(row, innerW))
+		}
+		return lines
+	}
+
+	lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin presupuestos configurados. Usá: t3 budget set <dur> -p <PROY> | --cycle active", innerW)))
+	return lines
 }
 
 func reportBarWidth(innerW int) int {

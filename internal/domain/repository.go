@@ -92,6 +92,13 @@ type FocusGoalRepository interface {
 	SaveFocusSettings(ctx context.Context, settings FocusSettings) (FocusSettings, error)
 }
 
+type TimeBudgetRepository interface {
+	UpsertBudget(ctx context.Context, budget TimeBudget) (TimeBudget, error)
+	GetBudgetByScope(ctx context.Context, projectID, cycleID *int64) (TimeBudget, error)
+	ListBudgets(ctx context.Context) ([]TimeBudget, error)
+	DeleteBudgetByScope(ctx context.Context, projectID, cycleID *int64) error
+}
+
 type SyncRepository interface {
 	GetTaskBySyncID(ctx context.Context, syncID string) (Task, error)
 	GetCycleBySyncID(ctx context.Context, syncID string) (Cycle, error)

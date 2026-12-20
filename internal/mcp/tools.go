@@ -600,6 +600,37 @@ func (s *Server) registerTools() {
 		})
 		s.toolHandlers["t3_goal"] = s.handleGoal
 	}
+	if s.budgets != nil {
+		s.toolDefs = append(s.toolDefs, toolDefinition{
+			Name:        "t3_budget",
+			Description: "Manage and inspect time budgets and cycle burn-down by project and/or cycle (list, show, set, delete).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"list", "show", "set", "delete"},
+						"description": "Budget action (defaults to show when project/cycle is set, else list)",
+					},
+					"project": map[string]any{
+						"type":        "string",
+						"description": "Optional project key",
+					},
+					"cycle": map[string]any{
+						"type":        "string",
+						"description": "Optional cycle filter: active or numeric cycle ID",
+					},
+					"target_minutes": map[string]any{
+						"type":        "integer",
+						"minimum":     0,
+						"description": "Target time budget in minutes (for action='set'; 0 clears the budget)",
+					},
+				},
+				"additionalProperties": false,
+			},
+		})
+		s.toolHandlers["t3_budget"] = s.handleBudget
+	}
 	if s.reports != nil {
 		s.toolDefs = append(s.toolDefs, toolDefinition{
 			Name:        "t3_report",

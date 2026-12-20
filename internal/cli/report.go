@@ -65,10 +65,20 @@ func newReportCmd(rt *appRuntime) *cobra.Command {
 				return err
 			}
 
-			if asJSON {
-				return writeReportJSON(cmd.OutOrStdout(), report)
+			var budgetSum *service.BudgetSummary
+			if strings.TrimSpace(projectKey) != "" || cycleID != nil {
+				if bs, err := svcs.budget.Summary(cmd.Context(), service.BudgetScopeInput{
+					ProjectKey: projectKey,
+					CycleID:    cycleID,
+				}, rt.location); err == nil {
+					budgetSum = &bs
+				}
 			}
-			return writeReportTable(cmd.OutOrStdout(), report)
+
+			if asJSON {
+				return writeReportJSON(cmd.OutOrStdout(), report, budgetSum)
+			}
+			return writeReportTable(cmd.OutOrStdout(), report, budgetSum)
 		},
 	}
 
@@ -119,9 +129,10 @@ type jsonReportPayload struct {
 	ByProject      []jsonProjectReportItem `json:"by_project"`
 	ByTask         []jsonTaskReportItem    `json:"by_task"`
 	CompletedTasks []jsonCompletedTaskItem `json:"completed_tasks"`
+	Budget         *jsonBudgetSummary      `json:"budget,omitempty"`
 }
 
-func writeReportJSON(w interface{ Write([]byte) (int, error) }, report service.Report) error {
+func writeReportJSON(w interface{ Write([]byte) (int, error) }, report service.Report, budget *service.BudgetSummary) error {
 	loc := report.Location
 	if loc == nil {
 		loc = time.Local
@@ -176,12 +187,17 @@ func writeReportJSON(w interface{ Write([]byte) (int, error) }, report service.R
 		})
 	}
 
+	if budget != nil {
+		bs := toJSONBudgetSummary(*budget)
+		payload.Budget = &bs
+	}
+
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(payload)
 }
 
-func writeReportTable(w interface{ Write([]byte) (int, error) }, report service.Report) error {
+func writeReportTable(w interface{ Write([]byte) (int, error) }, report service.Report, budget *service.BudgetSummary) error {
 	loc := report.Location
 	if loc == nil {
 		loc = time.Local
@@ -200,6 +216,24 @@ func writeReportTable(w interface{ Write([]byte) (int, error) }, report service.
 		len(report.CompletedTasks),
 	); err != nil {
 		return err
+	}
+
+	if budget != nil && (budget.HasTarget || budget.EstimatedMinutes > 0) {
+		targetLabel := "-"
+		if budget.HasTarget {
+			targetLabel = fmt.Sprintf("%s (%.1f%%)", FormatEstimate(budget.TargetMinutes), budget.PercentUsed)
+			if budget.OverBudget {
+				targetLabel += " [over]"
+			}
+		}
+		_, _ = fmt.Fprintf(
+			w,
+			"Budget (%s): target %s  |  est %s  |  tracked %s\n",
+			budget.ScopeLabel,
+			targetLabel,
+			FormatEstimate(budget.EstimatedMinutes),
+			FormatDurationHMS(budget.Tracked),
+		)
 	}
 
 	if len(report.ByProject) == 0 && len(report.ByTask) == 0 {
