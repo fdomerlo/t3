@@ -546,6 +546,9 @@ func (m Model) renderTable(w int) string {
 	if layout.showEst {
 		headerParts = append(headerParts, padRight("EST", layout.estWidth))
 	}
+	if layout.showCycle {
+		headerParts = append(headerParts, padRight("CICLO", layout.cycleWidth))
+	}
 	if layout.showDue {
 		headerParts = append(headerParts, padRight("VENCE", layout.dueWidth))
 	}
@@ -696,6 +699,14 @@ func (m Model) renderTable(w int) string {
 				estStyle = m.styles.Muted
 			}
 			cells = append(cells, estStyle.Render(padRight(formatEstimate(t.EstimateMinutes), layout.estWidth)))
+		}
+		if layout.showCycle {
+			cycleStyle := baseStyle
+			if !isSelected && !isActive {
+				cycleStyle = m.styles.Muted
+			}
+			cycleLabel := truncateText(m.cycleColumnLabel(t.CycleID), layout.cycleWidth)
+			cells = append(cells, cycleStyle.Render(padRight(cycleLabel, layout.cycleWidth)))
 		}
 		if layout.showDue {
 			dueLabel := "-"

@@ -3479,3 +3479,134 @@ func TestTUIStartupCycleFilterDefault(t *testing.T) {
 		t.Fatalf("expected Sin ciclo activo in context bar, got %q", line)
 	}
 }
+
+func TestTUITableCycleColumnConditional(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+
+	prevCycle, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{
+		Name:      "LongCycleName",
+		StartDate: start.AddDate(0, 0, -14),
+		EndDate:   start.AddDate(0, 0, -1),
+	})
+	if err != nil {
+		t.Fatalf("create previous cycle: %v", err)
+	}
+	if _, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{
+		Name:      "Sprint26",
+		StartDate: start,
+		EndDate:   start.AddDate(0, 0, 14),
+		Active:    true,
+	}); err != nil {
+		t.Fatalf("create active cycle: %v", err)
+	}
+
+	due := start.AddDate(0, 0, 1)
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey:      "INBOX",
+		Title:           "Current",
+		Status:          domain.StatusTodo,
+		EstimateMinutes: 30,
+		DueDate:         &due,
+	}); err != nil {
+		t.Fatalf("create current task: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey:      "INBOX",
+		Title:           "Carry",
+		Status:          domain.StatusTodo,
+		EstimateMinutes: 45,
+		CycleID:         &prevCycle.ID,
+		DueDate:         &due,
+	}); err != nil {
+		t.Fatalf("create carried task: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey:      "INBOX",
+		Title:           "Loose",
+		Status:          domain.StatusTodo,
+		EstimateMinutes: 20,
+		NoCycle:         true,
+		DueDate:         &due,
+	}); err != nil {
+		t.Fatalf("create no-cycle task: %v", err)
+	}
+
+	m := runModelCmd(t, env.model, env.model.RefreshCmd())
+	if !m.FilterActiveCycle() || len(m.FilteredTasks()) != 1 {
+		t.Fatalf("expected startup active-cycle filter with one task, got active=%v tasks=%+v", m.FilterActiveCycle(), m.FilteredTasks())
+	}
+	if layout := m.computeTableLayout(140); layout.showCycle {
+		t.Fatal("expected cycle column hidden while active-cycle filter is ON")
+	}
+	if header := strings.Split(ansi.Strip(m.renderTable(140)), "\n")[0]; strings.Contains(header, "CICLO") {
+		t.Fatalf("expected no CICLO header with active-cycle filter ON, got %q", header)
+	}
+
+	// Turning the filter OFF enables the mixed-cycle view.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'c')
+	if m.FilterActiveCycle() || len(m.FilteredTasks()) != 3 {
+		t.Fatalf("expected all 3 tasks with cycle filter OFF, got active=%v tasks=%+v", m.FilterActiveCycle(), m.FilteredTasks())
+	}
+	if layout := m.computeTableLayout(109); layout.showCycle {
+		t.Fatal("expected cycle column hidden below 110 columns")
+	}
+	layout := m.computeTableLayout(110)
+	if !layout.showCycle || layout.cycleWidth != 10 {
+		t.Fatalf("expected cycle column visible at 110 columns, got %+v", layout)
+	}
+
+	rendered := ansi.Strip(m.renderTable(110))
+	lines := strings.Split(rendered, "\n")
+	header := lines[0]
+	titleIdx := strings.Index(header, "TÍTULO")
+	cycleIdx := strings.Index(header, "CICLO")
+	dueIdx := strings.Index(header, "VENCE")
+	estIdx := strings.Index(header[titleIdx:], "EST") + titleIdx
+	if titleIdx < 0 || estIdx < titleIdx || cycleIdx < estIdx || dueIdx < cycleIdx {
+		t.Fatalf("expected header order TÍTULO → EST → CICLO → VENCE, got %q", header)
+	}
+	for _, line := range lines {
+		if lw := lipgloss.Width(line); lw > 110 {
+			t.Fatalf("line exceeded width 110 (got %d): %q", lw, line)
+		}
+	}
+
+	// Columns before CICLO: marker, code, status, priority, title, estimate.
+	wantCycle := map[string]string{
+		"Current": "Sprint26",
+		"Carry":   "LongCycle…",
+		"Loose":   "-",
+	}
+	for _, line := range lines[1:] {
+		fields := strings.Fields(line)
+		for i, field := range fields {
+			want, ok := wantCycle[field]
+			if !ok {
+				continue
+			}
+			if i+2 >= len(fields) {
+				t.Fatalf("row %q missing cycle column: %q", field, line)
+			}
+			if got := fields[i+2]; got != want {
+				t.Fatalf("row %q cycle cell = %q, want %q (line %q)", field, got, want, line)
+			}
+			delete(wantCycle, field)
+		}
+	}
+	if len(wantCycle) != 0 {
+		t.Fatalf("missing rendered rows for %v in:\n%s", wantCycle, rendered)
+	}
+
+	// Narrower widths never show the cycle column, even with filter OFF.
+	narrow := ansi.Strip(m.renderTable(80))
+	if strings.Contains(strings.Split(narrow, "\n")[0], "CICLO") {
+		t.Fatalf("expected no cycle column at 80 columns, got:\n%s", narrow)
+	}
+	for _, line := range strings.Split(narrow, "\n") {
+		if lw := lipgloss.Width(line); lw > 80 {
+			t.Fatalf("narrow line exceeded width 80 (got %d): %q", lw, line)
+		}
+	}
+}

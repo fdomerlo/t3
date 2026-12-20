@@ -1022,6 +1022,7 @@ type tableLayout struct {
 	width         int
 	showPrio      bool
 	showEst       bool
+	showCycle     bool
 	showDue       bool
 	showTime      bool
 	compactStatus bool
@@ -1031,6 +1032,7 @@ type tableLayout struct {
 	prioWidth     int
 	titleWidth    int
 	estWidth      int
+	cycleWidth    int
 	dueWidth      int
 	timeWidth     int
 }
@@ -1038,6 +1040,10 @@ type tableLayout struct {
 func (m Model) computeTableLayout(w int) tableLayout {
 	showPrio := w >= 68
 	showEst := w >= 80
+	// Cycle is only informative when the active-cycle filter is OFF (mixed
+	// cycles or tasks without a cycle). Keeping it hidden by default avoids a
+	// constant, redundant column and preserves title width on narrow terminals.
+	showCycle := !m.filterActiveCycle && w >= 110
 	showDue := w >= 96
 	showTime := w >= 48
 	compactStatus := w < 56
@@ -1066,10 +1072,11 @@ func (m Model) computeTableLayout(w int) tableLayout {
 		markerWidth = 3
 	}
 	const (
-		prioWidth = 6
-		estWidth  = 5
-		dueWidth  = 10
-		timeWidth = 8
+		prioWidth  = 6
+		estWidth   = 5
+		cycleWidth = 10
+		dueWidth   = 10
+		timeWidth  = 8
 	)
 
 	colCount := 4 // marker, code, status, title
@@ -1081,6 +1088,10 @@ func (m Model) computeTableLayout(w int) tableLayout {
 	if showEst {
 		colCount++
 		fixed += estWidth
+	}
+	if showCycle {
+		colCount++
+		fixed += cycleWidth
 	}
 	if showDue {
 		colCount++
@@ -1100,6 +1111,7 @@ func (m Model) computeTableLayout(w int) tableLayout {
 		width:         w,
 		showPrio:      showPrio,
 		showEst:       showEst,
+		showCycle:     showCycle,
 		showDue:       showDue,
 		showTime:      showTime,
 		compactStatus: compactStatus,
@@ -1109,6 +1121,7 @@ func (m Model) computeTableLayout(w int) tableLayout {
 		prioWidth:     prioWidth,
 		titleWidth:    titleWidth,
 		estWidth:      estWidth,
+		cycleWidth:    cycleWidth,
 		dueWidth:      dueWidth,
 		timeWidth:     timeWidth,
 	}
@@ -1411,6 +1424,20 @@ func (m Model) cycleName(cycleID *int64) string {
 		}
 	}
 	return fmt.Sprintf("Ciclo #%d", *cycleID)
+}
+
+// cycleColumnLabel returns the compact cycle label used by the main task
+// table. It intentionally omits the lifecycle suffix used in the detail pane.
+func (m Model) cycleColumnLabel(cycleID *int64) string {
+	if cycleID == nil {
+		return "-"
+	}
+	for _, c := range m.cycles {
+		if c.ID == *cycleID {
+			return c.Name
+		}
+	}
+	return fmt.Sprintf("#%d", *cycleID)
 }
 
 func (m Model) cycleCycleSelection(cur *int64, step int) *int64 {
