@@ -133,6 +133,15 @@ func (m Model) updateProjectMenuMode(msg tea.KeyMsg) (Model, tea.Cmd) {
 		if total > 0 {
 			return m.execProjectMenuSelection(items[0])
 		}
+	case "r", "R":
+		if total > 0 {
+			if items[cursor].All {
+				m.setFeedback("Elegí un proyecto para renombrar", true)
+				m.syncWidgets()
+				return m, nil
+			}
+			return m.startRenameProjectForm(items[cursor])
+		}
 	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		// Digit 1 selects the first project (item 0 is ALL).
 		idx := int(msg.String()[0]-'1') + 1
@@ -212,8 +221,71 @@ func (m Model) renderProjectMenu(innerW int) string {
 		}
 	}
 
-	hint := "↑↓/j/k mover · 1-9 proyecto · 0/a todos · Enter aplicar · Esc cancelar"
+	hint := "↑↓/j/k mover · 1-9 proyecto · r renombrar · 0/a todos · Enter aplicar · Esc cancelar"
 	lines = append(lines, m.styles.ModalHint.Render(truncateText(hint, innerW)))
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) startRenameProjectForm(item projectMenuItem) (Model, tea.Cmd) {
+	m.mode = modeRenameProject
+	m.renameProjectKey = item.Key
+	m.projectNameInput.SetValue(item.Name)
+	m.projectNameInput.CursorEnd()
+	m.projectNameInput.Focus()
+	m.syncWidgets()
+	return m, nil
+}
+
+func (m Model) updateRenameProjectMode(msg tea.KeyMsg) (Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeProjectMenu
+		m.projectNameInput.Blur()
+		m.renameProjectKey = ""
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyEnter:
+		name := strings.TrimSpace(m.projectNameInput.Value())
+		if name == "" {
+			m.setFeedback("El nombre del proyecto no puede estar vacío", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		key := m.renameProjectKey
+		m.mode = modeNormal
+		m.projectNameInput.Blur()
+		m.renameProjectKey = ""
+		m.syncWidgets()
+		return m, m.renameProjectCmd(key, name)
+	}
+	var cmd tea.Cmd
+	m.projectNameInput, cmd = m.projectNameInput.Update(msg)
+	return m, cmd
+}
+
+func (m Model) renameProjectCmd(key, name string) tea.Cmd {
+	return func() tea.Msg {
+		if m.projectSvc == nil {
+			return dataLoadedMsg{err: fmt.Errorf("project service not configured")}
+		}
+		project, err := m.projectSvc.Update(m.ctx, key, name)
+		if err != nil {
+			return dataLoadedMsg{err: err}
+		}
+		return m.loadDataCmd(0, fmt.Sprintf("Proyecto renombrado: %s (%s)", project.Key, project.Name))()
+	}
+}
+
+func (m Model) renderRenameProjectForm(innerW int) string {
+	title := "Renombrar proyecto"
+	if m.renameProjectKey != "" {
+		title = fmt.Sprintf("Renombrar proyecto · %s", m.renameProjectKey)
+	}
+	lines := []string{
+		m.styles.ModalTitle.Render(truncateText(title, innerW)),
+		truncateText(fmt.Sprintf("▶ %-7s %s", "Nombre", m.projectNameInput.View()), innerW),
+		m.styles.ModalHint.Render(truncateText("Enter guardar · Esc cancelar", innerW)),
+	}
 	return strings.Join(lines, "\n")
 }
 

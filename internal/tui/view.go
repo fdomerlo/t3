@@ -41,6 +41,9 @@ func (m Model) renderTopChrome(w int) []string {
 	if m.mode == modeDeleteProject {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderDeleteProjectModal(maxInt(w-6, 16))))
 	}
+	if m.mode == modeRenameProject {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderRenameProjectForm(maxInt(w-6, 16))))
+	}
 	if m.mode == modePalette {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderPalette(maxInt(w-6, 16))))
 	}
@@ -244,7 +247,7 @@ func (m Model) buildHeader(w int) (string, []headerHit) {
 				label = tab.short
 			}
 			var rendered string
-			if !overlayOpen && m.mode != modeSyncMenu && m.mode != modeSyncInit && m.mode != modeProjectMenu && m.filterMode == tab.mode {
+			if !overlayOpen && m.mode != modeSyncMenu && m.mode != modeSyncInit && m.mode != modeProjectMenu && m.mode != modeRenameProject && m.filterMode == tab.mode {
 				rendered = m.styles.TabActive.Render(label)
 			} else {
 				rendered = m.styles.TabInactive.Render(label)

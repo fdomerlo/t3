@@ -193,7 +193,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `pgdn` / `J`, `pgup` / `K` | Bajar / subir página |
 | `1`, `2`, `3` | Cambiar de vista (`Activas`, `Todas`, `Backlog`) |
 | `Tab` | Rotar entre vistas |
-| `P` | Abrir selector de proyectos (`ALL` + proyectos con conteo de tareas; `j`/`k`, `1`-`9`, `a` para todos, `Enter` aplicar) |
+| `P` | Abrir selector de proyectos (`ALL` + proyectos con conteo de tareas; `j`/`k`, `1`-`9`, `a` para todos, `r` renombrar, `Enter` aplicar) |
 | `c` | Activar/desactivar filtro por ciclo activo |
 | `f` | Rotar filtro de fechas (`Todas` → `Hoy` → `Próximas` → `Vencidas`) |
 | `L` | Rotar filtro por label |

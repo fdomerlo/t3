@@ -983,6 +983,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateNewProjectMode(msg)
 		case modeDeleteProject:
 			return m.updateDeleteProjectMode(msg)
+		case modeRenameProject:
+			return m.updateRenameProjectMode(msg)
 		case modePalette:
 			return m.updatePaletteMode(msg)
 		case modeSaveView:

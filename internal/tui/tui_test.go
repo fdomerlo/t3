@@ -2557,6 +2557,117 @@ func TestTUIProjectMenuQuickSelect(t *testing.T) {
 	}
 }
 
+func TestTUIProjectRenameFromProjectMenu(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+
+	if _, err := env.projectSvc.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create OPS: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = runModelCmd(t, next.(Model), next.(Model).RefreshCmd())
+
+	// 'r' on ALL does not open the rename modal.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'r')
+	if m.mode != modeProjectMenu || !strings.Contains(m.feedback, "Elegí un proyecto para renombrar") {
+		t.Fatalf("expected rename hint feedback on ALL, got mode=%v feedback=%q", m.mode, m.feedback)
+	}
+
+	// Select OPS (items: ALL, INBOX, OPS) and open the selector again.
+	m, _ = sendKey(t, m, tea.KeyRunes, '2')
+	if m.selectedProjectKey != "OPS" {
+		t.Fatalf("expected OPS selected, got %q", m.selectedProjectKey)
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	if m.projectMenuCursor != 2 {
+		t.Fatalf("expected cursor on OPS, got %d", m.projectMenuCursor)
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'r')
+	if m.mode != modeRenameProject || m.renameProjectKey != "OPS" {
+		t.Fatalf("expected rename modal for OPS, got mode=%v key=%q", m.mode, m.renameProjectKey)
+	}
+	if m.projectNameInput.Value() != "Operations" {
+		t.Fatalf("expected rename input prefilled with Operations, got %q", m.projectNameInput.Value())
+	}
+
+	// The rename modal fits standard and compact windows.
+	for _, size := range []struct{ w, h int }{{80, 24}, {50, 18}} {
+		nxt, _ := m.Update(tea.WindowSizeMsg{Width: size.w, Height: size.h})
+		m = nxt.(Model)
+		view := ansi.Strip(m.View())
+		if !strings.Contains(view, "Renombrar proyecto · OPS") || !strings.Contains(view, "Operations") {
+			t.Fatalf("%dx%d: rename modal not visible in view: %q", size.w, size.h, view)
+		}
+		lines := strings.Split(view, "\n")
+		if len(lines) > size.h {
+			t.Fatalf("%dx%d: view has %d lines, exceeds height", size.w, size.h, len(lines))
+		}
+		for i, line := range lines {
+			if lw := lipgloss.Width(line); lw > size.w {
+				t.Fatalf("%dx%d: line %d is %d cols wide: %q", size.w, size.h, i, lw, line)
+			}
+		}
+	}
+
+	// Esc cancels and returns to the selector with the cursor preserved.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.mode != modeProjectMenu || m.projectMenuCursor != 2 {
+		t.Fatalf("expected Esc to return to project menu on OPS, got mode=%v cursor=%d", m.mode, m.projectMenuCursor)
+	}
+
+	// Reopen rename, clear the name, and validate empty input.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'r')
+	for i := 0; i < len("Operations"); i++ {
+		m, _ = sendKey(t, m, tea.KeyBackspace)
+	}
+	if m.projectNameInput.Value() != "" {
+		t.Fatalf("expected empty rename input, got %q", m.projectNameInput.Value())
+	}
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeRenameProject || !strings.Contains(m.feedback, "El nombre del proyecto no puede estar vacío") {
+		t.Fatalf("expected empty-name validation error, got mode=%v feedback=%q", m.mode, m.feedback)
+	}
+
+	// Type the new name and commit.
+	m, _ = sendKey(t, m, tea.KeyRunes, []rune("Plataforma")...)
+	if m.projectNameInput.Value() != "Plataforma" {
+		t.Fatalf("expected typed rename input Plataforma, got %q", m.projectNameInput.Value())
+	}
+	m, cmd := sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	if m.mode != modeNormal {
+		t.Fatalf("expected modeNormal after rename, got %v", m.mode)
+	}
+	if m.selectedProjectKey != "OPS" {
+		t.Fatalf("expected OPS filter preserved after rename, got %q", m.selectedProjectKey)
+	}
+	project, err := env.projectSvc.GetByKey(ctx, "OPS")
+	if err != nil {
+		t.Fatalf("get renamed project: %v", err)
+	}
+	if project.Name != "Plataforma" {
+		t.Fatalf("expected project renamed to Plataforma, got %q", project.Name)
+	}
+	if !strings.Contains(m.feedback, "Proyecto renombrado: OPS (Plataforma)") {
+		t.Fatalf("unexpected rename feedback: %q", m.feedback)
+	}
+
+	// The selector reflects the new name and still starts on the selected project.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	if m.projectMenuCursor != 2 {
+		t.Fatalf("expected cursor on OPS after reopen, got %d", m.projectMenuCursor)
+	}
+	rendered := ansi.Strip(m.renderProjectMenu(60))
+	if !strings.Contains(rendered, "Plataforma") || strings.Contains(rendered, "Operations") {
+		t.Fatalf("expected renamed project in selector render, got:\n%s", rendered)
+	}
+}
+
 func TestTUIDailyReviewMouseSelectionAndBatchActions(t *testing.T) {
 	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
 	env := setupTestTUI(t, now)
