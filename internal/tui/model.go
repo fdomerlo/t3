@@ -218,10 +218,14 @@ type Model struct {
 	filterMode         FilterMode
 	selectedProjectKey string
 	filterActiveCycle  bool
-	dueFilter          domain.DueFilter
-	labelFilter        string
-	searchQuery        string
-	mode               InputMode
+	// startupDefaultsApplied ensures context defaults (such as filtering by the
+	// active cycle) are only chosen on the first successful data load and never
+	// override later user toggles or saved views.
+	startupDefaultsApplied bool
+	dueFilter              domain.DueFilter
+	labelFilter            string
+	searchQuery            string
+	mode                   InputMode
 
 	detailOpen            bool
 	detailFocused         bool

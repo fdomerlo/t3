@@ -94,12 +94,13 @@ release: vet test tag
 	@echo "Release $(RELEASE_TAG) ready."
 	@echo "To publish to GitHub: git push origin main --tags"
 	@echo "The Release workflow will run tests, build the assets, and create the GitHub release."
-	@echo "Manual fallback: make gh-release"
+	@echo "Manual fallback: GH_TOKEN=<token> make gh-release"
 
 gh-release:
 	@command -v gh >/dev/null 2>&1 || { echo "Error: gh CLI is required." >&2; exit 1; }
 	@test -d "$(DIST_DIR)" || { echo "Error: $(DIST_DIR)/ not found. Run 'make dist' first." >&2; exit 1; }
-	gh release create "$(LATEST_TAG)" $(DIST_DIR)/* --title "$(BINARY_NAME) $(LATEST_TAG)" --generate-notes
+	@test -n "$$GH_TOKEN" || { echo "Error: define GH_TOKEN solo para este comando: GH_TOKEN=<token> make gh-release" >&2; exit 1; }
+	GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 gh release create "$(LATEST_TAG)" $(DIST_DIR)/* --title "$(BINARY_NAME) $(LATEST_TAG)" --generate-notes
 
 demo:
 	@command -v vhs >/dev/null 2>&1 || { echo "Error: vhs CLI is required." >&2; exit 1; }

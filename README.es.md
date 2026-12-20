@@ -123,6 +123,8 @@ t3 cycle list   # verifica el estado: upcoming | active | closed
 
 `t3 cycle close 1 --next 2` mueve automáticamente las tareas en `backlog`, `todo` e `in_progress` al ciclo 2 y deja intactas las `done`/`canceled`. Solo puede haber un ciclo `active` a la vez. Las tareas nuevas en `INBOX` sin fecha límite ni estado explícito nacen en `backlog` (sin ensuciar el sprint activo); si especificás fecha (`due:hoy`), `#todo`/`-s todo` u otro proyecto (`@OPS`/`-p OPS`), entran en `todo` y se asocian al ciclo activo. Asignar una tarea `backlog` a un ciclo la promueve a `todo`.
 
+Al iniciar, la TUI usa el proyecto `ALL` y activa el filtro de ciclo activo **ON** si existe un ciclo activo (si no existe queda **OFF** y la barra de contexto muestra `Sin ciclo activo`). Así el sprint actual es el foco inicial manteniendo la vista `Activas` (`todo` + `in_progress`); pulsa `c` para volver a mostrar todos los ciclos.
+
 ### Cronómetro, reportes y resumen diario
 
 ```bash
@@ -194,7 +196,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `1`, `2`, `3` | Cambiar de vista (`Activas`, `Todas`, `Backlog`) |
 | `Tab` | Rotar entre vistas |
 | `P` | Abrir selector de proyectos (`ALL` + proyectos con conteo de tareas; `j`/`k`, `1`-`9`, `a` para todos, `r` renombrar, `Enter` aplicar) |
-| `c` | Activar/desactivar filtro por ciclo activo |
+| `c` | Activar/desactivar filtro por ciclo activo (ON por defecto al iniciar si hay un ciclo activo) |
 | `f` | Rotar filtro de fechas (`Todas` → `Hoy` → `Próximas` → `Vencidas`) |
 | `L` | Rotar filtro por label |
 | `Ctrl+K` | Abrir paleta de comandos (acciones, reportes, exportar/importar y vistas guardadas) |

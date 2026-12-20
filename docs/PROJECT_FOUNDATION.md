@@ -140,4 +140,4 @@ tui-task-traker/
 - `make dist` genera el paquete distribuible y `checksums.txt` en `./dist/`.
 - `make release BUMP=patch|minor|major` valida, crea el tag SemVer y compila los assets.
 - Pushear un tag `v*` dispara el workflow **Release**, que corre tests, compila y publica la GitHub Release.
-- `make gh-release` queda como fallback manual.
+- `make gh-release` queda como fallback manual (`GH_TOKEN=<token> make gh-release`, sin guardar el token en la configuración de `gh`).

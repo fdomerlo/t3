@@ -510,6 +510,16 @@ func TestTUIProjectCycleContextAndDetailCRUD(t *testing.T) {
 	if !strings.Contains(view, "Proyecto: ALL") || !strings.Contains(view, "Ciclo: Sprint 1") {
 		t.Fatalf("expected project ALL and active cycle in header context, got:\n%s", view)
 	}
+	// Startup defaults to ALL projects + active-cycle filter ON, so only INBOX-1 is visible.
+	if !m.FilterActiveCycle() || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "INBOX-1" {
+		t.Fatalf("expected startup active cycle filter showing INBOX-1, got active=%v tasks=%+v", m.FilterActiveCycle(), m.FilteredTasks())
+	}
+
+	// Turning the cycle filter OFF shows both active tasks.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'c')
+	if m.FilterActiveCycle() || len(m.FilteredTasks()) != 2 {
+		t.Fatalf("expected active cycle filter OFF showing 2 tasks, got active=%v tasks=%+v", m.FilterActiveCycle(), m.FilteredTasks())
+	}
 
 	// 'P' opens the project selector: 1 -> INBOX, 2 -> OPS, 'a' -> ALL.
 	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
@@ -528,7 +538,7 @@ func TestTUIProjectCycleContextAndDetailCRUD(t *testing.T) {
 		t.Fatalf("expected ALL project filter, got key=%q len=%d", m.SelectedProjectKey(), len(m.FilteredTasks()))
 	}
 
-	// 'c' toggles active cycle filter -> shows only INBOX-1.
+	// 'c' toggles active cycle filter back ON -> shows only INBOX-1.
 	m, _ = sendKey(t, m, tea.KeyRunes, 'c')
 	if !m.FilterActiveCycle() || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "INBOX-1" {
 		t.Fatalf("expected active cycle filter showing INBOX-1, got active=%v tasks=%+v", m.FilterActiveCycle(), m.FilteredTasks())
@@ -1628,6 +1638,13 @@ func TestTUIMultiselectAndBatchActions(t *testing.T) {
 		t.Fatalf("create INBOX-3: %v", err)
 	}
 	m = runModelCmd(t, m, m.RefreshCmd())
+
+	// The task fixtures live outside the active cycle; turn the startup cycle
+	// filter OFF so all three tasks are visible for batch operations.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'c')
+	if m.FilterActiveCycle() || len(m.FilteredTasks()) != 3 {
+		t.Fatalf("expected active cycle filter OFF showing 3 tasks, got active=%v tasks=%+v", m.FilterActiveCycle(), m.FilteredTasks())
+	}
 
 	// Toggle selection with 'v' on INBOX-1 and INBOX-2.
 	m, _ = sendKey(t, m, tea.KeyRunes, 'v')
@@ -3387,5 +3404,78 @@ func TestTUIBitacoraCRUDAndTabCycle(t *testing.T) {
 	m = runModelCmd(t, m, cmd)
 	if len(m.detailNotes) != 0 {
 		t.Fatalf("expected 0 notes remaining after delete, got %d", len(m.detailNotes))
+	}
+}
+
+func TestTUIStartupCycleFilterDefault(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+	if _, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{
+		Name:      "Sprint 1",
+		StartDate: start,
+		EndDate:   start.AddDate(0, 0, 14),
+		Active:    true,
+	}); err != nil {
+		t.Fatalf("create active cycle: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey: "INBOX",
+		Title:      "In active cycle",
+		Status:     domain.StatusTodo,
+	}); err != nil {
+		t.Fatalf("create in-cycle task: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey: "INBOX",
+		Title:      "Outside cycle",
+		Status:     domain.StatusTodo,
+		NoCycle:    true,
+	}); err != nil {
+		t.Fatalf("create no-cycle task: %v", err)
+	}
+
+	m := runModelCmd(t, env.model, env.model.RefreshCmd())
+	if m.FilterMode() != FilterActive {
+		t.Fatalf("expected FilterActive default, got %v", m.FilterMode())
+	}
+	if !m.FilterActiveCycle() {
+		t.Fatal("expected active cycle filter ON at startup when an active cycle exists")
+	}
+	if m.SelectedProjectKey() != "" {
+		t.Fatalf("expected ALL projects at startup, got %q", m.SelectedProjectKey())
+	}
+	if len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "INBOX-1" {
+		t.Fatalf("expected only the task in the active cycle, got %+v", m.FilteredTasks())
+	}
+	if line := ansi.Strip(m.renderContextBar(110)); !strings.Contains(line, "Ciclo: Sprint 1 [ON]") {
+		t.Fatalf("expected active cycle marker in context bar, got %q", line)
+	}
+
+	// Explicitly turning the filter OFF must survive subsequent refreshes.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'c')
+	m = runModelCmd(t, m, m.RefreshCmd())
+	if m.FilterActiveCycle() || len(m.FilteredTasks()) != 2 {
+		t.Fatalf("expected filter to stay OFF after refresh with 2 tasks, got active=%v tasks=%+v", m.FilterActiveCycle(), m.FilteredTasks())
+	}
+
+	// Without an active cycle, startup keeps the cycle filter OFF and shows the empty state label.
+	envNoCycle := setupTestTUI(t, start)
+	if _, err := envNoCycle.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		ProjectKey: "INBOX",
+		Title:      "Loose task",
+		Status:     domain.StatusTodo,
+	}); err != nil {
+		t.Fatalf("create no-cycle task: %v", err)
+	}
+	mNoCycle := runModelCmd(t, envNoCycle.model, envNoCycle.model.RefreshCmd())
+	if mNoCycle.FilterActiveCycle() {
+		t.Fatal("expected active cycle filter OFF when there is no active cycle")
+	}
+	if len(mNoCycle.FilteredTasks()) != 1 || mNoCycle.FilteredTasks()[0].Code != "INBOX-1" {
+		t.Fatalf("expected active tasks visible without an active cycle, got %+v", mNoCycle.FilteredTasks())
+	}
+	if line := ansi.Strip(mNoCycle.renderContextBar(110)); !strings.Contains(line, "Ciclo: Sin ciclo activo") {
+		t.Fatalf("expected Sin ciclo activo in context bar, got %q", line)
 	}
 }

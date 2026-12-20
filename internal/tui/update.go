@@ -869,6 +869,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.selectedProjectKey = ""
 			}
 		}
+		if !m.startupDefaultsApplied {
+			m.startupDefaultsApplied = true
+			m.filterActiveCycle = m.activeCycle != nil
+		}
 		if m.filterActiveCycle && m.activeCycle == nil {
 			m.filterActiveCycle = false
 		}

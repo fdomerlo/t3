@@ -123,6 +123,8 @@ t3 cycle list   # verify status: upcoming | active | closed
 
 `t3 cycle close 1 --next 2` moves `backlog`, `todo`, and `in_progress` tasks to cycle 2 while leaving `done`/`canceled` tasks untouched. Only one cycle can be `active` at a time. New tasks created in `INBOX` without a due date or explicit status start in `backlog` (outside the active cycle) so quick captures don't clutter your sprint; tasks with a due date (`due:today`), explicit `#todo`/`-s todo`, or a specific project (`@OPS`/`-p OPS`) enter `todo` and join the active cycle automatically. Assigning a `backlog` task to a cycle promotes it to `todo`.
 
+At startup, the TUI defaults to project `ALL` with the active cycle filter **ON** whenever an active cycle exists (otherwise the filter stays **OFF** and the context bar shows `Sin ciclo activo`). This keeps the current sprint as the initial focus while preserving `Activas` (`todo` + `in_progress`); press `c` to toggle all cycles back in.
+
 ### Time Tracking, Reports & Daily Review
 
 ```bash
@@ -194,7 +196,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `1`, `2`, `3` | Switch view (`Activas`, `Todas`, `Backlog`) |
 | `Tab` | Cycle through views |
 | `P` | Open project selector (`ALL` + projects with task counts; `j`/`k`, `1`-`9`, `a` for all, `r` rename, `Enter` apply) |
-| `c` | Toggle active cycle filter |
+| `c` | Toggle active cycle filter (ON by default at startup when a cycle is active) |
 | `f` | Cycle due filter (`Todas` → `Hoy` → `Próximas` → `Vencidas`) |
 | `L` | Cycle label filter |
 | `Ctrl+K` | Open the command palette (actions, reports, export/import, and saved views) |
