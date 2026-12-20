@@ -1009,6 +1009,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateSyncMenuMode(msg)
 		case modeSyncInit:
 			return m.updateSyncInitMode(msg)
+		case modeProjectMenu:
+			return m.updateProjectMenuMode(msg)
 		default:
 			if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
 				return m.updateDetailBrowseMode(msg)
@@ -2474,10 +2476,8 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.openDetail(task)
 
-	case key.Matches(msg, m.keys.CycleProject):
-		m.markUserNav()
-		m.cycleProjectFilter()
-		return m, m.syncSplitPreviewAfterMove()
+	case key.Matches(msg, m.keys.ProjectMenu):
+		return m.openProjectMenu()
 
 	case key.Matches(msg, m.keys.FilterCycle):
 		m.markUserNav()
@@ -2828,10 +2828,6 @@ func (m *Model) toggleOverdueFilter() {
 	}
 	m.applyFilter(0)
 	m.syncWidgets()
-}
-
-func (m *Model) cycleProjectFilter() {
-	m.cycleProjectFilterStep(1)
 }
 
 func (m *Model) cycleProjectFilterStep(step int) {

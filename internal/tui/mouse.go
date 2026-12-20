@@ -11,7 +11,7 @@ import (
 const doubleClickWindow = 400 * time.Millisecond
 
 func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if m.mode != modeNormal && m.mode != modeIdlePrompt && m.mode != modeSyncMenu {
+	if m.mode != modeNormal && m.mode != modeIdlePrompt && m.mode != modeSyncMenu && m.mode != modeProjectMenu {
 		return m, nil
 	}
 	if m.mode == modeIdlePrompt {
@@ -32,6 +32,10 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 	// Header tabs and view buttons click (Y == 0), including from active overlays.
 	if msg.Y == 0 && msg.Button == tea.MouseButtonLeft {
+		if m.mode == modeProjectMenu {
+			m.mode = modeNormal
+			m.syncWidgets()
+		}
 		if hit, ok := m.hitTestHeader(msg.X); ok {
 			switch hit.kind {
 			case headerTargetFilter:
@@ -73,6 +77,9 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.mode == modeSyncMenu {
 		return m.handleSyncMenuMouse(msg)
 	}
+	if m.mode == modeProjectMenu {
+		return m.handleProjectMenuMouse(msg)
+	}
 
 	if m.agendaOpen {
 		return m.handleAgendaMouse(msg)
@@ -99,10 +106,10 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			case contextTargetProject:
 				if msg.Button == tea.MouseButtonRight {
 					m.cycleProjectFilterStep(-1)
-				} else {
-					m.cycleProjectFilterStep(1)
+					return m, m.syncSplitPreviewAfterMove()
 				}
-				return m, m.syncSplitPreviewAfterMove()
+				next, cmd := m.openProjectMenu()
+				return next, cmd
 			case contextTargetCycle:
 				m.toggleCycleFilter()
 				return m, m.syncSplitPreviewAfterMove()
@@ -366,6 +373,21 @@ func (m Model) handleDailyReviewMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleMouseWheel(msg tea.MouseMsg, up bool) (tea.Model, tea.Cmd) {
+	if m.mode == modeProjectMenu {
+		items := m.projectMenuItems()
+		if total := len(items); total > 0 {
+			cursor := m.normalizedProjectMenuCursor(total)
+			if up {
+				if cursor > 0 {
+					cursor--
+				}
+			} else if cursor < total-1 {
+				cursor++
+			}
+			m.projectMenuCursor = cursor
+		}
+		return m, nil
+	}
 	switch {
 	case m.reviewOpen:
 		if up {

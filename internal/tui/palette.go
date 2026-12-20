@@ -20,43 +20,43 @@ type PaletteItem struct {
 }
 
 const (
-	paletteActionNewTask     = "new-task"
-	paletteActionResume      = "resume-timer"
-	paletteActionSearch      = "search"
-	paletteActionDue         = "filter-due"
-	paletteActionLabel       = "filter-label"
-	paletteActionProject     = "filter-project"
-	paletteActionCycle       = "filter-cycle"
-	paletteActionReview       = "daily-review"
-	paletteActionAgenda       = "daily-agenda"
-	paletteActionPlanToday    = "plan-today"
-	paletteActionPlanTomorrow = "plan-tomorrow"
-	paletteActionReports      = "reports"
-	paletteActionExport      = "export-tasks"
-	paletteActionImport      = "import-tasks"
-	paletteActionPomodoro    = "pomodoro"
-	paletteActionGoals       = "focus-goals"
+	paletteActionNewTask       = "new-task"
+	paletteActionResume        = "resume-timer"
+	paletteActionSearch        = "search"
+	paletteActionDue           = "filter-due"
+	paletteActionLabel         = "filter-label"
+	paletteActionProject       = "filter-project"
+	paletteActionCycle         = "filter-cycle"
+	paletteActionReview        = "daily-review"
+	paletteActionAgenda        = "daily-agenda"
+	paletteActionPlanToday     = "plan-today"
+	paletteActionPlanTomorrow  = "plan-tomorrow"
+	paletteActionReports       = "reports"
+	paletteActionExport        = "export-tasks"
+	paletteActionImport        = "import-tasks"
+	paletteActionPomodoro      = "pomodoro"
+	paletteActionGoals         = "focus-goals"
 	paletteActionNewCycle      = "new-cycle"
 	paletteActionNewProject    = "new-project"
 	paletteActionDeleteProject = "delete-project"
 	paletteActionSaveView      = "save-view"
-	paletteActionClearFilter = "clear-filters"
-	paletteActionSyncNow     = "sync-now"
-	paletteActionSyncPull    = "sync-pull"
-	paletteActionSyncPush    = "sync-push"
-	paletteActionSyncStatus  = "sync-status"
-	paletteActionSyncInit    = "sync-init"
-	paletteActionView        = "saved-view"
-	paletteActionGotoTask     = "goto-task"
-	paletteActionGotoProject  = "goto-project"
-	paletteActionBatchStatus  = "batch-status"
-	paletteActionBatchPrio    = "batch-priority"
-	paletteActionBatchCycle   = "batch-cycle"
-	paletteActionBatchLabel   = "batch-label"
-	paletteActionMoveProject  = "move-project"
-	paletteActionBatchDone    = "batch-done"
-	paletteActionBatchDelete  = "batch-delete"
-	paletteActionBatchClear   = "batch-clear"
+	paletteActionClearFilter   = "clear-filters"
+	paletteActionSyncNow       = "sync-now"
+	paletteActionSyncPull      = "sync-pull"
+	paletteActionSyncPush      = "sync-push"
+	paletteActionSyncStatus    = "sync-status"
+	paletteActionSyncInit      = "sync-init"
+	paletteActionView          = "saved-view"
+	paletteActionGotoTask      = "goto-task"
+	paletteActionGotoProject   = "goto-project"
+	paletteActionBatchStatus   = "batch-status"
+	paletteActionBatchPrio     = "batch-priority"
+	paletteActionBatchCycle    = "batch-cycle"
+	paletteActionBatchLabel    = "batch-label"
+	paletteActionMoveProject   = "move-project"
+	paletteActionBatchDone     = "batch-done"
+	paletteActionBatchDelete   = "batch-delete"
+	paletteActionBatchClear    = "batch-clear"
 )
 
 const paletteMaxVisible = 8
@@ -100,7 +100,7 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Buscar", Hint: "/", Action: paletteActionSearch},
 		{Title: "Filtrar por fecha", Hint: "f", Action: paletteActionDue},
 		{Title: "Filtrar por label", Hint: "L", Action: paletteActionLabel},
-		{Title: "Filtrar por proyecto", Hint: "P", Action: paletteActionProject},
+		{Title: "Elegir proyecto", Hint: "P", Action: paletteActionProject},
 		{Title: "Alternar ciclo activo", Hint: "c", Action: paletteActionCycle},
 		{Title: "Resumen diario", Hint: "r", Action: paletteActionReview},
 		{Title: "Agenda diaria (Hoy / Mañana)", Hint: "a", Action: paletteActionAgenda},
@@ -321,9 +321,8 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 	case paletteActionProject:
-		m.cycleProjectFilter()
-		m.syncWidgets()
-		return m, nil
+		m.closePalette()
+		return m.openProjectMenu()
 	case paletteActionCycle:
 		m.toggleActiveCycleFilter()
 		m.syncWidgets()

@@ -99,6 +99,9 @@ func (m Model) renderTopChrome(w int) []string {
 	if m.mode == modeSyncInit {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderSyncInitForm(maxInt(w-6, 16))))
 	}
+	if m.mode == modeProjectMenu {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderProjectMenu(maxInt(w-6, 16))))
+	}
 
 	sections = append(sections, m.styles.Divider.Render(strings.Repeat("─", w)))
 	return sections
@@ -241,7 +244,7 @@ func (m Model) buildHeader(w int) (string, []headerHit) {
 				label = tab.short
 			}
 			var rendered string
-			if !overlayOpen && m.mode != modeSyncMenu && m.mode != modeSyncInit && m.filterMode == tab.mode {
+			if !overlayOpen && m.mode != modeSyncMenu && m.mode != modeSyncInit && m.mode != modeProjectMenu && m.filterMode == tab.mode {
 				rendered = m.styles.TabActive.Render(label)
 			} else {
 				rendered = m.styles.TabInactive.Render(label)
@@ -378,8 +381,8 @@ func (m Model) buildContextBar(w int) (string, []contextHit) {
 	}
 
 	type pillSpec struct {
-		rendered string
-		kind     contextTargetKind
+		rendered  string
+		kind      contextTargetKind
 		clickable bool
 	}
 	pills := []pillSpec{

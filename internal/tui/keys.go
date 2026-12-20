@@ -6,61 +6,61 @@ import (
 )
 
 type KeyMap struct {
-	Up             key.Binding
-	Down           key.Binding
-	Top            key.Binding
-	Bottom         key.Binding
-	PageUp         key.Binding
-	PageDown       key.Binding
-	FocusList      key.Binding
-	FocusDetail    key.Binding
-	FilterActive   key.Binding
-	FilterAll      key.Binding
-	FilterBacklog  key.Binding
-	CycleFilter    key.Binding
-	CycleProject   key.Binding
-	FilterCycle    key.Binding
-	DueFilter      key.Binding
-	LabelFilter    key.Binding
-	Palette        key.Binding
-	ResumeLast     key.Binding
-	IdleContinue   key.Binding
-	IdleTrim       key.Binding
-	Search         key.Binding
-	Clear          key.Binding
-	OpenDetail     key.Binding
-	ToggleTimer    key.Binding
-	TogglePomodoro key.Binding
-	FocusGoals     key.Binding
-	DailyReview    key.Binding
-	Reports        key.Binding
-	Agenda         key.Binding
-	NewTask        key.Binding
-	NewCycle       key.Binding
-	NewProject     key.Binding
-	Sync           key.Binding
-	DeleteTask     key.Binding
-	SelectToggle   key.Binding
-	SelectAll      key.Binding
-	BatchCycle     key.Binding
-	BatchLabel     key.Binding
-	MoveProject    key.Binding
-	CycleStatus    key.Binding
-	CyclePriority  key.Binding
-	MarkDone       key.Binding
-	EditTask       key.Binding
+	Up              key.Binding
+	Down            key.Binding
+	Top             key.Binding
+	Bottom          key.Binding
+	PageUp          key.Binding
+	PageDown        key.Binding
+	FocusList       key.Binding
+	FocusDetail     key.Binding
+	FilterActive    key.Binding
+	FilterAll       key.Binding
+	FilterBacklog   key.Binding
+	CycleFilter     key.Binding
+	ProjectMenu     key.Binding
+	FilterCycle     key.Binding
+	DueFilter       key.Binding
+	LabelFilter     key.Binding
+	Palette         key.Binding
+	ResumeLast      key.Binding
+	IdleContinue    key.Binding
+	IdleTrim        key.Binding
+	Search          key.Binding
+	Clear           key.Binding
+	OpenDetail      key.Binding
+	ToggleTimer     key.Binding
+	TogglePomodoro  key.Binding
+	FocusGoals      key.Binding
+	DailyReview     key.Binding
+	Reports         key.Binding
+	Agenda          key.Binding
+	NewTask         key.Binding
+	NewCycle        key.Binding
+	NewProject      key.Binding
+	Sync            key.Binding
+	DeleteTask      key.Binding
+	SelectToggle    key.Binding
+	SelectAll       key.Binding
+	BatchCycle      key.Binding
+	BatchLabel      key.Binding
+	MoveProject     key.Binding
+	CycleStatus     key.Binding
+	CyclePriority   key.Binding
+	MarkDone        key.Binding
+	EditTask        key.Binding
 	AddChecklist    key.Binding
 	ToggleChecklist key.Binding
 	AddNote         key.Binding
 	SwitchSection   key.Binding
-	AddEntry       key.Binding
-	EditEntry      key.Binding
-	DeleteEntry    key.Binding
-	ReviewCycle    key.Binding
-	ReviewBacklog  key.Binding
-	ReviewClose    key.Binding
-	Help           key.Binding
-	Quit           key.Binding
+	AddEntry        key.Binding
+	EditEntry       key.Binding
+	DeleteEntry     key.Binding
+	ReviewCycle     key.Binding
+	ReviewBacklog   key.Binding
+	ReviewClose     key.Binding
+	Help            key.Binding
+	Quit            key.Binding
 }
 
 func DefaultKeyMap() KeyMap {
@@ -113,9 +113,9 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("tab"),
 			key.WithHelp("tab", "cambiar vista"),
 		),
-		CycleProject: key.NewBinding(
+		ProjectMenu: key.NewBinding(
 			key.WithKeys("P"),
-			key.WithHelp("P", "proyecto"),
+			key.WithHelp("P", "proyectos"),
 		),
 		FilterCycle: key.NewBinding(
 			key.WithKeys("c"),
@@ -308,7 +308,7 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail},
 		{k.ToggleTimer, k.TogglePomodoro, k.FocusGoals, k.DailyReview, k.Agenda, k.Reports, k.NewTask, k.Sync, k.DeleteTask, k.MoveProject, k.CycleStatus, k.CyclePriority, k.MarkDone},
-		{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.Search, k.Clear},
+		{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.ProjectMenu, k.FilterCycle, k.Search, k.Clear},
 		{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.AddNote, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Help, k.Quit},
 	}
 }
@@ -403,7 +403,7 @@ func (m Model) activeHelpMap() help.KeyMap {
 			full: [][]key.Binding{
 				row1,
 				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.FocusGoals, k.DailyReview, k.Agenda, k.Reports, k.SelectToggle, k.SelectAll, k.NewTask, k.NewCycle, k.NewProject, k.Sync, k.MoveProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
-				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.CycleProject, k.FilterCycle, k.DueFilter, k.LabelFilter, k.Palette, k.Search, k.Clear},
+				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.ProjectMenu, k.FilterCycle, k.DueFilter, k.LabelFilter, k.Palette, k.Search, k.Clear},
 				{k.Help, k.Quit},
 			},
 		}

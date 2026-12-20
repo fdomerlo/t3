@@ -193,7 +193,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `pgdn` / `J`, `pgup` / `K` | Page down / up |
 | `1`, `2`, `3` | Switch view (`Activas`, `Todas`, `Backlog`) |
 | `Tab` | Cycle through views |
-| `P` | Cycle project filter |
+| `P` | Open project selector (`ALL` + projects with task counts; `j`/`k`, `1`-`9`, `a` for all, `Enter` apply) |
 | `c` | Toggle active cycle filter |
 | `f` | Cycle due filter (`Todas` → `Hoy` → `Próximas` → `Vencidas`) |
 | `L` | Cycle label filter |

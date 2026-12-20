@@ -103,6 +103,7 @@ const (
 	modeFocusGoals
 	modeSyncMenu
 	modeSyncInit
+	modeProjectMenu
 )
 
 type pomodoroPhase string
@@ -180,12 +181,12 @@ func WithBell(bell BellFunc) Option {
 }
 
 type Model struct {
-	ctx        context.Context
-	taskSvc    *service.TaskService
-	timerSvc   *service.TimerService
-	projectSvc *service.ProjectService
-	cycleSvc   *service.CycleService
-	reportSvc  *service.ReportService
+	ctx          context.Context
+	taskSvc      *service.TaskService
+	timerSvc     *service.TimerService
+	projectSvc   *service.ProjectService
+	cycleSvc     *service.CycleService
+	reportSvc    *service.ReportService
 	reviewSvc    *service.ReviewService
 	agendaSvc    *service.AgendaService
 	goalSvc      *service.GoalService
@@ -196,9 +197,9 @@ type Model struct {
 	syncSvc      *service.SyncService
 	dataVersion  func(context.Context) (int64, error)
 	clock        service.Clock
-	location   *time.Location
-	notifier   Notifier
-	bell       BellFunc
+	location     *time.Location
+	notifier     Notifier
+	bell         BellFunc
 
 	projects      []domain.Project
 	cycles        []domain.Cycle
@@ -239,9 +240,9 @@ type Model struct {
 	reviewSelectedIDs map[int64]bool
 	reviewCursor      int
 
-	reportOpen     bool
-	reportPeriod   string
-	reportData     *service.Report
+	reportOpen   bool
+	reportPeriod string
+	reportData   *service.Report
 
 	agendaOpen        bool
 	agendaDate        string
@@ -257,13 +258,13 @@ type Model struct {
 	pomodoroLastTick  time.Time
 	pomodoroAlert     string
 
-	focusProgress     service.FocusProgress
-	lastBreakEntryID  int64
-	nextBreakAt       time.Duration
-	goalDailyInput    textinput.Model
-	goalWeeklyInput   textinput.Model
-	goalBreakInput    textinput.Model
-	goalFieldIdx      int
+	focusProgress    service.FocusProgress
+	lastBreakEntryID int64
+	nextBreakAt      time.Duration
+	goalDailyInput   textinput.Model
+	goalWeeklyInput  textinput.Model
+	goalBreakInput   textinput.Model
+	goalFieldIdx     int
 
 	detailViewport viewport.Model
 	reviewViewport viewport.Model
@@ -319,15 +320,16 @@ type Model struct {
 	projectFieldIdx  int
 	deleteProjectIdx int
 
-	syncStatus       *service.SyncStatus
-	syncBusy         bool
-	syncMenuCursor   int
-	syncRemoteInput  textinput.Model
-	syncBranchInput  textinput.Model
-	syncIncludeViews bool
-	syncFieldIdx     int
-	lastDataVersion  int64
-	dataPollBusy     bool
+	syncStatus        *service.SyncStatus
+	syncBusy          bool
+	projectMenuCursor int
+	syncMenuCursor    int
+	syncRemoteInput   textinput.Model
+	syncBranchInput   textinput.Model
+	syncIncludeViews  bool
+	syncFieldIdx      int
+	lastDataVersion   int64
+	dataPollBusy      bool
 
 	lastActivity  time.Time
 	idleThreshold time.Duration
@@ -942,6 +944,11 @@ func (m Model) visibleTaskRows() int {
 	if m.mode == modeSyncInit {
 		// Modal box: title + 3 fields + hint + 2 border lines.
 		reserved += 7
+	}
+	if m.mode == modeProjectMenu {
+		start, end := m.projectMenuVisibleRange(len(m.projectMenuItems()))
+		// Modal box: title + visible items + hint + 2 border lines.
+		reserved += (end - start) + 4
 	}
 	if m.mode == modeBatchStatus || m.mode == modeBatchPriority || m.mode == modeBatchCycle || m.mode == modeBatchLabel || m.mode == modeBatchProject {
 		// Modal box: 3 content lines + 2 border lines.

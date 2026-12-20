@@ -21,11 +21,11 @@ import (
 )
 
 type testTUIEnv struct {
-	model      Model
-	taskSvc    *service.TaskService
-	timerSvc   *service.TimerService
-	projectSvc *service.ProjectService
-	cycleSvc   *service.CycleService
+	model        Model
+	taskSvc      *service.TaskService
+	timerSvc     *service.TimerService
+	projectSvc   *service.ProjectService
+	cycleSvc     *service.CycleService
 	reportSvc    *service.ReportService
 	agendaSvc    *service.AgendaService
 	goalSvc      *service.GoalService
@@ -33,9 +33,9 @@ type testTUIEnv struct {
 	checklistSvc *service.ChecklistService
 	noteSvc      *service.NoteService
 	transferSvc  *service.TransferService
-	now        *time.Time
-	bellCount  *int
-	notifies   *[]string
+	now          *time.Time
+	bellCount    *int
+	notifies     *[]string
 }
 
 func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
@@ -91,11 +91,11 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		Version:          "v0.7.2",
 	}, withDisableAutoTick())
 	return testTUIEnv{
-		model:      m,
-		taskSvc:    taskSvc,
-		timerSvc:   timerSvc,
-		projectSvc: projectSvc,
-		cycleSvc:   cycleSvc,
+		model:        m,
+		taskSvc:      taskSvc,
+		timerSvc:     timerSvc,
+		projectSvc:   projectSvc,
+		cycleSvc:     cycleSvc,
 		reportSvc:    reportSvc,
 		agendaSvc:    agendaSvc,
 		goalSvc:      goalSvc,
@@ -103,9 +103,9 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 		checklistSvc: checklistSvc,
 		noteSvc:      noteSvc,
 		transferSvc:  transferSvc,
-		now:         &now,
-		bellCount:  &bells,
-		notifies:   &notifies,
+		now:          &now,
+		bellCount:    &bells,
+		notifies:     &notifies,
 	}
 }
 
@@ -511,16 +511,19 @@ func TestTUIProjectCycleContextAndDetailCRUD(t *testing.T) {
 		t.Fatalf("expected project ALL and active cycle in header context, got:\n%s", view)
 	}
 
-	// 'P' cycles ALL -> INBOX -> OPS -> ALL.
+	// 'P' opens the project selector: 1 -> INBOX, 2 -> OPS, 'a' -> ALL.
 	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	m, _ = sendKey(t, m, tea.KeyRunes, '1')
 	if m.SelectedProjectKey() != "INBOX" || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "INBOX-1" {
 		t.Fatalf("expected INBOX project filter, got key=%q tasks=%+v", m.SelectedProjectKey(), m.FilteredTasks())
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	m, _ = sendKey(t, m, tea.KeyRunes, '2')
 	if m.SelectedProjectKey() != "OPS" || len(m.FilteredTasks()) != 1 || m.FilteredTasks()[0].Code != "OPS-1" {
 		t.Fatalf("expected OPS project filter, got key=%q tasks=%+v", m.SelectedProjectKey(), m.FilteredTasks())
 	}
 	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'a')
 	if m.SelectedProjectKey() != "" || len(m.FilteredTasks()) != 2 {
 		t.Fatalf("expected ALL project filter, got key=%q len=%d", m.SelectedProjectKey(), len(m.FilteredTasks()))
 	}
@@ -2221,20 +2224,30 @@ func TestTUIContextBarInteractivePillsAndReportBars(t *testing.T) {
 		t.Fatalf("expected overdue warning badge in context bar, got %q", ctxLine)
 	}
 
-	// Click "Proyecto: ALL" (Y=2) -> cycles forward ALL -> INBOX -> OPS; right click steps backward.
+	// Click "Proyecto: ALL" (Y=2) -> opens the project selector; choosing INBOX/OPS applies the filter directly.
+	// Right-click still steps backward through ALL <- INBOX <- OPS.
 	projX := strings.Index(ctxLine, "Proyecto:")
 	if projX < 0 {
 		t.Fatalf("could not locate Proyecto pill in context bar: %q", ctxLine)
 	}
 	nxt, _ := m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
-	if m.selectedProjectKey != "INBOX" {
-		t.Fatalf("expected INBOX after first left click on Proyecto, got %q", m.selectedProjectKey)
+	if m.mode != modeProjectMenu {
+		t.Fatalf("expected project selector after left click on Proyecto, got mode=%v", m.mode)
 	}
+	m, _ = sendKey(t, m, tea.KeyRunes, '1')
+	if m.selectedProjectKey != "INBOX" {
+		t.Fatalf("expected INBOX after selecting project 1, got %q", m.selectedProjectKey)
+	}
+	projX = strings.Index(ansi.Strip(m.renderContextBar(110)), "Proyecto:")
 	nxt, _ = m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
+	if m.mode != modeProjectMenu {
+		t.Fatalf("expected project selector after second left click on Proyecto, got mode=%v", m.mode)
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, '2')
 	if m.selectedProjectKey != "OPS" {
-		t.Fatalf("expected OPS after second left click on Proyecto, got %q", m.selectedProjectKey)
+		t.Fatalf("expected OPS after selecting project 2, got %q", m.selectedProjectKey)
 	}
 	nxt, _ = m.Update(tea.MouseMsg{X: projX + 1, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonRight})
 	m = nxt.(Model)
@@ -2426,6 +2439,121 @@ func TestTUIAgendaMouseSelectionMultiAndBatchActions(t *testing.T) {
 	}
 	if !m.selectedTaskIDs[t1.ID] {
 		t.Fatal("expected main table selection to remain isolated from agenda operations")
+	}
+}
+
+func TestTUIProjectMenuQuickSelect(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+
+	if _, err := env.projectSvc.Create(ctx, "OPS", "Operations"); err != nil {
+		t.Fatalf("create OPS: %v", err)
+	}
+	if _, err := env.projectSvc.Create(ctx, "LAB", "Laboratory"); err != nil {
+		t.Fatalf("create LAB: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Inbox one", ProjectKey: "INBOX"}); err != nil {
+		t.Fatalf("create inbox task 1: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Inbox two", ProjectKey: "INBOX"}); err != nil {
+		t.Fatalf("create inbox task 2: %v", err)
+	}
+	ops1, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Ops one", ProjectKey: "OPS"})
+	if err != nil {
+		t.Fatalf("create ops task 1: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Ops two", ProjectKey: "OPS"}); err != nil {
+		t.Fatalf("create ops task 2: %v", err)
+	}
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Lab one", ProjectKey: "LAB"}); err != nil {
+		t.Fatalf("create lab task: %v", err)
+	}
+	if _, err := env.timerSvc.StartTimer(ctx, ops1.Code, ""); err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = runModelCmd(t, next.(Model), next.(Model).RefreshCmd())
+
+	// P opens the selector instead of cycling the filter.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	if m.mode != modeProjectMenu {
+		t.Fatalf("expected project menu mode, got %v", m.mode)
+	}
+	items := m.projectMenuItems()
+	if len(items) != 4 {
+		t.Fatalf("expected ALL + INBOX + OPS + LAB (4 items), got %d", len(items))
+	}
+	if items[0].Count != 5 || items[1].Count != 2 || items[2].Count != 2 || items[3].Count != 1 {
+		t.Fatalf("unexpected project counts: %+v", items)
+	}
+	if !items[2].ActiveTimer || items[1].ActiveTimer || items[3].ActiveTimer {
+		t.Fatalf("expected active timer marker on OPS only, got %+v", items)
+	}
+	rendered := ansi.Strip(m.renderProjectMenu(60))
+	for _, want := range []string{"Proyectos (3)", "Todos los proyectos", "INBOX", "Operations", "Laboratory", "●"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("expected %q in project menu render, got:\n%s", want, rendered)
+		}
+	}
+
+	// j/j moves to OPS and Enter applies the filter directly.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'j')
+	if m.projectMenuCursor != 2 {
+		t.Fatalf("expected cursor on OPS (2), got %d", m.projectMenuCursor)
+	}
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeNormal || m.selectedProjectKey != "OPS" {
+		t.Fatalf("expected OPS applied, got mode=%v key=%q", m.mode, m.selectedProjectKey)
+	}
+	if len(m.filteredTasks) != 2 {
+		t.Fatalf("expected 2 OPS tasks under active filter, got %d", len(m.filteredTasks))
+	}
+
+	// Reopening starts on the currently selected project; digit 3 selects LAB directly.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	if m.projectMenuCursor != 2 {
+		t.Fatalf("expected initial cursor on current project OPS, got %d", m.projectMenuCursor)
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, '3')
+	if m.selectedProjectKey != "LAB" {
+		t.Fatalf("expected LAB via digit shortcut, got %q", m.selectedProjectKey)
+	}
+
+	// 'a' selects ALL; Esc cancels without changing the current project.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	m, _ = sendKey(t, m, tea.KeyRunes, 'a')
+	if m.selectedProjectKey != "" {
+		t.Fatalf("expected ALL after 'a', got %q", m.selectedProjectKey)
+	}
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.mode != modeNormal || m.selectedProjectKey != "" {
+		t.Fatalf("expected Esc to close menu preserving ALL, got mode=%v key=%q", m.mode, m.selectedProjectKey)
+	}
+
+	// Mouse click on a visible row selects it directly.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'P')
+	firstY := m.projectMenuFirstItemY()
+	nxt, _ := m.Update(tea.MouseMsg{X: 1, Y: firstY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = nxt.(Model)
+	if m.selectedProjectKey != "OPS" || m.mode != modeNormal {
+		t.Fatalf("expected mouse row click to select OPS, got key=%q mode=%v", m.selectedProjectKey, m.mode)
+	}
+
+	// Palette entry opens the same selector.
+	m, _ = sendKey(t, m, tea.KeyCtrlK)
+	m = sendRunesAndExec(t, m, "elegir proyecto")
+	if len(m.paletteItems) == 0 || m.paletteItems[0].Action != paletteActionProject {
+		t.Fatalf("expected palette project action, got %+v", m.paletteItems)
+	}
+	m, cmd := sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if m.mode != modeProjectMenu {
+		t.Fatalf("expected palette action to open project menu, got mode=%v", m.mode)
 	}
 }
 
