@@ -46,7 +46,9 @@ func newProjectAddCmd(rt *appRuntime) *cobra.Command {
 }
 
 func newProjectListCmd(rt *appRuntime) *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+
+	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List all projects",
 		Args:  cobra.NoArgs,
@@ -60,6 +62,24 @@ func newProjectListCmd(rt *appRuntime) *cobra.Command {
 			projects, err := svcs.project.List(cmd.Context())
 			if err != nil {
 				return err
+			}
+			if asJSON {
+				type jsonProject struct {
+					ID        int64  `json:"id"`
+					Key       string `json:"key"`
+					Name      string `json:"name"`
+					CreatedAt string `json:"created_at"`
+				}
+				out := make([]jsonProject, 0, len(projects))
+				for _, p := range projects {
+					out = append(out, jsonProject{
+						ID:        p.ID,
+						Key:       p.Key,
+						Name:      p.Name,
+						CreatedAt: p.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+					})
+				}
+				return writeJSON(cmd.OutOrStdout(), out)
 			}
 			if len(projects) == 0 {
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No projects found.")
@@ -80,6 +100,9 @@ func newProjectListCmd(rt *appRuntime) *cobra.Command {
 			return tw.Flush()
 		},
 	}
+
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output projects as JSON")
+	return cmd
 }
 
 func newProjectUpdateCmd(rt *appRuntime) *cobra.Command {

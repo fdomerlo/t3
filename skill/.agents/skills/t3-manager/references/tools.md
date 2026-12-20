@@ -29,6 +29,10 @@
 | `t3_timer` | Start, resume, stop, or inspect active timer | `action` (`start\|resume\|stop\|status`), `code`, `note` |
 | `t3_log` | Add, list, edit, or delete manual time entries | `action` (`add\|list\|edit\|delete`), `code`, `entry_id`, `duration`, `minutes`, `note` |
 
+### CLI `--json` Read Contract
+
+All CLI read commands support clean, ANSI-free `--json` output: `t3 status --json`, `t3 list --json`, `t3 project list --json`, `t3 cycle list --json`, `t3 label list --json`, `t3 checklist list <code> --json`, `t3 note list <code> --json`, `t3 log list <code> --json`, `t3 agenda --json`, `t3 goal --json`, `t3 budget [list|show] --json`, `t3 report --json`, `t3 review --json`, `t3 sync status --json`, `t3 doctor --json`, and `t3 version --json`.
+
 ## Common CLI Equivalents
 - Tasks: `t3 list [--project P] [--status S] [--cycle active] [--json]`, `t3 add "<title>" -p PROJ -s todo`, `t3 edit <code> ...`, `t3 move <code> ...`, `t3 done <code>`
 - Checklist: `t3 checklist add <code> "<step>"`, `t3 checklist list <code> [--json]`, `t3 checklist done <id>`

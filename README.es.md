@@ -197,7 +197,7 @@ t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
 
 ### Integración con barras de estado (`t3 status --json`)
 
-`t3 status --json` imprime una única línea JSON válida sin códigos ANSI, lista para scripts de Waybar, tmux o Polybar:
+`t3 status --json` imprime una única línea JSON válida sin códigos ANSI, lista para scripts de Waybar, tmux o Polybar. El resto de comandos de lectura también ofrecen salida `--json` estable y libre de ANSI (`list`, `project list`, `cycle list`, `label list`, `checklist list`, `note list`, `log list`, `agenda`, `goal`, `budget`, `report`, `review`, `sync status`, `doctor` y `version`):
 
 ```json
 {"active":true,"task_code":"INBOX-1","task_title":"Implementar servidor MCP","project_key":"INBOX","elapsed_seconds":3060,"elapsed_formatted":"00:51:00","overdue":true,"pending_count":4}

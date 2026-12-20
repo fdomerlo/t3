@@ -125,3 +125,31 @@ To synchronize multiple workstations safely without overwriting binary SQLite fi
 ### 5. Zero-Dependency MCP Server (`internal/mcp`)
 
 `t3 mcp` implements JSON-RPC 2.0 line-delimited messaging over `os.Stdin` and `os.Stdout` using only `encoding/json` and `bufio.Scanner` (10 MiB token buffer). No external MCP SDK is added to `go.mod`. Diagnostic messages are strictly routed to `os.Stderr` so `os.Stdout` remains a clean JSON-RPC channel.
+
+## Parity Matrix (TUI / CLI / MCP)
+
+| Capability | TUI | CLI (`--json` for reads) | MCP Tool / Resource |
+|---|---|---|---|
+| Projects (list/create/rename/delete empty) | `N`, `P` selector | `t3 project` (`list --json`) | `t3_list_projects`, `t3_project` |
+| Cycles (list/create/update/activate/close/delete) | `C`, cycle toggle `c` | `t3 cycle` (`list --json`) | `t3_cycle` |
+| Tasks (list/inspect/create/edit/move/done/delete) | List, `i`/`e`, `m`, `d`, `x`, batch `v`/`V` | `t3 list --json`, `add`, `edit`, `move`, `done`, `delete` | `t3_list_tasks`, `t3_get_task`, `t3_create_task`, `t3_update_task`, `t3_update_task_status`, `t3_move_task`, `t3_delete_task` |
+| Labels | `L`, `A`, quick-capture `+tag` | `t3 label` (`list --json`) | `t3_list_labels` |
+| Checklists | Detail panel (`c`/`v`/`x`) | `t3 checklist` (`list --json`) | `t3_checklist` |
+| Work Log Notes (`TaskNote`) | Detail Bitácora (`b`) | `t3 note` (`list --json`) | `t3_note` |
+| Timer & Pomodoro | `t`/`space`, `R`, `o` | `t3 start`, `resume`, `stop`, `status --json` | `t3_timer` (`start`/`resume`/`stop`/`status`) |
+| Manual Time Entries | Detail (`a`/`e`/`x`) | `t3 log add`, `t3 log list --json` | `t3_log` (`add`/`list`/`edit`/`delete`) |
+| Daily Agenda | `a` | `t3 agenda --json`, `plan` | `t3_agenda` (`view`/`plan`) |
+| Focus Goals & Breaks | `O` | `t3 goal --json`, `set` | `t3_goal` (`status`/`set`) |
+| Time Budgets & Burn-Down | Reports (`T`) | `t3 budget` (`list`/`show`/`set`/`delete`, `--json`) | `t3_budget` (`list`/`show`/`set`/`delete`) |
+| Time Reports | `T` | `t3 report --json` (optional `budget`) | `t3_report` (optional `budget`) |
+| Daily Review | `r` | `t3 review --json`, `close --json` | `t3_review` (`status`/`close`) |
+| Git / rclone Sync | `S`, `Ctrl+K` | `t3 sync` (`--json`, `init`/`status`/`pull`/`push`) | `t3_sync` (on-demand only) |
+| Snapshots / Export / Import | Export/Import modal | `t3 snapshot`, `t3 export`, `t3 import --json` | *(intentional: CLI/TUI only)* |
+| Health Diagnostics | *(intentional: CLI only)* | `t3 doctor --json` | *(intentional: CLI only)* |
+| Command Palette / Saved Views | `Ctrl+K` | *(intentional: TUI only)* | *(intentional: TUI only)* |
+| Active Session Context | Header/status bar | `t3 status --json` | Resource `t3://context/active` |
+
+**Intentional differences:**
+- `t3 doctor` and `snapshot`/`export`/`import` remain outside MCP because they operate on local filesystem paths or backups best managed explicitly by the user/operator.
+- Pomodoro countdown alerts and command palette/saved views are interactive UI features restricted to the TUI.
+- `t3 log edit`/`delete` remain TUI/MCP-only for now; CLI exposes `t3 log add` and `t3 log list --json`.

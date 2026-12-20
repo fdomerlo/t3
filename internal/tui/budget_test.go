@@ -66,7 +66,13 @@ func TestTUIReportsBudgetAndBurnDown(t *testing.T) {
 		t.Fatalf("expected over-budget and burn-down rows:\n%s", view)
 	}
 
-	// 3. Narrow terminal width renders cleanly without panicking.
+	// 3. Report contextual help shows report-specific labels (not list filter labels).
+	helpView := m.help.View(m.activeHelpMap())
+	if !strings.Contains(helpView, "hoy") || !strings.Contains(helpView, "semana") {
+		t.Fatalf("expected report contextual help labels, got %q", helpView)
+	}
+
+	// 4. Narrow terminal width renders cleanly without panicking.
 	next, _ = m.Update(tea.WindowSizeMsg{Width: 48, Height: 20})
 	m = next.(Model)
 	if narrowView := m.View(); narrowView == "" {

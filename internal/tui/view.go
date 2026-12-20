@@ -568,9 +568,9 @@ func (m Model) renderTable(w int) string {
 	headerLine = lipgloss.NewStyle().MaxWidth(w).Render(headerLine)
 
 	if len(m.filteredTasks) == 0 {
-		emptyMsg := "Sin tareas en esta vista. Pulsa 'n' para crear una."
+		emptyMsg := "Sin tareas en esta vista. Pulsa 'n' para crear una, 'Ctrl+K' comandos o '?' ayuda."
 		if m.searchQuery != "" || m.filterActiveCycle || m.selectedProjectKey != "" {
-			emptyMsg = "Sin tareas con los filtros actuales."
+			emptyMsg = "Sin tareas con los filtros actuales. Pulsa 'Esc' para limpiar o 'n' para crear."
 		}
 		lines := []string{
 			headerLine,

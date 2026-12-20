@@ -340,11 +340,16 @@ func (m Model) activeHelpMap() help.KeyMap {
 			full:  [][]key.Binding{{k.Up, k.Down, k.OpenDetail, k.Clear}},
 		}
 	case m.reportOpen:
+		repToday := key.NewBinding(key.WithKeys("1"), key.WithHelp("1", "hoy"))
+		repYest := key.NewBinding(key.WithKeys("2"), key.WithHelp("2", "ayer"))
+		repWeek := key.NewBinding(key.WithKeys("3"), key.WithHelp("3", "semana"))
+		repPrev := key.NewBinding(key.WithKeys("left", "h"), key.WithHelp("←/h", "período ant."))
+		repNext := key.NewBinding(key.WithKeys("right", "l"), key.WithHelp("→/l", "período sig."))
 		return contextualHelpMap{
-			short: []key.Binding{k.Up, k.Down, k.FocusList, k.FocusDetail, k.Clear, k.Quit},
+			short: []key.Binding{k.Up, k.Down, repToday, repYest, repWeek, repPrev, repNext, k.Clear, k.Quit},
 			full: [][]key.Binding{
 				{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown},
-				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.FocusList, k.FocusDetail, k.Clear, k.Quit},
+				{repToday, repYest, repWeek, repPrev, repNext, k.Clear, k.Quit},
 			},
 		}
 	case m.agendaOpen:

@@ -93,7 +93,9 @@ func newCycleAddCmd(rt *appRuntime) *cobra.Command {
 }
 
 func newCycleListCmd(rt *appRuntime) *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+
+	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List all cycles",
 		Args:  cobra.NoArgs,
@@ -107,6 +109,26 @@ func newCycleListCmd(rt *appRuntime) *cobra.Command {
 			cycles, err := svcs.cycle.List(cmd.Context())
 			if err != nil {
 				return err
+			}
+			if asJSON {
+				type jsonCycle struct {
+					ID        int64  `json:"id"`
+					Name      string `json:"name"`
+					Status    string `json:"status"`
+					StartDate string `json:"start_date"`
+					EndDate   string `json:"end_date"`
+				}
+				out := make([]jsonCycle, 0, len(cycles))
+				for _, c := range cycles {
+					out = append(out, jsonCycle{
+						ID:        c.ID,
+						Name:      c.Name,
+						Status:    string(c.Status),
+						StartDate: c.StartDate.Format(time.DateOnly),
+						EndDate:   c.EndDate.Format(time.DateOnly),
+					})
+				}
+				return writeJSON(cmd.OutOrStdout(), out)
 			}
 			if len(cycles) == 0 {
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No cycles found.")
@@ -129,6 +151,9 @@ func newCycleListCmd(rt *appRuntime) *cobra.Command {
 			return tw.Flush()
 		},
 	}
+
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output cycles as JSON")
+	return cmd
 }
 
 func newCycleActivateCmd(rt *appRuntime) *cobra.Command {

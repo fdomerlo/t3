@@ -43,7 +43,9 @@ func newLabelAddCmd(rt *appRuntime) *cobra.Command {
 }
 
 func newLabelListCmd(rt *appRuntime) *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+
+	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List labels",
 		Args:  cobra.NoArgs,
@@ -58,6 +60,17 @@ func newLabelListCmd(rt *appRuntime) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if asJSON {
+				type jsonLabel struct {
+					ID   int64  `json:"id"`
+					Name string `json:"name"`
+				}
+				out := make([]jsonLabel, 0, len(labels))
+				for _, l := range labels {
+					out = append(out, jsonLabel{ID: l.ID, Name: l.Name})
+				}
+				return writeJSON(cmd.OutOrStdout(), out)
+			}
 			if len(labels) == 0 {
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), "No labels found.")
 				return err
@@ -70,6 +83,9 @@ func newLabelListCmd(rt *appRuntime) *cobra.Command {
 			return nil
 		},
 	}
+
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output labels as JSON")
+	return cmd
 }
 
 func newLabelDeleteCmd(rt *appRuntime) *cobra.Command {
