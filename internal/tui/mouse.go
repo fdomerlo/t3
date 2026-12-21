@@ -123,6 +123,11 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				next, cmd := m.openProjectMenu()
 				return next, cmd
 			case contextTargetCycle:
+				if msg.Button == tea.MouseButtonRight {
+					m.openCycleManager()
+					m.syncWidgets()
+					return m, nil
+				}
 				m.toggleCycleFilter()
 				return m, m.syncSplitPreviewAfterMove()
 			case contextTargetDue:

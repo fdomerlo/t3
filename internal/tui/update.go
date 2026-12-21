@@ -1021,6 +1021,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.projects = msg.projects
 		m.cycles = msg.cycles
 		m.labels = msg.labels
+		m.clampCycleManagerCursor()
+		m.clampDeleteLabelCursor()
 		m.activeCycle = msg.activeCycle
 		m.allTasks = msg.tasks
 		m.activeTimer = msg.active
@@ -1182,6 +1184,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateConfirmDeleteTaskMode(msg)
 		case modeNewCycle:
 			return m.updateNewCycleMode(msg)
+		case modeCycleManager:
+			return m.updateCycleManagerMode(msg)
+		case modeEditCycle:
+			return m.updateEditCycleMode(msg)
+		case modeDeleteLabel:
+			return m.updateDeleteLabelMode(msg)
+		case modeDeleteView:
+			return m.updateDeleteViewMode(msg)
 		case modeNewProject:
 			return m.updateNewProjectMode(msg)
 		case modeDeleteProject:

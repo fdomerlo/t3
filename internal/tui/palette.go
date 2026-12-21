@@ -53,6 +53,9 @@ const (
 	paletteActionPomodoro      = "pomodoro"
 	paletteActionGoals         = "focus-goals"
 	paletteActionNewCycle      = "new-cycle"
+	paletteActionManageCycles  = "manage-cycles"
+	paletteActionDeleteLabel   = "delete-label"
+	paletteActionDeleteView    = "delete-view"
 	paletteActionNewProject    = "new-project"
 	paletteActionDeleteProject = "delete-project"
 	paletteActionSaveView      = "save-view"
@@ -135,6 +138,9 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Pomodoro", Hint: "o", Action: paletteActionPomodoro},
 		{Title: "Metas de foco y pausas", Hint: "O", Action: paletteActionGoals},
 		{Title: "Nuevo ciclo", Hint: "C", Action: paletteActionNewCycle},
+		{Title: "Ciclos: Gestionar (listar/editar/activar/cerrar/borrar)", Hint: "ciclos", Action: paletteActionManageCycles},
+		{Title: "Labels: Eliminar etiqueta global", Hint: "label", Action: paletteActionDeleteLabel},
+		{Title: "Vistas: Eliminar vista guardada", Hint: "vista", Action: paletteActionDeleteView},
 		{Title: "Nuevo proyecto", Hint: "N", Action: paletteActionNewProject},
 		{Title: "Eliminar proyecto vacío", Hint: "proy", Action: paletteActionDeleteProject},
 		{Title: "Sync: Sincronizar ahora (pull + push)", Hint: "S", Action: paletteActionSyncNow},
@@ -233,6 +239,18 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		return m, cmd
 	case paletteActionNewCycle:
 		m.startNewCycleForm()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionManageCycles:
+		m.openCycleManager()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionDeleteLabel:
+		m.openDeleteLabelModal()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionDeleteView:
+		m.openDeleteViewModal()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionNewProject:

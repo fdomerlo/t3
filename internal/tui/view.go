@@ -35,6 +35,18 @@ func (m Model) renderTopChrome(w int) []string {
 	if m.mode == modeNewCycle {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderNewCycleForm(maxInt(w-6, 16))))
 	}
+	if m.mode == modeCycleManager {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderCycleManagerModal(maxInt(w-6, 16))))
+	}
+	if m.mode == modeEditCycle {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderEditCycleForm(maxInt(w-6, 16))))
+	}
+	if m.mode == modeDeleteLabel {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderDeleteLabelModal(maxInt(w-6, 16))))
+	}
+	if m.mode == modeDeleteView {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderDeleteViewModal(maxInt(w-6, 16))))
+	}
 	if m.mode == modeNewProject {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderNewProjectForm(maxInt(w-6, 16))))
 	}

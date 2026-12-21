@@ -89,6 +89,10 @@ const (
 	modeConfirmDeleteNote
 	modeConfirmDeleteTask
 	modeNewCycle
+	modeCycleManager
+	modeEditCycle
+	modeDeleteLabel
+	modeDeleteView
 	modeNewProject
 	modeDeleteProject
 	modeRenameProject
@@ -302,9 +306,16 @@ type Model struct {
 	cycleNameInput   textinput.Model
 	cycleStartInput  textinput.Model
 	cycleEndInput    textinput.Model
-	cycleActivate    bool
-	cycleCloseActive bool
-	cycleFieldIdx    int
+	cycleActivate      bool
+	cycleCloseActive   bool
+	cycleFieldIdx      int
+	cycleManagerCursor int
+	editingCycleID     int64
+	cyclePendingAction string
+	cycleCloseNextID   *int64
+	deleteLabelCursor  int
+	deleteLabelConfirm bool
+	deleteViewCursor   int
 
 	projectKeyInput  textinput.Model
 	projectNameInput textinput.Model
@@ -927,6 +938,21 @@ func (m Model) visibleTaskRows() int {
 	if m.mode == modeNewCycle {
 		// Modal box: 7 content lines (title, 3 inputs, 2 toggles/placeholder, hint) + 2 border lines.
 		reserved += 9
+	}
+	if m.mode == modeCycleManager {
+		_, start, end := clampListWindow(m.cycleManagerCursor, len(m.cycles), manageModalMaxVisible)
+		reserved += maxInt(end-start, 1) + 4
+	}
+	if m.mode == modeEditCycle {
+		reserved += 7
+	}
+	if m.mode == modeDeleteLabel {
+		_, start, end := clampListWindow(m.deleteLabelCursor, len(m.labels), manageModalMaxVisible)
+		reserved += maxInt(end-start, 1) + 4
+	}
+	if m.mode == modeDeleteView {
+		_, start, end := clampListWindow(m.deleteViewCursor, len(m.savedViews), manageModalMaxVisible)
+		reserved += maxInt(end-start, 1) + 4
 	}
 	if m.mode == modeNewProject {
 		// Modal box: 4 content lines (title, key, name, hint) + 2 border lines.
