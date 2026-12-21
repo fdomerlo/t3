@@ -8,7 +8,7 @@
 - **Local-First:** toda operación de lectura/escritura ocurre contra una base de datos SQLite local (`$XDG_DATA_HOME/t3/data.db`, o ruta configurable vía `--db` / `T3_DB_PATH`), con snapshots consistentes y sincronización multi-dispositivo vía Git (`t3 sync`) o `rclone` (`--backend rclone`).
 - **Dualidad TUI + CLI + MCP:**
   - Ejecutar `t3` sin argumentos abre la interfaz interactiva (**TUI**).
-  - Los subcomandos (`t3 add`, `t3 list`, `t3 move`, `t3 edit`, `t3 start`, `t3 stop`, `t3 status`, `t3 done`, `t3 checklist`, `t3 agenda`, `t3 goal`, `t3 report`, `t3 review`, `t3 cycle`, `t3 project`, `t3 label`, `t3 export`, `t3 import`, `t3 snapshot`, `t3 sync [init|status|pull|push]`) permiten automatización desde scripts, hooks o barras de estado (Waybar, tmux, etc.).
+  - Los subcomandos (`t3 add`, `t3 list`, `t3 move`, `t3 edit`, `t3 start`, `t3 stop`, `t3 status`, `t3 done`, `t3 checklist`, `t3 note`, `t3 relation`, `t3 log`, `t3 agenda`, `t3 goal`, `t3 budget`, `t3 report`, `t3 review`, `t3 cycle`, `t3 project`, `t3 label`, `t3 doctor`, `t3 export`, `t3 import`, `t3 snapshot`, `t3 sync [init|status|pull|push]`) permiten automatización desde scripts, hooks o barras de estado (Waybar, tmux, etc.).
   - `t3 mcp` expone proyectos, tareas, estados y timers a asistentes de IA mediante JSON-RPC 2.0 sobre stdio.
 - **Separación estricta de capas:** la lógica de dominio y persistencia no importa paquetes de Bubble Tea ni Lip Gloss.
 - **Distribución reproducible:** releases publicadas automáticamente al pushear un tag `v*`, con binarios compilados mediante `make dist` y checksums.
@@ -84,10 +84,19 @@
    - `daily_goal_minutes`, `weekly_goal_minutes`, `break_every_minutes` (INTEGER >= 0, `0` desactiva la regla)
    - `updated_at` (DATETIME)
 
-8. **`Tombstone` (`sync_tombstones`)**
-   - `entity_type` (`task`, `cycle`, `time_entry`, `label`, `project`)
-   - `entity_key` (`sync_id`, `project.key` o `label.name`)
-   - `deleted_at` (DATETIME UTC) — propaga eliminaciones entre dispositivos sin perder coherencia.
+8. **`TaskNote` (`task_notes`)**
+   - `id`, `sync_id` (UUIDv4), `task_id` (FK -> `tasks.id`), `kind` (`note`, `decision`, `blocker`, `handoff`), `author`, `body`, `created_at`
+
+9. **`TimeBudget` (`time_budgets`)**
+   - `id`, `sync_id` (UUIDv4), `project_id` (nullable), `cycle_id` (nullable), `target_minutes` (> 0), `updated_at`
+
+10. **`TaskRelation` (`task_relations`)**
+    - `id`, `sync_id` (UUIDv4), `source_task_id`, `target_task_id`, `kind` (`blocked_by`, `related`), `created_at`
+
+11. **`Tombstone` (`sync_tombstones`)**
+    - `entity_type` (`task`, `cycle`, `time_entry`, `label`, `project`, `budget`, `relation`)
+    - `entity_key` (`sync_id`, `project.key` o `label.name`)
+    - `deleted_at` (DATETIME UTC) — propaga eliminaciones entre dispositivos sin perder coherencia.
 
 ### Reglas de Negocio Invariantes
 - **Checklists embebidas:** cada tarea puede tener pasos en `task_checklists` (sin contaminar la vista principal como subtareas sueltas), con progreso roll-up `done/total` calculado en consulta y preservado al exportar/importar JSON, Markdown y snapshots de sync Git. Toda mutación de checklist actualiza `tasks.updated_at` para preservar la semántica LWW en sincronización.
@@ -122,12 +131,15 @@ t3/
 │   ├── cli/                # Subcomandos Cobra y salidas --json
 │   ├── tui/                # Model-Update-View, keymap y estilos
 │   ├── mcp/                # Servidor JSON-RPC 2.0 sobre stdio
+│   ├── calendar/           # Cliente CalDAV solo lectura e intérprete ICS
+│   ├── doctor/             # Diagnóstico de salud y redacción de credenciales
+│   ├── xdg/                # Resolución compartida de rutas XDG
 │   ├── sync/
 │   │   ├── config/         # Configuración XDG (sync.json) y device_id
 │   │   ├── git/            # Cliente Git CLI (clone, pull --rebase, push, conflictos)
 │   │   └── rclone/         # Push/pull legacy de snapshots SQLite vía rclone
 │   └── version/            # Metadatos de versión
-├── docs/                   # Visión, arquitectura y roadmap
+├── docs/                   # Visión y arquitectura
 ├── assets/                 # Demo y recursos del README
 ├── .github/workflows/      # CI y Release por tag
 ├── Makefile                # build, test, dist, release

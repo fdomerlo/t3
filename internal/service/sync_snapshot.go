@@ -20,9 +20,6 @@ import (
 const (
 	SyncSnapshotFormat        = "t3-git-sync"
 	SyncSnapshotSchemaVersion = 3
-
-	syncSnapshotFormat        = SyncSnapshotFormat
-	syncSnapshotSchemaVersion = SyncSnapshotSchemaVersion
 )
 
 // ExportDirOptions configures ExportToDir.
@@ -96,10 +93,10 @@ func ValidateSyncSnapshotMeta(dir string) (bool, error) {
 	if err := json.Unmarshal(rawMeta, &meta); err != nil {
 		return true, fmt.Errorf("%w: invalid sync meta.json: %v", domain.ErrInvalidInput, err)
 	}
-	if meta.Format != "" && meta.Format != syncSnapshotFormat {
+	if meta.Format != "" && meta.Format != SyncSnapshotFormat {
 		return true, fmt.Errorf(
 			"%w: unsupported sync format %q (expected %q)",
-			domain.ErrInvalidInput, meta.Format, syncSnapshotFormat,
+			domain.ErrInvalidInput, meta.Format, SyncSnapshotFormat,
 		)
 	}
 	if meta.SchemaVersion < 0 {
@@ -108,16 +105,16 @@ func ValidateSyncSnapshotMeta(dir string) (bool, error) {
 			domain.ErrInvalidInput, meta.SchemaVersion,
 		)
 	}
-	if meta.SchemaVersion > syncSnapshotSchemaVersion {
+	if meta.SchemaVersion > SyncSnapshotSchemaVersion {
 		return true, fmt.Errorf(
 			"%w: remote sync schema version %d is newer than supported version %d; upgrade t3 before syncing",
-			domain.ErrInvalidInput, meta.SchemaVersion, syncSnapshotSchemaVersion,
+			domain.ErrInvalidInput, meta.SchemaVersion, SyncSnapshotSchemaVersion,
 		)
 	}
-	if meta.MinCompatibleVersion > syncSnapshotSchemaVersion {
+	if meta.MinCompatibleVersion > SyncSnapshotSchemaVersion {
 		return true, fmt.Errorf(
 			"%w: remote sync requires minimum version %d (this t3 supports up to %d); upgrade t3 before syncing",
-			domain.ErrInvalidInput, meta.MinCompatibleVersion, syncSnapshotSchemaVersion,
+			domain.ErrInvalidInput, meta.MinCompatibleVersion, SyncSnapshotSchemaVersion,
 		)
 	}
 	return true, nil
@@ -336,8 +333,8 @@ func (s *SyncSnapshotStore) ExportToDir(ctx context.Context, opts ExportDirOptio
 		return nil, err
 	}
 	if err := writeJSONIfChanged(filepath.Join(dir, "meta.json"), syncMetaFile{
-		Format:               syncSnapshotFormat,
-		SchemaVersion:        syncSnapshotSchemaVersion,
+		Format:               SyncSnapshotFormat,
+		SchemaVersion:        SyncSnapshotSchemaVersion,
 		MinCompatibleVersion: 1,
 	}); err != nil {
 		return nil, err

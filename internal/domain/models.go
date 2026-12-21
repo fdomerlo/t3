@@ -32,14 +32,6 @@ func (s CycleStatus) Valid() bool {
 	}
 }
 
-func ParseCycleStatus(s string) (CycleStatus, error) {
-	norm := CycleStatus(strings.ToLower(strings.TrimSpace(s)))
-	if !norm.Valid() {
-		return "", fmt.Errorf("%w: invalid cycle status %q", ErrInvalidInput, s)
-	}
-	return norm, nil
-}
-
 // TaskStatus represents the workflow state of a Task.
 type TaskStatus string
 

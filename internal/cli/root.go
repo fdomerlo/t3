@@ -173,7 +173,6 @@ func (r *appRuntime) openServicesWithNotice(ctx context.Context, emitNotice bool
 		reportSvc,
 		store,
 		store,
-		store,
 		service.WithReviewClock(r.clock),
 		service.WithReviewLocation(r.location),
 		service.WithReviewTaskService(taskSvc),

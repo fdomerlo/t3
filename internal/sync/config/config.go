@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/fdomerlo/t3/internal/xdg"
 )
 
 const (
@@ -66,48 +68,11 @@ func DefaultConfigPath() (string, error) {
 }
 
 func defaultConfigPath(getenv func(string) string, homeDir func() (string, error)) (string, error) {
-	var base string
-	if getenv != nil {
-		if xdg := strings.TrimSpace(getenv(EnvXDGConfig)); xdg != "" {
-			base = xdg
-		}
-	}
-	if base == "" {
-		home, err := homeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve user home directory: %w", err)
-		}
-		if strings.TrimSpace(home) == "" {
-			return "", fmt.Errorf("user home directory is empty")
-		}
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, appDirName, configFileName), nil
-}
-
-// DefaultRepoDir returns $XDG_DATA_HOME/t3/sync-repo.
-func DefaultRepoDir() (string, error) {
-	return defaultRepoDir(os.Getenv, os.UserHomeDir)
+	return xdg.ConfigPathWith(getenv, homeDir, configFileName)
 }
 
 func defaultRepoDir(getenv func(string) string, homeDir func() (string, error)) (string, error) {
-	var base string
-	if getenv != nil {
-		if xdg := strings.TrimSpace(getenv(EnvXDGData)); xdg != "" {
-			base = xdg
-		}
-	}
-	if base == "" {
-		home, err := homeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve user home directory: %w", err)
-		}
-		if strings.TrimSpace(home) == "" {
-			return "", fmt.Errorf("user home directory is empty")
-		}
-		base = filepath.Join(home, ".local", "share")
-	}
-	return filepath.Join(base, appDirName, defaultRepoName), nil
+	return xdg.DataPathWith(getenv, homeDir, defaultRepoName)
 }
 
 // DefaultViewsPath returns $XDG_CONFIG_HOME/t3/views.json.
@@ -116,23 +81,7 @@ func DefaultViewsPath() (string, error) {
 }
 
 func defaultViewsPath(getenv func(string) string, homeDir func() (string, error)) (string, error) {
-	var base string
-	if getenv != nil {
-		if xdg := strings.TrimSpace(getenv(EnvXDGConfig)); xdg != "" {
-			base = xdg
-		}
-	}
-	if base == "" {
-		home, err := homeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve user home directory: %w", err)
-		}
-		if strings.TrimSpace(home) == "" {
-			return "", fmt.Errorf("user home directory is empty")
-		}
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, appDirName, "views.json"), nil
+	return xdg.ConfigPathWith(getenv, homeDir, "views.json")
 }
 
 // Load reads sync.json from path. When the file does not exist, configured is false and err is nil.

@@ -148,17 +148,6 @@ func (s *Store) ListAllRelations(ctx context.Context) ([]domain.TaskRelation, er
 	return scanRelations(rows)
 }
 
-func (s *Store) GetRelationBySyncID(ctx context.Context, syncID string) (domain.TaskRelation, error) {
-	row := s.db.QueryRowContext(
-		ctx,
-		`SELECT id, sync_id, source_task_id, target_task_id, kind, created_at
-		 FROM task_relations
-		 WHERE sync_id = ?`,
-		strings.TrimSpace(syncID),
-	)
-	return scanRelationRow(row)
-}
-
 func scanRelations(rows *sql.Rows) ([]domain.TaskRelation, error) {
 	var out []domain.TaskRelation
 	for rows.Next() {

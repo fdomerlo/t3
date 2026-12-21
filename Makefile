@@ -5,7 +5,7 @@ CMD_PATH := ./cmd/t3
 INSTALL_DIR ?= $(if $(GOPATH),$(GOPATH)/bin,$(HOME)/.local/bin)
 
 VERSION_PKG := github.com/fdomerlo/t3/internal/version
-DEFAULT_VERSION := v1.0.0
+DEFAULT_VERSION := v1.1.0
 LATEST_TAG := $(shell git describe --tags --abbrev=0 2>/dev/null || echo v0.0.0)
 VERSION ?= $(shell git describe --tags --dirty 2>/dev/null || echo $(DEFAULT_VERSION))
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)

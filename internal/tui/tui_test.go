@@ -69,7 +69,7 @@ func setupTestTUI(t *testing.T, initial time.Time) testTUIEnv {
 	checklistSvc := service.NewChecklistService(store, store, service.WithChecklistClock(clock))
 	noteSvc := service.NewNoteService(store, store, service.WithNoteClock(clock))
 	transferSvc := service.NewTransferService(store, store, store, store, service.WithTransferClock(clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store), service.WithTransferNoteRepository(store))
-	reviewSvc := service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(loc))
+	reviewSvc := service.NewReviewService(reportSvc, store, store, service.WithReviewClock(clock), service.WithReviewLocation(loc))
 
 	m := NewModel(context.Background(), Config{
 		TaskSvc:          taskSvc,
@@ -2964,7 +2964,7 @@ func TestTUISyncInitRunAndErrorHandling(t *testing.T) {
 	checkB := service.NewChecklistService(storeB, storeB, service.WithChecklistClock(clock))
 	agendaB := service.NewAgendaService(storeB, storeB, storeB, storeB, service.WithAgendaClock(clock), service.WithAgendaLocation(time.UTC))
 	goalB := service.NewGoalService(storeB, reportB, service.WithGoalClock(clock), service.WithGoalLocation(time.UTC))
-	reviewB := service.NewReviewService(reportB, storeB, storeB, storeB, service.WithReviewClock(clock), service.WithReviewLocation(time.UTC))
+	reviewB := service.NewReviewService(reportB, storeB, storeB, service.WithReviewClock(clock), service.WithReviewLocation(time.UTC))
 	snapB := service.NewSyncSnapshotStore(storeB, storeB, storeB, storeB, storeB, storeB, clock,
 		service.WithSyncSnapshotChecklists(storeB),
 		service.WithSyncSnapshotGoals(storeB),

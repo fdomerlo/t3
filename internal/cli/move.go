@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -65,7 +63,7 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 			}
 			defer func() { _ = closeFn() }()
 
-			cycleID, clearCycle, err := parseCycleTarget(cmd.Context(), svcs, cycleRaw)
+			cycleID, clearCycle, err := svcs.cycle.ResolveFilter(cmd.Context(), cycleRaw)
 			if err != nil {
 				return err
 			}
@@ -120,28 +118,4 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Target cycle (active|<id>|none)")
 	cmd.Flags().StringVar(&priorityRaw, "priority", "", "Target priority (none|low|medium|high|urgent or 0..4)")
 	return cmd
-}
-
-func parseCycleTarget(ctx context.Context, svcs runtimeServices, raw string) (cycleID *int64, clearCycle bool, err error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return nil, false, nil
-	}
-	switch strings.ToLower(trimmed) {
-	case "active":
-		activeCycle, err := svcs.cycle.GetActive(ctx)
-		if err != nil {
-			return nil, false, err
-		}
-		id := activeCycle.ID
-		return &id, false, nil
-	case "none":
-		return nil, true, nil
-	default:
-		id, err := strconv.ParseInt(trimmed, 10, 64)
-		if err != nil || id <= 0 {
-			return nil, false, fmt.Errorf("%w: invalid --cycle target %q (use active, none, or cycle id)", domain.ErrInvalidInput, raw)
-		}
-		return &id, false, nil
-	}
 }

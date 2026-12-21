@@ -31,7 +31,7 @@ func newAgendaCmd(rt *appRuntime) *cobra.Command {
 			}
 			defer func() { _ = closeFn() }()
 
-			cycleID, err := resolveReviewCycleFlag(cmd.Context(), svcs, cycleRaw)
+			cycleID, err := resolveCycleIDOnly(cmd.Context(), svcs, cycleRaw)
 			if err != nil {
 				return err
 			}

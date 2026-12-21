@@ -13,10 +13,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/fdomerlo/t3/internal/xdg"
 )
 
 const (
@@ -51,22 +52,9 @@ type Event struct {
 	AllDay   bool      `json:"all_day"`
 }
 
-// Provider returns events overlapping [from, to).
-type Provider interface {
-	Events(ctx context.Context, from, to time.Time) ([]Event, error)
-}
-
 // DefaultConfigPath returns $XDG_CONFIG_HOME/t3/caldav.json.
 func DefaultConfigPath() (string, error) {
-	base := strings.TrimSpace(os.Getenv(EnvXDGConfig))
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || strings.TrimSpace(home) == "" {
-			return "", fmt.Errorf("resolve user home directory: %w", err)
-		}
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, appDirName, configFileName), nil
+	return xdg.ConfigPath(configFileName)
 }
 
 // LoadConfig reads the CalDAV config; returns ErrNotConfigured when absent.
@@ -121,18 +109,7 @@ func (c Config) password() string {
 	return c.Password
 }
 
-// ParseClock parses HH:MM into minutes since midnight.
-func ParseClock(raw string, fallback string) int {
-	for _, v := range []string{strings.TrimSpace(raw), fallback} {
-		t, err := time.Parse("15:04", v)
-		if err == nil {
-			return t.Hour()*60 + t.Minute()
-		}
-	}
-	return 9 * 60
-}
-
-// Client implements Provider over CalDAV REPORT calendar-query.
+// Client queries calendar events over CalDAV REPORT calendar-query.
 type Client struct {
 	cfg  Config
 	http *http.Client

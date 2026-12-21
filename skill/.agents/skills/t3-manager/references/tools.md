@@ -11,8 +11,8 @@
 | `t3_relation` | List, add, or delete task relations (`blocked_by` / `related`) | `action` (`list\|add\|delete`), `code`, `kind`, `target_code` |
 | `t3_project` | Create, rename, or delete empty projects | `action` (`list\|create\|rename\|delete`), `key`, `name` |
 | `t3_cycle` | Manage sprints/cycles (`close` migrates open tasks) | `action` (`list\|active\|create\|update\|activate\|close\|delete`), `id`, `name`, `start_date`, `end_date`, `active`, `next_cycle_id` |
-| `t3_list_tasks` | Query tasks with filters & search | `project`, `status`, `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |
-| `t3_get_task` | Full context (`description`, `checklist_items`, `notes`, `time_entries`) | `code` *(required)* |
+| `t3_list_tasks` | Query tasks with filters, search, `is_blocked`, and `blocked_by_count` | `project`, `status`, `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |
+| `t3_get_task` | Full context (`description`, `labels`, `relations`, `checklist_items`, `notes`, `time_entries`) | `code` *(required)* |
 | `t3_create_task` | Create task (`INBOX` defaults to `backlog` unless due/status/project/cycle set) | `title` *(required)*, `project`, `description`, `priority`, `estimate_minutes`, `status`, `due`, `recurrence`, `labels`, `cycle`, `checklist` |
 | `t3_update_task` | Update fields (`append_description: true` appends with `\n\n`) | `code` *(required)*, `title`, `description`, `append_description`, `estimate_minutes`, `priority`, `status`, `due`, `recurrence`, `labels`, `project`, `cycle` |
 | `t3_update_task_status` | Transition status (`backlog\|todo\|in_progress\|done\|canceled`) | `code` *(required)*, `status` *(required)* |
@@ -32,11 +32,12 @@
 
 ### CLI `--json` Read Contract
 
-All CLI read commands support clean, ANSI-free `--json` output: `t3 status --json`, `t3 list --json`, `t3 project list --json`, `t3 cycle list --json`, `t3 label list --json`, `t3 checklist list <code> --json`, `t3 note list <code> --json`, `t3 log list <code> --json`, `t3 agenda --json`, `t3 goal --json`, `t3 budget [list|show] --json`, `t3 report --json`, `t3 review --json`, `t3 sync status --json`, `t3 doctor --json`, and `t3 version --json`.
+All CLI read commands support clean, ANSI-free `--json` output: `t3 status --json`, `t3 list --json`, `t3 project list --json`, `t3 cycle list --json`, `t3 label list --json`, `t3 checklist list <code> --json`, `t3 note list <code> --json`, `t3 relation list <code> --json`, `t3 log list <code> --json`, `t3 agenda --json`, `t3 goal --json`, `t3 budget [list|show] --json`, `t3 report --json`, `t3 review --json`, `t3 sync status --json`, `t3 doctor --json`, and `t3 version --json`.
 
 ## Common CLI Equivalents
-- Tasks: `t3 list [--project P] [--status S] [--cycle active] [--json]`, `t3 add "<title>" -p PROJ -s todo`, `t3 edit <code> ...`, `t3 move <code> ...`, `t3 done <code>`
+- Tasks: `t3 list [--project P] [--status S] [--cycle active] [--json]`, `t3 add "<title>" -p PROJ -s todo`, `t3 edit <code> ...`, `t3 move <code>... [status]`, `t3 done <code>`
 - Checklist: `t3 checklist add <code> "<step>"`, `t3 checklist list <code> [--json]`, `t3 checklist done <id>`
+- Relations: `t3 relation add <src> <blocked_by|related> <dst>`, `t3 relation list <code> [--json]`, `t3 relation delete <src> <kind> <dst>`
 - Work log (`Bitácora`): `t3 note add <code> "<body>" --kind <note|decision|blocker|handoff> --author <name>`, `t3 note list <code> [--json]`, `t3 note delete <id>`
-- Timer & logs: `t3 start <code> -n "<note>"`, `t3 stop`, `t3 status --json`, `t3 log add <code> 30m -n "<note>"`
-- Planning & review: `t3 agenda --date today [--json]`, `t3 report --period week [--json]`, `t3 review`, `t3 sync [status|pull|push]`
+- Timer & logs: `t3 start <code> -n "<note>"`, `t3 stop`, `t3 status --json`, `t3 log add <code> --duration 30m -n "<note>"`, `t3 log list <code> [--json]`, `t3 log edit <id> --duration 45m [-n "<note>"]`, `t3 log delete <id>`
+- Planning, budgets & diagnostics: `t3 agenda --date today [--json]`, `t3 goal [set] [--json]`, `t3 budget [list|show|set|delete] [--json]`, `t3 report --period week [--json]`, `t3 review`, `t3 sync [status|pull|push]`, `t3 doctor [--json]`

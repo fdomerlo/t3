@@ -1,17 +1,13 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"io"
-	"strconv"
-	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/fdomerlo/t3/internal/domain"
 	"github.com/fdomerlo/t3/internal/service"
 )
 
@@ -33,7 +29,7 @@ func newReviewCmd(rt *appRuntime) *cobra.Command {
 			}
 			defer func() { _ = closeFn() }()
 
-			cycleID, err := resolveReviewCycleFlag(cmd.Context(), svcs, cycleRaw)
+			cycleID, err := resolveCycleIDOnly(cmd.Context(), svcs, cycleRaw)
 			if err != nil {
 				return err
 			}
@@ -86,7 +82,7 @@ func newReviewCloseCmd(rt *appRuntime) *cobra.Command {
 			}
 			defer func() { _ = closeFn() }()
 
-			cycleID, err := resolveReviewCycleFlag(cmd.Context(), svcs, cycleRaw)
+			cycleID, err := resolveCycleIDOnly(cmd.Context(), svcs, cycleRaw)
 			if err != nil {
 				return err
 			}
@@ -141,26 +137,6 @@ func newReviewCloseCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output close-day result as JSON")
 
 	return cmd
-}
-
-func resolveReviewCycleFlag(ctx context.Context, svcs runtimeServices, cycleRaw string) (*int64, error) {
-	c := strings.TrimSpace(cycleRaw)
-	if c == "" {
-		return nil, nil
-	}
-	if strings.EqualFold(c, "active") {
-		activeCycle, err := svcs.cycle.GetActive(ctx)
-		if err != nil {
-			return nil, err
-		}
-		id := activeCycle.ID
-		return &id, nil
-	}
-	id, err := strconv.ParseInt(c, 10, 64)
-	if err != nil || id <= 0 {
-		return nil, fmt.Errorf("%w: invalid --cycle filter %q (use active or cycle id)", domain.ErrInvalidInput, cycleRaw)
-	}
-	return &id, nil
 }
 
 type jsonPendingReviewItem struct {

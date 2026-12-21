@@ -78,7 +78,6 @@ type Server struct {
 	out         io.Writer
 	err         io.Writer
 	outMu       sync.Mutex
-	initialized bool
 
 	toolDefs     []toolDefinition
 	toolHandlers map[string]toolHandler
@@ -279,7 +278,7 @@ func (s *Server) handleRawMessage(ctx context.Context, raw []byte) {
 		})
 
 	case "notifications/initialized":
-		s.initialized = true
+		return
 
 	case "ping":
 		if isNotification {

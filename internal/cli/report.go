@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/fdomerlo/t3/internal/domain"
 	"github.com/fdomerlo/t3/internal/service"
 )
 
@@ -34,22 +32,9 @@ func newReportCmd(rt *appRuntime) *cobra.Command {
 			}
 			defer func() { _ = closeFn() }()
 
-			var cycleID *int64
-			if c := strings.TrimSpace(cycleRaw); c != "" {
-				if strings.EqualFold(c, "active") {
-					activeCycle, err := svcs.cycle.GetActive(cmd.Context())
-					if err != nil {
-						return err
-					}
-					id := activeCycle.ID
-					cycleID = &id
-				} else {
-					id, err := strconv.ParseInt(c, 10, 64)
-					if err != nil || id <= 0 {
-						return fmt.Errorf("%w: invalid --cycle filter %q (use active or cycle id)", domain.ErrInvalidInput, cycleRaw)
-					}
-					cycleID = &id
-				}
+			cycleID, err := resolveCycleIDOnly(cmd.Context(), svcs, cycleRaw)
+			if err != nil {
+				return err
 			}
 
 			report, err := svcs.report.Generate(cmd.Context(), service.ReportInput{

@@ -43,11 +43,6 @@ func listMigrationFiles() ([]string, error) {
 	return files, nil
 }
 
-// EmbeddedMigrationNames returns all embedded SQL migration filenames in sorted order.
-func EmbeddedMigrationNames() ([]string, error) {
-	return listMigrationFiles()
-}
-
 func tableExists(ctx context.Context, db *sql.DB, name string) (bool, error) {
 	var found int
 	err := db.QueryRowContext(

@@ -129,65 +129,6 @@ func withDisableAutoTick() Option {
 	}
 }
 
-func WithClock(clock service.Clock) Option {
-	return func(m *Model) {
-		if clock != nil {
-			m.clock = clock
-		}
-	}
-}
-
-func WithLocation(loc *time.Location) Option {
-	return func(m *Model) {
-		if loc != nil {
-			m.location = loc
-		}
-	}
-}
-
-func WithPomodoroDurations(focus, brk time.Duration) Option {
-	return func(m *Model) {
-		if focus > 0 {
-			m.pomodoroDur = focus
-		}
-		if brk > 0 {
-			m.breakDur = brk
-		}
-	}
-}
-
-func WithNotifier(notifier Notifier) Option {
-	return func(m *Model) {
-		if notifier != nil {
-			m.notifier = notifier
-		}
-	}
-}
-
-func WithIdleThreshold(threshold time.Duration) Option {
-	return func(m *Model) {
-		if threshold > 0 {
-			m.idleThreshold = threshold
-		}
-	}
-}
-
-func WithViewStore(store ViewStore) Option {
-	return func(m *Model) {
-		if store != nil {
-			m.viewStore = store
-		}
-	}
-}
-
-func WithBell(bell BellFunc) Option {
-	return func(m *Model) {
-		if bell != nil {
-			m.bell = bell
-		}
-	}
-}
-
 type Model struct {
 	ctx          context.Context
 	taskSvc      *service.TaskService
@@ -329,8 +270,7 @@ type Model struct {
 	editEstInput    textinput.Model
 	editDueInput    textinput.Model
 	editRecurInput  textinput.Model
-	editLabelsInput  textinput.Model
-	editLabelPicker  labelPickerState
+	editLabelPicker labelPickerState
 	editProjectID    int64
 	editCycleID      *int64
 	editStatus       domain.TaskStatus
@@ -356,7 +296,6 @@ type Model struct {
 	batchPriorityIdx int
 	batchProjectIdx  int
 	batchCycleID     *int64
-	batchLabelInput  textinput.Model
 	batchLabelPicker labelPickerState
 	moveProjectRefs  []string
 
@@ -479,12 +418,6 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	editRecurIn.CharLimit = 20
 	editRecurIn.Width = 24
 
-	editLabelsIn := textinput.New()
-	editLabelsIn.Placeholder = "bug, backend, urgente..."
-	editLabelsIn.Prompt = ""
-	editLabelsIn.CharLimit = 120
-	editLabelsIn.Width = 44
-
 	entryDurIn := textinput.New()
 	entryDurIn.Placeholder = "45m, 1h15m..."
 	entryDurIn.Prompt = ""
@@ -550,12 +483,6 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	importPathIn.Prompt = ""
 	importPathIn.CharLimit = 200
 	importPathIn.Width = 44
-
-	batchLabelIn := textinput.New()
-	batchLabelIn.Placeholder = "backend, urgente..."
-	batchLabelIn.Prompt = ""
-	batchLabelIn.CharLimit = 120
-	batchLabelIn.Width = 44
 
 	checklistIn := textinput.New()
 	checklistIn.Placeholder = "Nuevo paso de checklist..."
@@ -734,7 +661,6 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		editEstInput:        editEstIn,
 		editDueInput:        editDueIn,
 		editRecurInput:      editRecurIn,
-		editLabelsInput:     editLabelsIn,
 		editLabelPicker:     labelPickerState{input: newLabelPickerInput("filtrar o crear label...")},
 		entryDurInput:       entryDurIn,
 		entryNoteInput:      entryNoteIn,
@@ -750,7 +676,6 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		saveViewInput:       saveViewIn,
 		exportPathInput:     exportPathIn,
 		importPathInput:     importPathIn,
-		batchLabelInput:     batchLabelIn,
 		batchLabelPicker:    labelPickerState{input: newLabelPickerInput("filtrar o crear (coma para varios)...")},
 		goalDailyInput:      goalDailyIn,
 		goalWeeklyInput:     goalWeeklyIn,
@@ -971,14 +896,6 @@ func (m Model) splitWidths() (leftW, rightW int) {
 		rightW = 36
 	}
 	return leftW, rightW
-}
-
-func (m Model) taskTableWidth() int {
-	if m.isSplitView() {
-		leftW, _ := m.splitWidths()
-		return leftW
-	}
-	return m.effectiveWidth()
 }
 
 func (m Model) detailPaneWidth() int {

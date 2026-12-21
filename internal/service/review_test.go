@@ -25,7 +25,7 @@ func TestReviewServiceGetDailyReviewAndCloseDay(t *testing.T) {
 	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store))
 	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(clock))
 	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(loc))
-	reviewSvc := service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(loc))
+	reviewSvc := service.NewReviewService(reportSvc, store, store, service.WithReviewClock(clock), service.WithReviewLocation(loc))
 
 	// Create 4 tasks across statuses.
 	t1, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Active timer task", Status: domain.StatusTodo, Priority: domain.PriorityHigh})
@@ -129,7 +129,7 @@ func TestReviewServiceAuditFixesAndTimerProjectCycleInvariants(t *testing.T) {
 	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(clock))
 	projSvc := service.NewProjectService(store, service.WithProjectClock(clock))
 	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock), service.WithCycleLocation(art))
-	reviewSvc := service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(art), service.WithReviewTaskService(taskSvc))
+	reviewSvc := service.NewReviewService(reportSvc, store, store, service.WithReviewClock(clock), service.WithReviewLocation(art), service.WithReviewTaskService(taskSvc))
 
 	// 1. CycleService.Create uses local TZ (2026-12-21, not UTC 2026-12-22).
 	cyc, err := cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Local Sprint"})

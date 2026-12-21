@@ -1,17 +1,14 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/fdomerlo/t3/internal/domain"
 	"github.com/fdomerlo/t3/internal/service"
 )
 
@@ -34,7 +31,7 @@ func newBudgetCmd(rt *appRuntime) *cobra.Command {
 			defer func() { _ = closeFn() }()
 
 			if strings.TrimSpace(projectKey) != "" || strings.TrimSpace(cycleRaw) != "" {
-				cycleID, err := resolveBudgetCycleID(cmd.Context(), svcs, cycleRaw)
+				cycleID, err := resolveCycleIDOnly(cmd.Context(), svcs, cycleRaw)
 				if err != nil {
 					return err
 				}
@@ -97,7 +94,7 @@ func newBudgetShowCmd(rt *appRuntime) *cobra.Command {
 			}
 			defer func() { _ = closeFn() }()
 
-			cycleID, err := resolveBudgetCycleID(cmd.Context(), svcs, cycleRaw)
+			cycleID, err := resolveCycleIDOnly(cmd.Context(), svcs, cycleRaw)
 			if err != nil {
 				return err
 			}
@@ -176,7 +173,7 @@ func newBudgetSetCmd(rt *appRuntime) *cobra.Command {
 			}
 			defer func() { _ = closeFn() }()
 
-			cycleID, err := resolveBudgetCycleID(cmd.Context(), svcs, cycleRaw)
+			cycleID, err := resolveCycleIDOnly(cmd.Context(), svcs, cycleRaw)
 			if err != nil {
 				return err
 			}
@@ -230,7 +227,7 @@ func newBudgetDeleteCmd(rt *appRuntime) *cobra.Command {
 			}
 			defer func() { _ = closeFn() }()
 
-			cycleID, err := resolveBudgetCycleID(cmd.Context(), svcs, cycleRaw)
+			cycleID, err := resolveCycleIDOnly(cmd.Context(), svcs, cycleRaw)
 			if err != nil {
 				return err
 			}
@@ -248,26 +245,6 @@ func newBudgetDeleteCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().StringVarP(&projectKey, "project", "p", "", "Project key")
 	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Cycle (active|<id>)")
 	return cmd
-}
-
-func resolveBudgetCycleID(ctx context.Context, svcs runtimeServices, cycleRaw string) (*int64, error) {
-	c := strings.TrimSpace(cycleRaw)
-	if c == "" {
-		return nil, nil
-	}
-	if strings.EqualFold(c, "active") {
-		active, err := svcs.cycle.GetActive(ctx)
-		if err != nil {
-			return nil, err
-		}
-		id := active.ID
-		return &id, nil
-	}
-	id, err := strconv.ParseInt(c, 10, 64)
-	if err != nil || id <= 0 {
-		return nil, fmt.Errorf("%w: invalid --cycle filter %q (use active or cycle id)", domain.ErrInvalidInput, cycleRaw)
-	}
-	return &id, nil
 }
 
 type jsonBurnDownPoint struct {

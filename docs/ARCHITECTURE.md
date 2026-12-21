@@ -14,6 +14,9 @@ cmd/t3/main.go (entrypoint)
     ├── internal/sync/config (XDG sync.json resolution & device_id generation)
     ├── internal/sync/git (Git CLI wrapper: clone, pull --rebase, push, conflicts)
     ├── internal/sync/rclone (legacy remote DB snapshot push/pull via rclone CLI)
+    ├── internal/doctor (read-only health checks & URL credential redaction)
+    ├── internal/calendar (read-only CalDAV REPORT client & ICS parser)
+    ├── internal/xdg (shared XDG_CONFIG_HOME / XDG_DATA_HOME path resolution)
     ├── internal/version (ldflags + runtime/debug.BuildInfo metadata)
     └── internal/service (application use cases & transactional orchestration)
         ├── TaskService
@@ -27,6 +30,8 @@ cmd/t3/main.go (entrypoint)
         ├── ChecklistService
         ├── NoteService
         ├── GoalService
+        ├── BudgetService
+        ├── RelationService
         ├── TransferService
         └── SyncService (+ SyncSnapshotStore & LWW conflict resolver)
             └── internal/storage/sqlite (SQLite repositories, migrations, snapshots)
@@ -35,13 +40,14 @@ cmd/t3/main.go (entrypoint)
 
 ### Package Responsibilities
 
-- **`internal/domain`**: Pure Go entities (`Project`, `Cycle`, `Task`, `Label`, `ChecklistItem`, `TaskNote`, `TimeEntry`, `FocusSettings`, `Tombstone`), globally unique `sync_id` generation (`NewSyncID`), due-date and recurrence rules, status/priority enums, validation rules, sentinel errors (`ErrNotFound`, `ErrNoActiveTimer`, `ErrActiveCycleExists`, `ErrInvalidInput`, `ErrDuplicateKey`), and repository interfaces (including `NoteRepository` and `SyncRepository`).
-- **`internal/storage/sqlite`**: Concrete SQLite implementation of all repository interfaces, XDG database path resolution (`--db` > `T3_DB_PATH` > `$XDG_DATA_HOME` > `~/.local/share`), 11 embedded SQL migrations (`001_init.sql` through `011_time_budgets.sql`) with automatic pre-migration backup (`VACUUM INTO`) and `sync_id` backfill on open, transactional checklist/note `updated_at` bumping, and snapshot/restore primitives.
-- **`internal/service`**: Application services coordinating business logic, clock injection (`service.Clock` for deterministic UTC testing), local-timezone report slicing, daily review & agenda planning, recurring occurrence spawning, focus goals & progress calculation, structured task notes (`NoteService`), JSON v2 / Markdown export/import, and Git multi-device sync (`SyncService`, `SyncSnapshotStore`, LWW conflict resolution).
+- **`internal/domain`**: Pure Go entities (`Project`, `Cycle`, `Task`, `Label`, `ChecklistItem`, `TaskNote`, `TimeEntry`, `FocusSettings`, `TimeBudget`, `TaskRelation`, `Tombstone`), globally unique `sync_id` generation (`NewSyncID`), due-date and recurrence rules, status/priority enums, validation rules, sentinel errors (`ErrNotFound`, `ErrNoActiveTimer`, `ErrActiveCycleExists`, `ErrInvalidInput`, `ErrDuplicateKey`), and repository interfaces (including `NoteRepository`, `TimeBudgetRepository`, `TaskRelationRepository`, and `SyncRepository`).
+- **`internal/storage/sqlite`**: Concrete SQLite implementation of all repository interfaces, XDG database path resolution (`--db` > `T3_DB_PATH` > `$XDG_DATA_HOME` > `~/.local/share`), 13 embedded SQL migrations (`001_init.sql` through `013_indexes.sql`) with `_txlock=immediate`, `_busy_timeout=5000`, transactional `schema_migrations` checks, automatic pre-migration backup (`VACUUM INTO`, mode `0600`) and `sync_id` backfill on open, transactional checklist/note/label `updated_at` bumping, and WAL-safe atomic snapshot/restore primitives.
+- **`internal/service`**: Application services coordinating business logic, clock injection (`service.Clock` for deterministic UTC testing), local-timezone report slicing, daily review & agenda planning (with optional CalDAV events), recurring occurrence spawning, focus goals & progress calculation, budgets & burn-down (`BudgetService`), task relations & cycle detection (`RelationService`), structured task notes (`NoteService`), JSON v2 / Markdown export/import, and Git multi-device sync (`SyncService`, `SyncSnapshotStore`, LWW conflict resolution).
+- **`internal/doctor` & `internal/calendar` & `internal/xdg`**: Read-only health checks with URL/secret redaction (`internal/doctor`), stdlib-only read-only CalDAV `REPORT` client and ICS parser (`internal/calendar`), and shared XDG path resolution (`internal/xdg`).
 - **`internal/sync/config` & `internal/sync/git`**: XDG configuration (`sync.json`) with flag > env > config > default precedence and a stdlib-only `os/exec` wrapper around the system `git` binary (no `go-git` dependency).
-- **`internal/cli`**: Thin Cobra adapters translating flags and arguments into service calls, formatting tables or clean JSON payloads (`--json`), including `t3 note` and `t3 sync` (`init`, `status`, `pull`, `push`).
-- **`internal/tui`**: Interactive Elm-architecture terminal UI using `bubbletea`, `bubbles` (`viewport`, `textinput`, `help`), and `lipgloss`, with a custom semantic-colored task table renderer, split-view pane focus, detail sections (`Checklist` / `Bitácora` / `Time Entries`), mouse row selection/wheel scrolling, inline quick-capture token parsing, Pomodoro/break notifications, integrated Git sync (`S`, `Ctrl+K`, setup modal, status badge), adaptive tick scheduling with `PRAGMA data_version` live external reload, and DEC 2026 synchronized rendering. Leaving the TUI does not stop active timers in SQLite.
-- **`internal/mcp`**: Stdlib-only Model Context Protocol server over `stdin`/`stdout` (`encoding/json` + `bufio.Scanner`), exposing 21 tool adapters (`t3_list_projects`, `t3_project`, `t3_cycle`, `t3_list_tasks`, `t3_get_task`, `t3_create_task`, `t3_update_task`, `t3_update_task_status`, `t3_move_task`, `t3_delete_task`, `t3_list_labels`, `t3_checklist`, `t3_note`, `t3_agenda`, `t3_goal`, `t3_budget`, `t3_report`, `t3_review`, `t3_sync`, `t3_timer`, `t3_log`) and MCP Resources (`resources/list`, `resources/read` for `t3://context/active`) backed directly by the application services.
+- **`internal/cli`**: Thin Cobra adapters translating flags and arguments into service calls, formatting tables or clean ANSI-free JSON payloads (`writeJSON` / `writeCompactJSON`), including `t3 note`, `t3 relation`, `t3 log` (`add`/`list`/`edit`/`delete`), `t3 doctor`, and `t3 sync` (`init`, `status`, `pull`, `push`).
+- **`internal/tui`**: Interactive Elm-architecture terminal UI using `bubbletea`, `bubbles` (`viewport`, `textinput`, `help`), and `lipgloss`, with a custom semantic-colored task table renderer, split-view pane focus, detail sections (`Checklist` / `Bitácora` / `Time Entries`), interactive multi-select label picker (`i` / `A`), Eisenhower Matrix 2×2 (`E`), modals (`doctor`, `budget`, `snapshot create/restore`, `relation`), mouse row selection/wheel scrolling, inline quick-capture token parsing, Pomodoro/break notifications, integrated Git sync (`S`, `Ctrl+K`, setup modal, status badge), adaptive tick scheduling with `PRAGMA data_version` live external reload, and DEC 2026 synchronized rendering. Leaving the TUI does not stop active timers in SQLite.
+- **`internal/mcp`**: Stdlib-only Model Context Protocol server over `stdin`/`stdout` (`encoding/json` + `bufio.Scanner`), exposing 22 tool adapters (`t3_list_projects`, `t3_project`, `t3_cycle`, `t3_list_tasks`, `t3_get_task`, `t3_create_task`, `t3_update_task`, `t3_update_task_status`, `t3_move_task`, `t3_delete_task`, `t3_list_labels`, `t3_checklist`, `t3_note`, `t3_relation`, `t3_agenda`, `t3_goal`, `t3_budget`, `t3_report`, `t3_review`, `t3_sync`, `t3_timer`, `t3_log`) and MCP Resources (`resources/list`, `resources/read` for `t3://context/active`) backed directly by the application services.
 
 ## Key Design Decisions
 
@@ -93,17 +99,17 @@ Because WAL-mode SQLite databases span multiple files (`data.db`, `data.db-wal`,
 To synchronize multiple workstations safely without overwriting binary SQLite files, `t3 sync` exports local state into a deterministic, partitioned Git working tree (`$XDG_DATA_HOME/t3/sync-repo`) while keeping SQLite as the single source of truth:
 
 - **Stable identity & tombstones (`008_sync_identity.sql`)**: `cycles`, `tasks`, and `time_entries` carry a unique immutable `sync_id` (UUIDv4, backfilled automatically on existing DBs). Deletes record rows in `sync_tombstones` so removals propagate deterministically across devices. Checklist mutations strictly bump the parent task's `tasks.updated_at` so task-level LWW preserves checklist changes.
-- **Partitioned deterministic layout**: `projects.json`, `labels.json`, `cycles.json`, `focus_settings.json`, `views.json` (optional), `tombstones.json`, one JSON file per task (`tasks/<sync_id>.json`, embedding `labels`, `recurrence`, and `checklist`), and append-friendly monthly JSONL logs for closed time entries (`time_entries/YYYY-MM.jsonl`). Running timers (`ended_at == NULL`) remain strictly local until stopped.
-- **Rebase & automatic LWW conflict resolution**: `SyncService` executes `export -> commit -> git pull --rebase -> apply -> push`. If two devices edit the same file concurrently, `sync_conflict.go` resolves conflicts automatically (LWW by `updated_at` for tasks and `focus_settings.json`, set-union/deduplication for `projects.json`, `labels.json`, `tombstones.json`, and `time_entries/*.jsonl`). Code collisions (e.g., two devices creating `INBOX-5` offline) are resolved deterministically by reassigning the newer task to the next free correlative code in its project.
+- **Partitioned deterministic layout**: `projects.json`, `labels.json`, `cycles.json`, `focus_settings.json`, `budgets.json`, `relations.json`, `views.json` (optional), `tombstones/*.jsonl`, one JSON file per task (`tasks/<sync_id>.json`, embedding `labels`, `recurrence`, `checklist`, and `notes`), and append-friendly monthly JSONL logs for closed time entries (`time_entries/YYYY-MM.jsonl`). Running timers (`ended_at == NULL`) remain strictly local until stopped.
+- **Rebase & automatic LWW conflict resolution**: `SyncService` executes `export -> commit -> git pull --rebase -> apply -> push`. If two devices edit the same file concurrently, `sync_conflict.go` resolves conflicts automatically (LWW by `updated_at` for tasks, `budgets.json`, and `focus_settings.json`, merging concurrent `task_notes` by `SyncID`, canonicalizing `related` edges by `SyncID`, and set-union/deduplication for `projects.json`, `labels.json`, `relations.json`, `tombstones/*.jsonl`, and `time_entries/*.jsonl`). Code collisions (e.g., two devices creating `INBOX-5` offline) are resolved deterministically by reassigning the newer task to the next free correlative code in its project.
 - **Safe in-process TUI sync**: When invoked from the TUI (`S` or `Ctrl+K`), `SyncService` creates a safety backup snapshot via `VACUUM INTO` and applies imported changes in-process through `SyncSnapshotStore` so open SQLite connections remain valid and active views reload cleanly.
 
 #### Sync Format Versioning, Guarantees, Limits & Recovery Runbook
 
 - **Versioned snapshot contract (`meta.json`)**: Every Git sync snapshot writes `meta.json` with:
   - `format`: `"t3-git-sync"`
-  - `schema_version`: `2` (current writer version)
+  - `schema_version`: `3` (current writer version)
   - `min_compatible_version`: `1`
-  Before importing remote changes on `init` (clone), `pull`, or `sync`, `ValidateSyncSnapshotMeta` verifies `format`, `schema_version <= 2`, and `min_compatible_version <= 2`. Older/newer incompatible snapshots fail fast **before** touching local SQLite and still record a local safety backup (`<data.db>.pre-sync.<YYYYMMDD-HHMMSS>.bak`) when configured.
+  Before importing remote changes on `init` (clone), `pull`, or `sync`, `ValidateSyncSnapshotMeta` verifies `format`, `schema_version <= 3`, and `min_compatible_version <= 3`. Older/newer incompatible snapshots fail fast **before** touching local SQLite and still record a local safety backup (`<data.db>.pre-sync.<YYYYMMDD-HHMMSS>.bak`) when configured.
 - **Guarantees**:
   - Single-file SQLite remains the local source of truth; sync never overwrites binary DB files when using Git.
   - Closed time entries (`time_entries/YYYY-MM.jsonl`), projects, labels, and tombstones merge as idempotent unions.
@@ -133,23 +139,25 @@ To synchronize multiple workstations safely without overwriting binary SQLite fi
 | Projects (list/create/rename/delete empty) | `N`, `P` selector | `t3 project` (`list --json`) | `t3_list_projects`, `t3_project` |
 | Cycles (list/create/update/activate/close/delete) | `C`, cycle toggle `c` | `t3 cycle` (`list --json`) | `t3_cycle` |
 | Tasks (list/inspect/create/edit/move/done/delete) | List, `i`/`e`, `m`, `d`, `x`, batch `v`/`V` | `t3 list --json`, `add`, `edit`, `move`, `done`, `delete` | `t3_list_tasks`, `t3_get_task`, `t3_create_task`, `t3_update_task`, `t3_update_task_status`, `t3_move_task`, `t3_delete_task` |
-| Labels | `L`, `A`, quick-capture `+tag` | `t3 label` (`list --json`) | `t3_list_labels` |
+| Labels | `L`, interactive picker (`i` / `A`), quick-capture `+tag` | `t3 label` (`list --json`) | `t3_list_labels` |
 | Checklists | Detail panel (`c`/`v`/`x`) | `t3 checklist` (`list --json`) | `t3_checklist` |
 | Work Log Notes (`TaskNote`) | Detail Bitácora (`b`) | `t3 note` (`list --json`) | `t3_note` |
+| Task Relations (`blocked_by` / `related`) | Badges, detail panel, `Ctrl+K` modal | `t3 relation` (`add`/`list --json`/`delete`), `is_blocked`/`blocked_by_count` | `t3_relation`, `is_blocked`/`blocked_by_count` |
+| Eisenhower Matrix (2×2) | `E` / header button | *(intentional: TUI view)* | *(intentional: TUI view)* |
+| CalDAV Calendar (read-only) | Agenda (`a`) | `t3 agenda --json` (`calendar_events`) | `t3_agenda` (`calendar_events`) |
 | Timer & Pomodoro | `t`/`space`, `R`, `o` | `t3 start`, `resume`, `stop`, `status --json` | `t3_timer` (`start`/`resume`/`stop`/`status`) |
-| Manual Time Entries | Detail (`a`/`e`/`x`) | `t3 log add`, `t3 log list --json` | `t3_log` (`add`/`list`/`edit`/`delete`) |
+| Manual Time Entries | Detail (`a`/`e`/`x`) | `t3 log add`, `list --json`, `edit`, `delete` | `t3_log` (`add`/`list`/`edit`/`delete`) |
 | Daily Agenda | `a` | `t3 agenda --json`, `plan` | `t3_agenda` (`view`/`plan`) |
 | Focus Goals & Breaks | `O` | `t3 goal --json`, `set` | `t3_goal` (`status`/`set`) |
-| Time Budgets & Burn-Down | Reports (`T`) | `t3 budget` (`list`/`show`/`set`/`delete`, `--json`) | `t3_budget` (`list`/`show`/`set`/`delete`) |
+| Time Budgets & Burn-Down | Reports (`T` → `b`), `Ctrl+K` modal | `t3 budget` (`list`/`show`/`set`/`delete`, `--json`) | `t3_budget` (`list`/`show`/`set`/`delete`) |
 | Time Reports | `T` | `t3 report --json` (optional `budget`) | `t3_report` (optional `budget`) |
 | Daily Review | `r` | `t3 review --json`, `close --json` | `t3_review` (`status`/`close`) |
 | Git / rclone Sync | `S`, `Ctrl+K` | `t3 sync` (`--json`, `init`/`status`/`pull`/`push`) | `t3_sync` (on-demand only) |
-| Snapshots / Export / Import | Export/Import modal | `t3 snapshot`, `t3 export`, `t3 import --json` | *(intentional: CLI/TUI only)* |
-| Health Diagnostics | *(intentional: CLI only)* | `t3 doctor --json` | *(intentional: CLI only)* |
+| Snapshots / Export / Import | `Ctrl+K` create/restore & export/import modals | `t3 snapshot`, `t3 export`, `t3 import --json` | *(intentional: CLI/TUI only)* |
+| Health Diagnostics | `Ctrl+K` Doctor modal | `t3 doctor --json` | *(intentional: CLI/TUI only)* |
 | Command Palette / Saved Views | `Ctrl+K` | *(intentional: TUI only)* | *(intentional: TUI only)* |
 | Active Session Context | Header/status bar | `t3 status --json` | Resource `t3://context/active` |
 
 **Intentional differences:**
 - `t3 doctor` and `snapshot`/`export`/`import` remain outside MCP because they operate on local filesystem paths or backups best managed explicitly by the user/operator.
-- Pomodoro countdown alerts and command palette/saved views are interactive UI features restricted to the TUI.
-- `t3 log edit`/`delete` remain TUI/MCP-only for now; CLI exposes `t3 log add` and `t3 log list --json`.
+- Eisenhower Matrix, Pomodoro countdown alerts, and command palette/saved views are interactive UI features restricted to the TUI.

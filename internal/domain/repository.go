@@ -64,8 +64,6 @@ type LabelRepository interface {
 	ListLabels(ctx context.Context) ([]Label, error)
 	DeleteLabel(ctx context.Context, name string) error
 	SetTaskLabels(ctx context.Context, taskID int64, names []string) error
-	ListTaskLabels(ctx context.Context, taskID int64) ([]Label, error)
-	ListLabelsForTasks(ctx context.Context, taskIDs []int64) (map[int64][]string, error)
 }
 
 type ChecklistRepository interface {
@@ -76,13 +74,11 @@ type ChecklistRepository interface {
 	UpdateChecklistItem(ctx context.Context, id int64, title string, done bool) (ChecklistItem, error)
 	DeleteChecklistItem(ctx context.Context, id int64) error
 	ReplaceTaskChecklist(ctx context.Context, taskID int64, items []ChecklistItem) error
-	ChecklistProgressForTasks(ctx context.Context, taskIDs []int64) (map[int64]ChecklistProgress, error)
 }
 
 type NoteRepository interface {
 	CreateNote(ctx context.Context, note TaskNote) (TaskNote, error)
 	ListNotesByTask(ctx context.Context, taskID int64) ([]TaskNote, error)
-	GetNoteByID(ctx context.Context, id int64) (TaskNote, error)
 	DeleteNote(ctx context.Context, id int64) error
 	ReplaceTaskNotes(ctx context.Context, taskID int64, notes []TaskNote) error
 }
@@ -104,17 +100,14 @@ type TaskRelationRepository interface {
 	DeleteRelation(ctx context.Context, sourceTaskID, targetTaskID int64, kind RelationKind) error
 	ListRelationsForTask(ctx context.Context, taskID int64) ([]TaskRelation, error)
 	ListAllRelations(ctx context.Context) ([]TaskRelation, error)
-	GetRelationBySyncID(ctx context.Context, syncID string) (TaskRelation, error)
 }
 
 type SyncRepository interface {
 	GetTaskBySyncID(ctx context.Context, syncID string) (Task, error)
-	GetCycleBySyncID(ctx context.Context, syncID string) (Cycle, error)
 	GetTimeEntryBySyncID(ctx context.Context, syncID string) (TimeEntry, error)
 	UpsertTaskBySyncID(ctx context.Context, task Task) (Task, error)
 	UpsertCycleBySyncID(ctx context.Context, cycle Cycle) (Cycle, error)
 	UpsertTimeEntryBySyncID(ctx context.Context, entry TimeEntry) (TimeEntry, error)
 	ListTombstones(ctx context.Context) ([]Tombstone, error)
-	RecordTombstone(ctx context.Context, tombstone Tombstone) error
 	ApplyTombstone(ctx context.Context, tombstone Tombstone) error
 }

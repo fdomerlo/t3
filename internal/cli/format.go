@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,17 @@ import (
 	"github.com/fdomerlo/t3/internal/domain"
 	"github.com/fdomerlo/t3/internal/service"
 )
+
+func resolveCycleIDOnly(ctx context.Context, svcs runtimeServices, raw string) (*int64, error) {
+	id, onlyNoCycle, err := svcs.cycle.ResolveFilter(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	if onlyNoCycle {
+		return nil, fmt.Errorf("%w: invalid --cycle filter %q (use active or cycle id)", domain.ErrInvalidInput, raw)
+	}
+	return id, nil
+}
 
 func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)

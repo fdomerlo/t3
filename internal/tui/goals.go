@@ -197,11 +197,7 @@ func (m *Model) checkBreakReminder() tea.Cmd {
 
 	if entryID != m.lastBreakEntryID {
 		m.lastBreakEntryID = entryID
-		if elapsed >= interval {
-			m.nextBreakAt = interval
-		} else {
-			m.nextBreakAt = interval
-		}
+		m.nextBreakAt = interval
 	}
 	if m.nextBreakAt <= 0 {
 		m.nextBreakAt = interval

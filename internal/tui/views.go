@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/fdomerlo/t3/internal/xdg"
 )
 
 // SavedView captures the current filter combination so it can be restored later.
@@ -59,15 +61,11 @@ func DefaultViewStore() ViewStore {
 }
 
 func defaultViewsPath() string {
-	base := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return ""
-		}
-		base = filepath.Join(home, ".config")
+	p, err := xdg.ConfigPath("views.json")
+	if err != nil {
+		return ""
 	}
-	return filepath.Join(base, "t3", "views.json")
+	return p
 }
 
 func (s *fileViewStore) Load() ([]SavedView, error) {

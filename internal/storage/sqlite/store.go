@@ -84,13 +84,40 @@ func OpenWithOptions(ctx context.Context, dbPath string, opts OpenOptions) (*Sto
 		"PRAGMA foreign_keys = ON;",
 		"PRAGMA busy_timeout = 5000;",
 	}
-	if !isMemory {
-		pragmas = append(pragmas, "PRAGMA journal_mode = WAL;")
-	}
 	for _, pragma := range pragmas {
 		if _, err := db.ExecContext(ctx, pragma); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("execute %q: %w", pragma, err)
+		}
+	}
+	if !isMemory {
+		const (
+			walPragma  = "PRAGMA journal_mode = WAL;"
+			maxRetries = 40
+			backoff    = 25 * time.Millisecond
+		)
+		var lastErr error
+		for attempt := 0; attempt < maxRetries; attempt++ {
+			if _, err := db.ExecContext(ctx, walPragma); err == nil {
+				lastErr = nil
+				break
+			} else {
+				lastErr = err
+				low := strings.ToLower(err.Error())
+				if !strings.Contains(low, "database is locked") && !strings.Contains(err.Error(), "SQLITE_BUSY") {
+					break
+				}
+			}
+			select {
+			case <-ctx.Done():
+				_ = db.Close()
+				return nil, fmt.Errorf("execute %q: %w", walPragma, ctx.Err())
+			case <-time.After(backoff):
+			}
+		}
+		if lastErr != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("execute %q: %w", walPragma, lastErr)
 		}
 	}
 

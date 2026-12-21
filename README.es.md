@@ -16,7 +16,7 @@ Gestor de tareas, ciclos/sprints y seguimiento de tiempo (*time tracking*) **loc
 - **Time tracking persistente**: invariante en SQLite de un único cronómetro activo (iniciar un timer nuevo cierra atómicamente el anterior), registros manuales retroactivos (`t3 log add`) y edición de sesiones desde la TUI.
 - **Fechas límite y vistas temporales**: `due_date` por tarea con filtros `Hoy` / `Próximas` / `Vencidas`, resaltado de vencidas y paridad `t3 add/edit/list --due` en CLI y MCP.
 - **Labels reutilizables**: catálogo compartido de etiquetas y tags por tarea con tokens de captura rápida (`label:` / `+tag`), filtros por label en la TUI y `t3 label add|list|delete` en la CLI.
-- **TUI responsiva en Bubble Tea**: tabla con colores semánticos, alerta visual de sobre-estimación, paginación y pestañas tipo botón (`Activas`, `Todas`, `Backlog`); vista dividida (*Split View*) con foco por panel y vista previa en vivo; captura rápida con tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`, `due:mañana`, `label:bug`), barra inferior tipo *statusline*, ayuda contextual (`?`), paleta de comandos (`Ctrl+K`) con vistas guardadas, detección de inactividad del timer, modo Pomodoro (`--pomodoro`, `--break`), Resumen Diario interactivo (`r`) y formularios de alta de ciclos (`C`) y proyectos (`N`).
+- **TUI responsiva en Bubble Tea**: tabla con colores semánticos, alerta de sobre-estimación y badges de bloqueo (`⛔`), paginación y pestañas tipo botón (`Activas`, `Todas`, `Backlog` — Backlog omite el filtro de ciclo activo); vista dividida (*Split View*) con foco por panel y vista previa en vivo; Matriz de Eisenhower (`E`); selector interactivo multi-selección de etiquetas (`i` / `A`); captura rápida con tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`, `due:mañana`, `label:bug`), barra inferior tipo *statusline*, ayuda contextual (`?`), paleta de comandos (`Ctrl+K`) con `doctor`, `budget`, `snapshot create/restore`, `relation`, exportar/importar y vistas guardadas, detección de inactividad del timer, modo Pomodoro (`--pomodoro`, `--break`), Resumen Diario interactivo (`r`), eventos CalDAV opcionales en Agenda (`a`) y formularios de alta de ciclos (`C`) y proyectos (`N`).
 - **Salidas `--json` para scripts**: `t3 status --json` en una única línea sin códigos ANSI con detección de sesión excedida (`--warn-after`) para Waybar/tmux, además de `--json` en `list`, `report`, `review`, `import` y `version`.
 - **Respaldos seguros y sincronización multi-dispositivo**: snapshots consistentes en caliente vía `VACUUM INTO` (`t3 snapshot`) con verificación de integridad, sincronización multi-dispositivo vía Git (`t3 sync init|status|pull|push` y `S` / `Ctrl+K` en la TUI) con snapshots JSON/JSONL deterministas particionados, tombstones y resolución automática de conflictos LWW, además de sincronización legacy con `rclone` (`--backend rclone`).
 - **Servidor MCP nativo por stdio**: servidor JSON-RPC 2.0 sin dependencias externas (`t3 mcp`) que expone proyectos, tareas, cambios de estado y cronómetro a asistentes de IA.
@@ -99,6 +99,11 @@ t3 note add INBOX-1 "Decidimos mantener sync explícito bajo demanda" --kind dec
 t3 note list INBOX-1 --json
 t3 note delete 1
 
+# Vincular relaciones entre tareas (blocked_by | related)
+t3 relation add INBOX-1 blocked_by INBOX-2
+t3 relation list INBOX-1 --json
+t3 relation delete INBOX-1 blocked_by INBOX-2
+
 # Tareas recurrentes y Agenda diaria (planificación "Hoy" / "Mañana")
 t3 add "Daily standup" --due today --recur daily -e 15m
 t3 agenda --date today
@@ -135,8 +140,11 @@ t3 status --json --warn-after 50m
 t3 stop
 t3 resume   # reanuda el timer en la última tarea usada
 
-# Registrar tiempo manualmente
+# Registrar, consultar, editar o eliminar tiempo manual
 t3 log add INBOX-1 --duration 45m -n "Revisión de diseño"
+t3 log list INBOX-1 --json
+t3 log edit 1 --duration 1h -n "Revisión extendida"
+t3 log delete 1
 
 # Reportes de tiempo, metas de foco y resumen diario
 t3 report --period week --project INBOX
@@ -197,7 +205,7 @@ t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
 
 ### Integración con barras de estado (`t3 status --json`)
 
-`t3 status --json` imprime una única línea JSON válida sin códigos ANSI, lista para scripts de Waybar, tmux o Polybar. El resto de comandos de lectura también ofrecen salida `--json` estable y libre de ANSI (`list`, `project list`, `cycle list`, `label list`, `checklist list`, `note list`, `log list`, `agenda`, `goal`, `budget`, `report`, `review`, `sync status`, `doctor` y `version`):
+`t3 status --json` imprime una única línea JSON válida sin códigos ANSI, lista para scripts de Waybar, tmux o Polybar. El resto de comandos de lectura también ofrecen salida `--json` estable y libre de ANSI (`list`, `project list`, `cycle list`, `label list`, `checklist list`, `note list`, `relation list`, `log list`, `agenda`, `goal`, `budget`, `report`, `review`, `sync status`, `doctor` y `version`):
 
 ```json
 {"active":true,"task_code":"INBOX-1","task_title":"Implementar servidor MCP","project_key":"INBOX","elapsed_seconds":3060,"elapsed_formatted":"00:51:00","overdue":true,"pending_count":4}
@@ -244,6 +252,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | `r` | Abrir modal de Resumen Diario |
 | `a` | Abrir vista de Agenda diaria y Timeline (`Hoy` / `Mañana` / `Ayer`) |
 | `T` | Abrir vista de Reportes de tiempo (`Hoy`, `Ayer`, `Semana`) |
+| `E` | Abrir Matriz de Eisenhower (2×2 urgencia/importancia) |
 | `S` | Abrir el submenú de Sync en la barra superior (Sincronizar ahora, Pull, Push, Ver estado, Configurar repo Git; pulsar `S` adentro sincroniza directo) |
 | `Esc` | Limpiar búsqueda activa o cerrar panel abierto |
 | `?` | Mostrar/ocultar ayuda completa |
@@ -253,7 +262,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 
 | Contexto | Atajo | Acción |
 | :--- | :--- | :--- |
-| Panel de detalle | `i` / `E` / `Enter` | Editar título, descripción, estimación, fecha límite, recurrencia, labels, ciclo, estado, prioridad y proyecto |
+| Panel de detalle | `i` / `Enter` | Editar título, descripción, estimación, fecha límite, recurrencia, labels (selector multi-selección), ciclo, estado, prioridad y proyecto |
 | Panel de detalle | `c` / `v` / `b` / `Tab` | Agregar paso a checklist / marcar paso / agregar nota en Bitácora (`Tab` rota el tipo dentro del alta) / alternar entre `Checklist` → `Bitácora` → `Time Entries` |
 | Aviso de inactividad | `s` / `Enter` / `Esc` | Mantener el timer corriendo |
 | Aviso de inactividad | `t` | Recortar la sesión hasta la última actividad |
@@ -266,7 +275,7 @@ Coincide con los atajos definidos en [`internal/tui/keys.go`](internal/tui/keys.
 | Resumen Diario (`r`) | `d` / `b` | Marcar `done` / enviar a `backlog` |
 | Resumen Diario (`r`) | `c` | Cerrar jornada (detiene el timer activo y aplica decisiones) |
 | Agenda diaria (`a`) | `1` / `2` / `3`, `h` / `m` / `u` | Cambiar día (`Hoy`/`Mañana`/`Ayer`), planificar tarea (`Hoy`/`Mañana`/quitar), `t` timer, `d` done |
-| Reportes (`T`) | `1` / `2` / `3`, `←` / `→` | Cambiar período (`Hoy` / `Ayer` / `Semana`), `Esc` para volver |
+| Reportes (`T`) | `1` / `2` / `3`, `←` / `→`, `b` | Cambiar período (`Hoy` / `Ayer` / `Semana`), editar presupuesto (`b`), `Esc` para volver |
 
 ---
 
@@ -296,8 +305,8 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | `t3_list_projects` | Lista los proyectos disponibles (`key`, `name`) | *(ninguno)* |
 | `t3_project` | Gestiona proyectos (`list`, `create`, `rename`, `delete`) | `action` (`list\|create\|rename\|delete`), `key`, `name` |
 | `t3_cycle` | Gestiona ciclos/sprints (`list`, `active`, `create`, `update`, `activate`, `close`, `delete`) | `action`, `id`, `name`, `start_date`, `end_date`, `active`, `next_cycle_id` |
-| `t3_list_tasks` | Lista tareas con filtros opcionales y búsqueda | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |
-| `t3_get_task` | Consulta el detalle completo de una tarea (descripción, checklist, bitácora, logs de tiempo) | `code` *(requerido)* |
+| `t3_list_tasks` | Lista tareas con filtros opcionales, búsqueda, `is_blocked` y `blocked_by_count` | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |
+| `t3_get_task` | Consulta el detalle completo de una tarea (descripción, labels, relaciones, checklist, bitácora, logs de tiempo) | `code` *(requerido)* |
 | `t3_create_task` | Crea una nueva tarea (por defecto `INBOX` / `backlog`, o `todo` si tiene `due`, proyecto o ciclo) | `title` *(requerido)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels`, `cycle`, `checklist` |
 | `t3_update_task` | Edita campos de una tarea (incluye `append_description`) | `code` *(requerido)*, `title`, `description`, `append_description`, `estimate_minutes`, `priority`, `status`, `due`, `recurrence`, `labels`, `project`, `cycle` |
 | `t3_update_task_status` | Cambia el estado de una tarea por su código | `code` *(requerido)*, `status` *(requerido: `backlog\|todo\|in_progress\|done\|canceled`)* |
@@ -306,8 +315,10 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | `t3_list_labels` | Lista los labels reutilizables | *(ninguno)* |
 | `t3_checklist` | Gestiona pasos de checklist de una tarea | `action` *(requerido: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
 | `t3_note` | Gestiona entradas de bitácora estructurada en una tarea | `action` *(requerido: `add\|list\|delete`)*, `code`, `kind` (`note\|decision\|blocker\|handoff`), `author`, `body`, `note_id` |
-| `t3_agenda` | Consulta timeline/agenda diaria o planifica tareas | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
+| `t3_relation` | Gestiona relaciones entre tareas (`blocked_by` / `related`) | `action` (`list\|add\|delete`), `code`, `kind` (`blocked_by\|related`), `target_code` |
+| `t3_agenda` | Consulta timeline/agenda diaria (incl. `calendar_events` CalDAV) o planifica tareas | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_goal` | Consulta progreso de metas o configura objetivos y pausas | `action` (`status\|set`), `daily_minutes`, `weekly_minutes`, `break_every_minutes` |
+| `t3_budget` | Gestiona presupuestos de tiempo por proyecto/ciclo y burn-down | `action` (`list\|show\|set\|delete`), `project`, `cycle`, `target_minutes` |
 | `t3_report` | Genera reporte de tiempo y completadas por período | `period` (`today\|yesterday\|week\|custom`), `from`, `to`, `project`, `cycle` |
 | `t3_review` | Consulta revisión diaria o cierra la jornada con decisiones de arrastre | `action` (`status\|close`), `project`, `cycle`, `decisions`, `carry_all_pending`, `stop_active_timer` |
 | `t3_sync` | Sincronización multi-dispositivo explícita bajo demanda | `action` (`status\|pull\|push\|sync`), `fetch` |
@@ -334,6 +345,8 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 | `XDG_DATA_HOME` | Usada si `--db` y `T3_DB_PATH` están vacías | `~/.local/share` | Directorio base XDG (`$XDG_DATA_HOME/t3/data.db`) |
 | `$XDG_CONFIG_HOME/t3/views.json` | Se crea on demand | `~/.config/t3/views.json` | Vistas guardadas usadas por la paleta de comandos |
 | `$XDG_CONFIG_HOME/t3/sync.json` | Creado por `t3 sync init` | `~/.config/t3/sync.json` | Configuración persistente de sync (`backend`, `remote`, `branch`, `local_dir`, `device_id`, `include_views`) |
+| `$XDG_CONFIG_HOME/t3/caldav.json` | Opcional (CalDAV solo lectura) | `~/.config/t3/caldav.json` | Configuración CalDAV (permisos `0600` recomendados); preferir `T3_CALDAV_PASSWORD` para la contraseña |
+| `T3_CALDAV_PASSWORD` | Env var sobrescribe el archivo | *(ninguno)* | Contraseña/app-password de CalDAV (evita guardarla en texto plano en `caldav.json`) |
 | `--backend` / `T3_SYNC_BACKEND` | 1. `--backend`, 2. `T3_SYNC_BACKEND`, 3. `sync.json` | `git` (o `rclone` si se usa `T3_RCLONE_REMOTE`) | Backend de sincronización (`git` o `rclone`) |
 | `--remote` / `T3_SYNC_REMOTE` | 1. `--remote`, 2. `T3_SYNC_REMOTE`, 3. `sync.json` | *(ninguno)* | URL o ruta de repositorio Git para `t3 sync` |
 | `--branch` / `T3_SYNC_BRANCH` | 1. `--branch`, 2. `T3_SYNC_BRANCH`, 3. `sync.json` | `main` | Rama Git utilizada por `t3 sync` |
@@ -369,7 +382,7 @@ Todos los binarios de release se compilan estáticos (`CGO_ENABLED=0`) usando SQ
 
 Se puede sobrescribir `PLATFORMS` (por ejemplo: `make dist PLATFORMS="linux/amd64"`).
 
-`make smoke` ejecuta [`scripts/smoke-e2e.sh`](scripts/smoke-e2e.sh) sobre un directorio temporal aislado (`XDG_*` y `T3_DB_PATH`) sin tocar datos reales. Valida: `version` (`--json`), creación de proyecto y ciclo, captura y asignación a ciclo, checklist, `note` estructurada, timer `start`/`status`/`stop` + `log` manual, `budget` + burn-down, `agenda`, `report` (`--json` con `budget`), `review`, `snapshot` create/restore y round-trip `export`/`import` JSON hacia una segunda DB.
+`make smoke` ejecuta [`scripts/smoke-e2e.sh`](scripts/smoke-e2e.sh) sobre un directorio temporal aislado (`XDG_*` y `T3_DB_PATH`) sin tocar datos reales. Valida: `version` (`--json`), creación de proyecto y ciclo, captura y asignación a ciclo, checklist, `note` estructurada, `relation` e `is_blocked`, `project`/`cycle`/`label`/`sync status` `--json`, `goal`, timer `start`/`status`/`stop` + `log` manual (`add`/`list`/`edit`/`delete`), `budget` + burn-down, `agenda`, `report` (`--json` con `budget`), `review` + `review close`, `snapshot` create/restore, round-trip `export`/`import` JSON (tareas, presupuestos, checklists, notas y relaciones) hacia una segunda DB, smoke stdio de `t3 mcp` y `doctor --json`.
 
 Al pushear un tag `v*` se dispara el workflow **Release**, que corre los tests, `smoke-e2e.sh`, compila la matriz de plataformas, verifica `checksums.txt` y publica la GitHub Release. `make gh-release` queda disponible como fallback manual.
 

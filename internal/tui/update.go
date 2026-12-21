@@ -675,7 +675,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.editDescInput.Width = detailInputW
 		m.editDueInput.Width = maxInt(minInt(detailInputW, 20), 12)
 		m.editRecurInput.Width = maxInt(minInt(detailInputW, 24), 12)
-		m.editLabelsInput.Width = detailInputW
 		m.editLabelPicker.setWidth(maxInt(detailInputW-6, 12))
 		m.entryNoteInput.Width = detailInputW
 		m.checklistInput.Width = detailInputW
@@ -686,7 +685,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncBranchInput.Width = maxInt(minInt(msg.Width-16, 40), 12)
 		m.exportPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.importPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
-		m.batchLabelInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.batchLabelPicker.setWidth(maxInt(minInt(msg.Width-22, 56), 12))
 		m.budgetTargetInput.Width = maxInt(minInt(msg.Width-24, 30), 12)
 		m.snapshotPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
@@ -1194,8 +1192,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updatePaletteMode(msg)
 		case modeSaveView:
 			return m.updateSaveViewMode(msg)
-		case modeIdlePrompt:
-			return m.updateIdlePromptMode(msg)
 		case modeExport:
 			return m.updateExportMode(msg)
 		case modeImport:
@@ -1836,8 +1832,6 @@ func (m *Model) startEditTaskForm(task domain.Task) tea.Cmd {
 	m.editDueInput.CursorEnd()
 	m.editRecurInput.SetValue(task.Recurrence)
 	m.editRecurInput.CursorEnd()
-	m.editLabelsInput.SetValue(strings.Join(task.Labels, ", "))
-	m.editLabelsInput.CursorEnd()
 	m.editLabelPicker.init(m.labels, task.Labels, "filtrar o crear label...")
 	m.editLabelPicker.typing = false
 	if task.CycleID != nil {
@@ -1860,7 +1854,6 @@ func (m *Model) focusEditField(idx int) {
 	m.editEstInput.Blur()
 	m.editDueInput.Blur()
 	m.editRecurInput.Blur()
-	m.editLabelsInput.Blur()
 	if idx != 5 {
 		m.editLabelPicker.typing = false
 		m.editLabelPicker.input.Blur()

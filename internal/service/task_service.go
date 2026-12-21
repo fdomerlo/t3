@@ -85,22 +85,6 @@ func NewTaskService(
 	return svc
 }
 
-func (s *TaskService) CreateProject(ctx context.Context, key, name string) (domain.Project, error) {
-	project := domain.Project{
-		Key:       domain.NormalizeProjectKey(key),
-		Name:      strings.TrimSpace(name),
-		CreatedAt: s.now().UTC(),
-	}
-	if err := project.Validate(); err != nil {
-		return domain.Project{}, err
-	}
-	return s.projects.CreateProject(ctx, project)
-}
-
-func (s *TaskService) ListProjects(ctx context.Context) ([]domain.Project, error) {
-	return s.projects.ListProjects(ctx)
-}
-
 type CreateTaskInput struct {
 	ProjectKey      string
 	Title           string

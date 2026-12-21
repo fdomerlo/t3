@@ -48,7 +48,7 @@ func newExportCmd(rt *appRuntime) *cobra.Command {
 			}
 			defer func() { _ = closeFn() }()
 
-			cycleID, onlyNoCycle, err := parseCycleTarget(cmd.Context(), svcs, cycleRaw)
+			cycleID, onlyNoCycle, err := svcs.cycle.ResolveFilter(cmd.Context(), cycleRaw)
 			if err != nil {
 				return err
 			}

@@ -104,7 +104,6 @@ type ReviewService struct {
 	tasks    domain.TaskRepository
 	taskSvc  *TaskService
 	timers   domain.TimeEntryRepository
-	projects domain.ProjectRepository
 	now      Clock
 	loc      *time.Location
 }
@@ -139,16 +138,14 @@ func NewReviewService(
 	reports *ReportService,
 	tasks domain.TaskRepository,
 	timers domain.TimeEntryRepository,
-	projects domain.ProjectRepository,
 	opts ...ReviewOption,
 ) *ReviewService {
 	svc := &ReviewService{
-		reports:  reports,
-		tasks:    tasks,
-		timers:   timers,
-		projects: projects,
-		now:      defaultClock,
-		loc:      time.Local,
+		reports: reports,
+		tasks:   tasks,
+		timers:  timers,
+		now:     defaultClock,
+		loc:     time.Local,
 	}
 	for _, opt := range opts {
 		if opt != nil {

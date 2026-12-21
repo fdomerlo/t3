@@ -491,7 +491,7 @@ func resolveMetaConflict(in git.ConflictInput) (git.ConflictResolution, error) {
 		if err := json.Unmarshal(in.Ours, &a); err != nil {
 			return git.ConflictResolution{}, fmt.Errorf("%w: parse ours meta.json: %v", git.ErrConflict, err)
 		}
-		if a.Format != "" && a.Format != syncSnapshotFormat {
+		if a.Format != "" && a.Format != SyncSnapshotFormat {
 			return git.ConflictResolution{}, fmt.Errorf("%w: unsupported sync format %q in ours meta.json", git.ErrConflict, a.Format)
 		}
 		if a.SchemaVersion > schemaVer {
@@ -505,7 +505,7 @@ func resolveMetaConflict(in git.ConflictInput) (git.ConflictResolution, error) {
 		if err := json.Unmarshal(in.Theirs, &b); err != nil {
 			return git.ConflictResolution{}, fmt.Errorf("%w: parse theirs meta.json: %v", git.ErrConflict, err)
 		}
-		if b.Format != "" && b.Format != syncSnapshotFormat {
+		if b.Format != "" && b.Format != SyncSnapshotFormat {
 			return git.ConflictResolution{}, fmt.Errorf("%w: unsupported sync format %q in theirs meta.json", git.ErrConflict, b.Format)
 		}
 		if b.SchemaVersion > schemaVer {
@@ -516,13 +516,13 @@ func resolveMetaConflict(in git.ConflictInput) (git.ConflictResolution, error) {
 		}
 	}
 	if schemaVer == 0 {
-		schemaVer = syncSnapshotSchemaVersion
+		schemaVer = SyncSnapshotSchemaVersion
 	}
 	if minCompat == 0 {
 		minCompat = 1
 	}
 	winner := syncMetaFile{
-		Format:               syncSnapshotFormat,
+		Format:               SyncSnapshotFormat,
 		SchemaVersion:        schemaVer,
 		MinCompatibleVersion: minCompat,
 	}

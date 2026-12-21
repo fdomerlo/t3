@@ -9,7 +9,7 @@ import (
 
 // DefaultVersion is the fallback semantic version when no ldflags or module
 // version metadata is embedded in the binary.
-const DefaultVersion = "v1.0.0"
+const DefaultVersion = "v1.1.0"
 
 // These variables are populated at link time via -ldflags "-X ...".
 var (

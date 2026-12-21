@@ -16,7 +16,7 @@ Local-first CLI, TUI, and MCP task & time tracker written in pure Go without CGO
 - **Persistent Time Tracking**: SQLite-enforced single-active-timer invariant (starting a new timer atomically stops the previous one), manual retroactive time logs (`t3 log add`), and inline session editing in the TUI.
 - **Due Dates & Temporal Views**: Date-only `due_date` per task with `Hoy` / `Próximas` / `Vencidas` filters, overdue highlighting, and `t3 add/edit/list --due` parity across CLI and MCP.
 - **Reusable Labels**: Shared `label` catalog and per-task tags with `label:` / `+tag` quick-capture tokens, label filters in the TUI, and `t3 label add|list|delete` in the CLI.
-- **Responsive Bubble Tea TUI**: Semantic-colored task table with over-estimate highlighting, pagination, and pill filter tabs (`Activas`, `Todas`, `Backlog`); Split View with active pane focus and live preview; quick-capture tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`, `due:tomorrow`, `label:bug`), statusline footer, contextual help (`?`), `Ctrl+K` command palette with persisted saved views, timer idle detection, Pomodoro timer (`--pomodoro`, `--break`), interactive Daily Review (`r`), and in-TUI creation forms for cycles (`C`) and projects (`N`).
+- **Responsive Bubble Tea TUI**: Semantic-colored task table with over-estimate and blocked badges (`⛔`), pagination, and pill filter tabs (`Activas`, `Todas`, `Backlog` — Backlog omits active cycle filter); Split View with active pane focus and live preview; Eisenhower Matrix (`E`); interactive multi-select label picker (`i` / `A`); quick-capture tokens (`@PROJ`, `!prio`, `~30m`, `#backlog`, `due:tomorrow`, `label:bug`), statusline footer, contextual help (`?`), `Ctrl+K` command palette (actions, `doctor`, `budget`, `snapshot create/restore`, `relation`, export/import, and persisted saved views), timer idle detection, Pomodoro timer (`--pomodoro`, `--break`), interactive Daily Review (`r`), optional read-only CalDAV events in Agenda (`a`), and in-TUI creation forms for cycles (`C`) and projects (`N`).
 - **Script-Friendly `--json` Outputs**: Single-line `t3 status --json` with `--warn-after` overdue session alerts for Waybar/tmux, plus structured `--json` output on `list`, `report`, `review`, `import`, and `version`.
 - **Safe Backups & Multi-Device Sync**: Hot, consistent single-file SQLite snapshots via `VACUUM INTO` (`t3 snapshot`) with integrity verification, multi-device Git sync (`t3 sync init|status|pull|push` and `S` / `Ctrl+K` in the TUI) with deterministic partitioned JSON/JSONL snapshots, tombstones, and automatic LWW conflict resolution, plus legacy `rclone` DB sync (`--backend rclone`).
 - **Native MCP Stdio Server**: Zero-dependency JSON-RPC 2.0 server (`t3 mcp`) exposing projects, tasks, status transitions, and timer controls to AI coding assistants.
@@ -99,6 +99,11 @@ t3 note add INBOX-1 "Decided to keep sync explicit on demand" --kind decision --
 t3 note list INBOX-1 --json
 t3 note delete 1
 
+# Link task relations (blocked_by | related)
+t3 relation add INBOX-1 blocked_by INBOX-2
+t3 relation list INBOX-1 --json
+t3 relation delete INBOX-1 blocked_by INBOX-2
+
 # Recurring tasks and Daily Agenda ("Today" / "Tomorrow" planning)
 t3 add "Daily standup" --due today --recur daily -e 15m
 t3 agenda --date today
@@ -135,8 +140,11 @@ t3 status --json --warn-after 50m
 t3 stop
 t3 resume   # restart the timer on the most recently used task
 
-# Log past time manually
+# Log, inspect, edit, or delete manual time entries
 t3 log add INBOX-1 --duration 45m -n "Design review"
+t3 log list INBOX-1 --json
+t3 log edit 1 --duration 1h -n "Extended design review"
+t3 log delete 1
 
 # Time reports, focus goals & daily review
 t3 report --period week --project INBOX
@@ -197,7 +205,7 @@ t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
 
 ### Status Bar Integration (`t3 status --json`)
 
-`t3 status --json` prints a single-line JSON object without ANSI codes, ideal for Waybar, tmux, or Polybar scripts. All other read commands also expose stable, ANSI-free `--json` output (`list`, `project list`, `cycle list`, `label list`, `checklist list`, `note list`, `log list`, `agenda`, `goal`, `budget`, `report`, `review`, `sync status`, `doctor`, and `version`):
+`t3 status --json` prints a single-line JSON object without ANSI codes, ideal for Waybar, tmux, or Polybar scripts. All other read commands also expose stable, ANSI-free `--json` output (`list`, `project list`, `cycle list`, `label list`, `checklist list`, `note list`, `relation list`, `log list`, `agenda`, `goal`, `budget`, `report`, `review`, `sync status`, `doctor`, and `version`):
 
 ```json
 {"active":true,"task_code":"INBOX-1","task_title":"Implement MCP server","project_key":"INBOX","elapsed_seconds":3060,"elapsed_formatted":"00:51:00","overdue":true,"pending_count":4}
@@ -244,6 +252,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | `r` | Open Daily Review modal |
 | `a` | Open Daily Agenda & Timeline view (`Hoy` / `Mañana` / `Ayer`) |
 | `T` | Open Time Reports view (`Hoy`, `Ayer`, `Semana`) |
+| `E` | Open Eisenhower Matrix (2×2 urgency/importance overlay) |
 | `S` | Open the Sync submenu from the top bar (Sync now, Pull, Push, Fetch status, Configure Git repo; pressing `S` inside syncs right away) |
 | `Esc` | Clear active search or close open panel |
 | `?` | Toggle full keybinding help |
@@ -253,7 +262,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 
 | Context | Key | Action |
 | :--- | :--- | :--- |
-| Detail Panel | `i` / `E` / `Enter` | Edit task title, description, estimate, due date, recurrence, labels, cycle, status, priority, and project |
+| Detail Panel | `i` / `Enter` | Edit task title, description, estimate, due date, recurrence, labels (multi-select picker), cycle, status, priority, and project |
 | Detail Panel | `c` / `v` / `b` / `Tab` | Add checklist item / toggle item done / add Bitácora note (`Tab` switches note kind inside form) / cycle `Checklist` → `Bitácora` → `Time Entries` |
 | Idle prompt | `s` / `Enter` / `Esc` | Keep the timer running |
 | Idle prompt | `t` | Trim the session to the last activity timestamp |
@@ -266,7 +275,7 @@ Matches the keymap defined in [`internal/tui/keys.go`](internal/tui/keys.go) and
 | Daily Review (`r`) | `d` / `b` | Mark `done` / defer to `backlog` |
 | Daily Review (`r`) | `c` | Close workday (stops timer unless configured, applies actions) |
 | Daily Agenda (`a`) | `1` / `2` / `3`, `h` / `m` / `u` | Switch day (`Hoy`/`Mañana`/`Ayer`), schedule selected task (`Hoy`/`Mañana`/clear), `t` timer, `d` done |
-| Reports (`T`) | `1` / `2` / `3`, `←` / `→` | Switch period (`Hoy` / `Ayer` / `Semana`), `Esc` to close |
+| Reports (`T`) | `1` / `2` / `3`, `←` / `→`, `b` | Switch period (`Hoy` / `Ayer` / `Semana`), edit budget (`b`), `Esc` to close |
 
 ---
 
@@ -296,8 +305,8 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | `t3_list_projects` | List available projects (`key`, `name`) | *(none)* |
 | `t3_project` | Manage projects (`list`, `create`, `rename`, `delete`) | `action` (`list\|create\|rename\|delete`), `key`, `name` |
 | `t3_cycle` | Manage sprints/cycles (`list`, `active`, `create`, `update`, `activate`, `close`, `delete`) | `action`, `id`, `name`, `start_date`, `end_date`, `active`, `next_cycle_id` |
-| `t3_list_tasks` | List tasks with optional filters & search | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |
-| `t3_get_task` | Inspect full task context (description, checklist items, work log notes, time entries) | `code` *(required)* |
+| `t3_list_tasks` | List tasks with optional filters, search, `is_blocked`, and `blocked_by_count` | `project`, `status` (`backlog\|todo\|in_progress\|done\|canceled`), `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |
+| `t3_get_task` | Inspect full task context (description, labels, relations, checklist items, work log notes, time entries) | `code` *(required)* |
 | `t3_create_task` | Create a new task (defaults to `INBOX` / `backlog`, or `todo` when `due`/`project`/`cycle` is set) | `title` *(required)*, `project`, `description`, `priority` (`none\|low\|medium\|high\|urgent`), `estimate_minutes`, `status` (`backlog\|todo`), `due`, `recurrence`, `labels`, `cycle`, `checklist` |
 | `t3_update_task` | Edit task fields (supports `append_description`) | `code` *(required)*, `title`, `description`, `append_description`, `estimate_minutes`, `priority`, `status`, `due`, `recurrence`, `labels`, `project`, `cycle` |
 | `t3_update_task_status` | Update a task's status by code | `code` *(required)*, `status` *(required: `backlog\|todo\|in_progress\|done\|canceled`)* |
@@ -306,8 +315,10 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | `t3_list_labels` | List reusable labels | *(none)* |
 | `t3_checklist` | Manage task checklist items | `action` *(required: `add\|list\|toggle\|done\|undone\|delete`)*, `code`, `title`, `item_id` |
 | `t3_note` | Manage structured work log notes on tasks | `action` *(required: `add\|list\|delete`)*, `code`, `kind` (`note\|decision\|blocker\|handoff`), `author`, `body`, `note_id` |
-| `t3_agenda` | Inspect daily agenda timeline or plan tasks | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
+| `t3_relation` | Manage task relations (`blocked_by` / `related`) | `action` (`list\|add\|delete`), `code`, `kind` (`blocked_by\|related`), `target_code` |
+| `t3_agenda` | Inspect daily agenda timeline (incl. CalDAV `calendar_events`) or plan tasks | `action` (`view\|plan`), `date`, `project`, `cycle`, `code`, `codes`, `target` |
 | `t3_goal` | Inspect focus goal progress or configure targets/breaks | `action` (`status\|set`), `daily_minutes`, `weekly_minutes`, `break_every_minutes` |
+| `t3_budget` | Manage project/cycle time budgets and burn-down series | `action` (`list\|show\|set\|delete`), `project`, `cycle`, `target_minutes` |
 | `t3_report` | Generate time tracking & completion report | `period` (`today\|yesterday\|week\|custom`), `from`, `to`, `project`, `cycle` |
 | `t3_review` | Daily review status or close-day carry-over actions | `action` (`status\|close`), `project`, `cycle`, `decisions`, `carry_all_pending`, `stop_active_timer` |
 | `t3_sync` | On-demand multi-device sync status or run | `action` (`status\|pull\|push\|sync`), `fetch` |
@@ -334,6 +345,8 @@ Pass `--db /path/to/data.db` in `args` before `"mcp"` if you want to scope an ag
 | `XDG_DATA_HOME` | Used if `--db` and `T3_DB_PATH` are unset | `~/.local/share` | XDG base data directory (`$XDG_DATA_HOME/t3/data.db`) |
 | `$XDG_CONFIG_HOME/t3/views.json` | Created on demand | `~/.config/t3/views.json` | Persisted saved views used by the command palette |
 | `$XDG_CONFIG_HOME/t3/sync.json` | Created by `t3 sync init` | `~/.config/t3/sync.json` | Persistent multi-device sync config (`backend`, `remote`, `branch`, `local_dir`, `device_id`, `include_views`) |
+| `$XDG_CONFIG_HOME/t3/caldav.json` | Optional (read-only CalDAV) | `~/.config/t3/caldav.json` | CalDAV endpoint/username/calendar config (mode `0600` recommended); override password with `T3_CALDAV_PASSWORD` |
+| `T3_CALDAV_PASSWORD` | Env var overrides config file | *(none)* | CalDAV password/app-password (avoids storing plaintext in `caldav.json`) |
 | `--backend` / `T3_SYNC_BACKEND` | 1. `--backend`, 2. `T3_SYNC_BACKEND`, 3. `sync.json` | `git` (or `rclone` if `T3_RCLONE_REMOTE` is used) | Sync backend (`git` or `rclone`) |
 | `--remote` / `T3_SYNC_REMOTE` | 1. `--remote`, 2. `T3_SYNC_REMOTE`, 3. `sync.json` | *(none)* | Git repository URL/path for `t3 sync` |
 | `--branch` / `T3_SYNC_BRANCH` | 1. `--branch`, 2. `T3_SYNC_BRANCH`, 3. `sync.json` | `main` | Git branch used by `t3 sync` |
@@ -369,7 +382,7 @@ All release binaries are built static (`CGO_ENABLED=0`) using pure-Go SQLite (`m
 
 Override `PLATFORMS` when needed (for example: `make dist PLATFORMS="linux/amd64"`).
 
-`make smoke` runs [`scripts/smoke-e2e.sh`](scripts/smoke-e2e.sh) against an isolated temporary directory (`XDG_*` and `T3_DB_PATH`) and never touches real data. It validates: `version` (`--json`), project/cycle creation, task capture and cycle assignment, checklist CRUD, structured `note`, timer `start`/`status`/`stop` + manual `log`, `budget` + burn-down, `agenda`, `report` (`--json` with `budget`), `review`, `snapshot` create/restore, and JSON `export`/`import` round-trip into a second DB.
+`make smoke` runs [`scripts/smoke-e2e.sh`](scripts/smoke-e2e.sh) against an isolated temporary directory (`XDG_*` and `T3_DB_PATH`) and never touches real data. It validates: `version` (`--json`), project/cycle creation, task capture and cycle assignment, checklist CRUD, structured `note`, `relation` and `is_blocked`, `project`/`cycle`/`label`/`sync status` `--json`, `goal`, timer `start`/`status`/`stop` + manual `log` (`add`/`list`/`edit`/`delete`), `budget` + burn-down, `agenda`, `report` (`--json` with `budget`), `review` + `review close`, `snapshot` create/restore, JSON `export`/`import` round-trip (tasks, budgets, checklists, notes, relations) into a second DB, `t3 mcp` stdio smoke, and `doctor --json`.
 
 Pushing a `v*` tag triggers the **Release** workflow, which runs tests, `smoke-e2e.sh`, builds the platform matrix, verifies `checksums.txt`, and publishes the GitHub Release. `make gh-release` remains available as a manual fallback.
 

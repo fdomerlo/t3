@@ -11,16 +11,8 @@ type LabelService struct {
 	labels domain.LabelRepository
 }
 
-type LabelOption func(*LabelService)
-
-func NewLabelService(labels domain.LabelRepository, opts ...LabelOption) *LabelService {
-	svc := &LabelService{labels: labels}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(svc)
-		}
-	}
-	return svc
+func NewLabelService(labels domain.LabelRepository) *LabelService {
+	return &LabelService{labels: labels}
 }
 
 func (s *LabelService) List(ctx context.Context) ([]domain.Label, error) {

@@ -56,7 +56,7 @@ func newTestMCPServices(t *testing.T, now *time.Time) mcp.Dependencies {
 		Budgets:    service.NewBudgetService(store, store, store, store, store, service.WithBudgetClock(clock), service.WithBudgetLocation(time.UTC)),
 		Relations:  service.NewRelationService(store, store, service.WithRelationClock(clock)),
 		Reports:    reportSvc,
-		Reviews:    service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(time.UTC)),
+		Reviews:    service.NewReviewService(reportSvc, store, store, service.WithReviewClock(clock), service.WithReviewLocation(time.UTC)),
 		Sync:       service.NewSyncService(snapStore, service.WithSyncClock(clock), service.WithSyncConfigPath(syncCfgPath)),
 		Version:    "v0.1.0",
 		Clock:      clock,

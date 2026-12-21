@@ -86,7 +86,7 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 			}
 			newCycleID := task.CycleID
 			if flags.Changed("cycle") {
-				cid, clearCycle, cErr := parseCycleTarget(cmd.Context(), svcs, cycleRaw)
+				cid, clearCycle, cErr := svcs.cycle.ResolveFilter(cmd.Context(), cycleRaw)
 				if cErr != nil {
 					return cErr
 				}

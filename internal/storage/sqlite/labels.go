@@ -122,26 +122,22 @@ func (s *Store) setTaskLabels(ctx context.Context, taskID int64, names []string,
 		return fmt.Errorf("clear task labels: %w", err)
 	}
 
-	for _, raw := range normalized {
-		label := domain.Label{Name: raw}
-		if err := label.Validate(); err != nil {
-			return err
-		}
+	for _, labelName := range normalized {
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO labels (name) VALUES (?) ON CONFLICT(name) DO NOTHING`,
-			label.Name,
+			labelName,
 		); err != nil {
-			return fmt.Errorf("insert label %q: %w", label.Name, err)
+			return fmt.Errorf("insert label %q: %w", labelName, err)
 		}
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO task_labels (task_id, label_id)
 			 SELECT ?, id FROM labels WHERE name = ?`,
 			taskID,
-			label.Name,
+			labelName,
 		); err != nil {
-			return fmt.Errorf("attach label %q: %w", label.Name, err)
+			return fmt.Errorf("attach label %q: %w", labelName, err)
 		}
 	}
 
