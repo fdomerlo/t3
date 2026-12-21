@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -147,9 +146,7 @@ func newImportCmd(rt *appRuntime) *cobra.Command {
 			}
 
 			if asJSON {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(outcome)
+				return writeJSON(cmd.OutOrStdout(), outcome)
 			}
 
 			if _, err := fmt.Fprintf(

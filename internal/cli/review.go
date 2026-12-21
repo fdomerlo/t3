@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
@@ -239,9 +238,7 @@ func buildDailyReviewJSONPayload(rev service.DailyReview) jsonDailyReviewPayload
 }
 
 func writeDailyReviewJSON(w io.Writer, rev service.DailyReview) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(buildDailyReviewJSONPayload(rev))
+	return writeJSON(w, buildDailyReviewJSONPayload(rev))
 }
 
 func writeDailyReviewTable(w io.Writer, rev service.DailyReview) error {
@@ -331,9 +328,7 @@ func writeCloseDayJSON(w io.Writer, outcome service.CloseDayOutcome) error {
 		payload.StoppedTimerTask = outcome.StoppedTimerTask.Code
 	}
 
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(payload)
+	return writeJSON(w, payload)
 }
 
 func writeCloseDayOutput(w io.Writer, outcome service.CloseDayOutcome) error {

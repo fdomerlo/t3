@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
@@ -348,13 +347,6 @@ func toJSONBudgetSummary(sum service.BudgetSummary) jsonBudgetSummary {
 		}
 	}
 	return out
-}
-
-func writeJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false)
-	return enc.Encode(v)
 }
 
 func writeBudgetListTable(w io.Writer, items []service.BudgetSummary) error {

@@ -105,6 +105,9 @@ func (m Model) renderTopChrome(w int) []string {
 	if m.mode == modeSnapshotCreate {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderSnapshotCreateForm(maxInt(w-6, 16))))
 	}
+	if m.mode == modeSnapshotRestore {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderSnapshotRestoreForm(maxInt(w-6, 16))))
+	}
 	if m.mode == modeRelation {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderRelationForm(maxInt(w-6, 16))))
 	}
@@ -197,6 +200,7 @@ const (
 	headerTargetAgenda
 	headerTargetReview
 	headerTargetReports
+	headerTargetEisenhower
 	headerTargetSync
 )
 
@@ -239,7 +243,7 @@ func (m Model) buildHeader(w int) (string, []headerHit) {
 	}
 
 	compact := w < 64
-	overlayOpen := m.agendaOpen || m.reviewOpen || m.reportOpen
+	overlayOpen := m.agendaOpen || m.reviewOpen || m.reportOpen || m.mode == modeEisenhower
 
 	buildTabs := func(useCompact bool) (string, []headerHit, int) {
 		var tParts []string
@@ -291,6 +295,7 @@ func (m Model) buildHeader(w int) (string, []headerHit) {
 		{headerTargetAgenda, "a Agenda", "a Agd", m.agendaOpen},
 		{headerTargetReview, "r Resumen", "r Res", m.reviewOpen},
 		{headerTargetReports, "T Reportes", "T Rep", m.reportOpen},
+		{headerTargetEisenhower, "E Matriz", "E Mat", m.mode == modeEisenhower},
 		{headerTargetSync, syncFull, syncShort, m.mode == modeSyncMenu || m.mode == modeSyncInit},
 	}
 
@@ -823,7 +828,7 @@ type detailContentLayout struct {
 	checklistHeaderLine int
 	checklistRowLines   []int
 	notesHeaderLine     int
-	noteRowLines        []int
+	noteRowLines        map[int]int
 	entriesHeaderLine   int
 	entryRowLines       []int
 }
@@ -940,7 +945,7 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 	notesHeaderLine := len(lines)
-	noteRowLines := make([]int, 0, len(m.detailNotes))
+	noteRowLines := make(map[int]int, len(m.detailNotes)*2)
 	if len(m.detailNotes) == 0 && m.mode != modeAddNote && m.mode != modeConfirmDeleteNote {
 		titlePrefix := ""
 		if m.detailSection == detailSecNotes {
@@ -982,7 +987,7 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 						focusLine = len(lines)
 					}
 				}
-				noteRowLines = append(noteRowLines, len(lines))
+				noteRowLines[len(lines)] = idx
 				ts := note.CreatedAt.In(loc).Format("2006-01-02 15:04")
 				badge := renderNoteKindBadge(note.Kind, m.styles)
 				metaLine := fmt.Sprintf("%s%s %s (%s)", cursor, badge, m.styles.Muted.Render(ts), m.styles.HeaderMeta.Render(note.Author))
@@ -993,6 +998,7 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 				}
 				bodyLines := wrapText(note.Body, maxInt(innerW-4, 12))
 				for _, bl := range bodyLines {
+					noteRowLines[len(lines)] = idx
 					lines = append(lines, "    "+m.styles.RowNormal.Render(bl))
 				}
 			}
@@ -1222,19 +1228,35 @@ func (m Model) renderEditTaskForm(innerW int) []string {
 	statusLabel := renderStatusBadge(m.editStatus, false, m.styles) + "  (←/→)"
 	prioLabel := renderPriorityBadge(m.editPriority, m.styles) + "  (←/→)"
 	projLabel := m.projectName(m.editProjectID) + "  (←/→ cambiar)"
-	return []string{
+	selectedLabels := m.editLabelPicker.selectedList()
+	labelsSummary := "(ninguno)"
+	if len(selectedLabels) > 0 {
+		labelsSummary = strings.Join(selectedLabels, ", ")
+	}
+	lines := []string{
 		m.styles.ModalTitle.Render(truncateText("Editar tarea (Tab/↑↓ mover · Enter guardar · Esc cancelar)", innerW)),
 		fieldLabel(0, "Título", m.editTitleInput.View()),
 		fieldLabel(1, "Desc  ", m.editDescInput.View()),
 		fieldLabel(2, "Est   ", m.editEstInput.View()),
 		fieldLabel(3, "Vence ", m.editDueInput.View()),
 		fieldLabel(4, "Recur ", m.editRecurInput.View()),
-		fieldLabel(5, "Labels", m.editLabelsInput.View()),
+		fieldLabel(5, "Labels", labelsSummary),
+	}
+	if m.editFieldIdx == 5 {
+		lines = append(lines, m.editLabelPicker.renderRows(m.styles, innerW, 5, true)...)
+		hint := "  j/k/←→ mover · Space marcar · / filtrar/nueva · Tab sig."
+		if m.editLabelPicker.typing {
+			hint = "  Escribí para filtrar o crear · Enter añadir · Esc volver"
+		}
+		lines = append(lines, m.styles.ModalHint.Render(truncateText(hint, innerW)))
+	}
+	lines = append(lines,
 		fieldLabel(6, "Ciclo ", cycleLabel),
 		fieldLabel(7, "Estado", statusLabel),
 		fieldLabel(8, "Prio  ", prioLabel),
 		fieldLabel(9, "Proy  ", projLabel),
-	}
+	)
+	return lines
 }
 
 func (m Model) renderEntryForm(innerW int) []string {

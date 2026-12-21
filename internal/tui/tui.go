@@ -27,25 +27,33 @@ const (
 type Notifier func(title, body string)
 type BellFunc func()
 
+// SnapshotRestoreResult describes the outcome of a TUI-triggered local snapshot restore.
+type SnapshotRestoreResult struct {
+	BackupPath   string
+	NeedsRestart bool
+}
+
 type Config struct {
-	TaskSvc          *service.TaskService
-	TimerSvc         *service.TimerService
-	ProjectSvc       *service.ProjectService
-	CycleSvc         *service.CycleService
-	ReportSvc        *service.ReportService
-	ReviewSvc        *service.ReviewService
-	AgendaSvc        *service.AgendaService
-	GoalSvc          *service.GoalService
-	BudgetSvc        *service.BudgetService
-	LabelSvc         *service.LabelService
-	ChecklistSvc     *service.ChecklistService
-	NoteSvc          *service.NoteService
-	TransferSvc      *service.TransferService
-	SyncSvc          *service.SyncService
-	RelationSvc      *service.RelationService
-	DoctorRunner     func(context.Context) doctor.Report
-	SnapshotFunc     func(ctx context.Context, destPath string, overwrite bool) (int64, error)
-	DataVersion      func(context.Context) (int64, error)
+	TaskSvc             *service.TaskService
+	TimerSvc            *service.TimerService
+	ProjectSvc          *service.ProjectService
+	CycleSvc            *service.CycleService
+	ReportSvc           *service.ReportService
+	ReviewSvc           *service.ReviewService
+	AgendaSvc           *service.AgendaService
+	GoalSvc             *service.GoalService
+	BudgetSvc           *service.BudgetService
+	LabelSvc            *service.LabelService
+	ChecklistSvc        *service.ChecklistService
+	NoteSvc             *service.NoteService
+	TransferSvc         *service.TransferService
+	SyncSvc             *service.SyncService
+	RelationSvc         *service.RelationService
+	DoctorRunner        func(context.Context) doctor.Report
+	SnapshotFunc        func(ctx context.Context, destPath string, overwrite bool) (int64, error)
+	SnapshotVerifyFunc  func(ctx context.Context, srcPath string) error
+	SnapshotRestoreFunc func(ctx context.Context, srcPath string) (SnapshotRestoreResult, error)
+	DataVersion         func(context.Context) (int64, error)
 	PomodoroDuration time.Duration
 	BreakDuration    time.Duration
 	Clock            service.Clock

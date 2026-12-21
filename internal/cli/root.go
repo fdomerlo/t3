@@ -48,6 +48,14 @@ type appRuntime struct {
 	syncViewsPath    string
 	syncGitClient    *git.Client
 	caldavConfigPath string
+	errOut           io.Writer
+}
+
+func (r *appRuntime) loc() *time.Location {
+	if r != nil && r.location != nil {
+		return r.location
+	}
+	return time.Local
 }
 
 type rcloneServiceAdapter struct{}
@@ -127,6 +135,10 @@ func makeSyncBackupFunc(store *sqlite.Store) service.SyncBackupFunc {
 }
 
 func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() error, error) {
+	return r.openServicesWithNotice(ctx, true)
+}
+
+func (r *appRuntime) openServicesWithNotice(ctx context.Context, emitNotice bool) (runtimeServices, func() error, error) {
 	dbPath, err := sqlite.ResolveDBPath(r.dbFlag)
 	if err != nil {
 		return runtimeServices{}, nil, err
@@ -143,6 +155,9 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 	}
 	if migrationBackupPath == "" {
 		migrationBackupPath = store.LastMigrationBackupPath()
+	}
+	if emitNotice && migrationBackupPath != "" && r.errOut != nil {
+		_, _ = fmt.Fprintf(r.errOut, "Notice: pre-migration backup created at %s\n", migrationBackupPath)
 	}
 
 	taskSvc := service.NewTaskService(
@@ -289,6 +304,9 @@ func NewRootCmd(opts Options) *cobra.Command {
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			rt.errOut = cmd.ErrOrStderr()
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if rt.pomodoroDur <= 0 {
 				return fmt.Errorf("%w: --pomodoro must be positive", domain.ErrInvalidInput)
@@ -297,73 +315,96 @@ func NewRootCmd(opts Options) *cobra.Command {
 				return fmt.Errorf("%w: --break must be positive", domain.ErrInvalidInput)
 			}
 
-			svcs, closeFn, err := rt.openServices(cmd.Context())
-			if err != nil {
-				return err
-			}
-			defer func() { _ = closeFn() }()
-
-			tuiSyncOpts := []service.SyncOption{
-				service.WithSyncInProcessDB(true),
-				service.WithSyncClock(rt.clock),
-				service.WithSyncBackupFunc(svcs.syncBackup),
-			}
-			if rt.syncConfigPath != "" {
-				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncConfigPath(rt.syncConfigPath))
-			}
-			if rt.syncViewsPath != "" {
-				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncViewsPath(rt.syncViewsPath))
-			}
-			if rt.syncGitClient != nil {
-				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncGitClient(rt.syncGitClient))
-			}
-			resolvedDBPath, _ := sqlite.ResolveDBPath(rt.dbFlag)
-			if resolvedDBPath != "" {
-				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncDBPath(resolvedDBPath))
-			}
-
 			var startupNotice string
-			if svcs.migrationBackupPath != "" {
-				startupNotice = "Backup pre-migración creado: " + svcs.migrationBackupPath
-			}
+			for {
+				svcs, closeFn, err := rt.openServicesWithNotice(cmd.Context(), false)
+				if err != nil {
+					return err
+				}
 
-			cfg := tui.Config{
-				TaskSvc:      svcs.task,
-				TimerSvc:     svcs.timer,
-				ProjectSvc:   svcs.project,
-				CycleSvc:     svcs.cycle,
-				ReportSvc:    svcs.report,
-				ReviewSvc:    svcs.review,
-				AgendaSvc:    svcs.agenda,
-				GoalSvc:      svcs.goal,
-				BudgetSvc:    svcs.budget,
-				LabelSvc:     svcs.label,
-				ChecklistSvc: svcs.checklist,
-				NoteSvc:      svcs.note,
-				TransferSvc:  svcs.transfer,
-				SyncSvc:      service.NewSyncService(svcs.sync.Snapshot(), tuiSyncOpts...),
-				RelationSvc:  svcs.relation,
-				SnapshotFunc: svcs.snapshotFn,
-				DoctorRunner: func(diagCtx context.Context) doctor.Report {
-					return doctor.Run(diagCtx, doctor.Options{
-						DBFlag:           rt.dbFlag,
-						DBPath:           resolvedDBPath,
-						SyncConfigPath:   rt.syncConfigPath,
-						CalDAVConfigPath: rt.caldavConfigPath,
-						Version:          verInfo.Version,
-						Commit:           verInfo.Commit,
-					})
-				},
-				DataVersion:      svcs.dataVersion,
-				PomodoroDuration: rt.pomodoroDur,
-				BreakDuration:    rt.breakDur,
-				Clock:            rt.clock,
-				Location:         rt.location,
-				Version:          verInfo.Version,
-				Commit:           verInfo.Commit,
-				StartupNotice:    startupNotice,
+				tuiSyncOpts := []service.SyncOption{
+					service.WithSyncInProcessDB(true),
+					service.WithSyncClock(rt.clock),
+					service.WithSyncBackupFunc(svcs.syncBackup),
+				}
+				if rt.syncConfigPath != "" {
+					tuiSyncOpts = append(tuiSyncOpts, service.WithSyncConfigPath(rt.syncConfigPath))
+				}
+				if rt.syncViewsPath != "" {
+					tuiSyncOpts = append(tuiSyncOpts, service.WithSyncViewsPath(rt.syncViewsPath))
+				}
+				if rt.syncGitClient != nil {
+					tuiSyncOpts = append(tuiSyncOpts, service.WithSyncGitClient(rt.syncGitClient))
+				}
+				resolvedDBPath, _ := sqlite.ResolveDBPath(rt.dbFlag)
+				if resolvedDBPath != "" {
+					tuiSyncOpts = append(tuiSyncOpts, service.WithSyncDBPath(resolvedDBPath))
+				}
+
+				if startupNotice == "" && svcs.migrationBackupPath != "" {
+					startupNotice = "Backup pre-migración creado: " + svcs.migrationBackupPath
+				}
+
+				var pendingRestore string
+				cfg := tui.Config{
+					TaskSvc:            svcs.task,
+					TimerSvc:           svcs.timer,
+					ProjectSvc:         svcs.project,
+					CycleSvc:           svcs.cycle,
+					ReportSvc:          svcs.report,
+					ReviewSvc:          svcs.review,
+					AgendaSvc:          svcs.agenda,
+					GoalSvc:            svcs.goal,
+					BudgetSvc:          svcs.budget,
+					LabelSvc:           svcs.label,
+					ChecklistSvc:       svcs.checklist,
+					NoteSvc:            svcs.note,
+					TransferSvc:        svcs.transfer,
+					SyncSvc:            service.NewSyncService(svcs.sync.Snapshot(), tuiSyncOpts...),
+					RelationSvc:        svcs.relation,
+					SnapshotFunc:       svcs.snapshotFn,
+					SnapshotVerifyFunc: sqlite.VerifyDatabaseIntegrity,
+					SnapshotRestoreFunc: func(rCtx context.Context, srcPath string) (tui.SnapshotRestoreResult, error) {
+						if err := sqlite.VerifyDatabaseIntegrity(rCtx, srcPath); err != nil {
+							return tui.SnapshotRestoreResult{}, err
+						}
+						pendingRestore = srcPath
+						return tui.SnapshotRestoreResult{NeedsRestart: true}, nil
+					},
+					DoctorRunner: func(diagCtx context.Context) doctor.Report {
+						return doctor.Run(diagCtx, doctor.Options{
+							DBFlag:           rt.dbFlag,
+							DBPath:           resolvedDBPath,
+							SyncConfigPath:   rt.syncConfigPath,
+							CalDAVConfigPath: rt.caldavConfigPath,
+							Version:          verInfo.Version,
+							Commit:           verInfo.Commit,
+						})
+					},
+					DataVersion:      svcs.dataVersion,
+					PomodoroDuration: rt.pomodoroDur,
+					BreakDuration:    rt.breakDur,
+					Clock:            rt.clock,
+					Location:         rt.location,
+					Version:          verInfo.Version,
+					Commit:           verInfo.Commit,
+					StartupNotice:    startupNotice,
+				}
+				startupNotice = ""
+				runErr := rt.tuiRunner(cmd.Context(), cfg, cmd.OutOrStdout())
+				_ = closeFn()
+				if runErr != nil || pendingRestore == "" {
+					return runErr
+				}
+				backupPath, restoreErr := sqlite.RestoreSnapshot(cmd.Context(), pendingRestore, resolvedDBPath)
+				if restoreErr != nil {
+					startupNotice = "Error restaurando snapshot: " + restoreErr.Error()
+				} else if backupPath != "" {
+					startupNotice = fmt.Sprintf("Snapshot restaurado desde %s (backup: %s)", pendingRestore, backupPath)
+				} else {
+					startupNotice = "Snapshot restaurado desde " + pendingRestore
+				}
 			}
-			return rt.tuiRunner(cmd.Context(), cfg, cmd.OutOrStdout())
 		},
 	}
 

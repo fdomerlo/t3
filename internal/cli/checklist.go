@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -92,10 +91,7 @@ func newChecklistListCmd(rt *appRuntime) *cobra.Command {
 						Position: it.Position,
 					})
 				}
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				enc.SetEscapeHTML(false)
-				return enc.Encode(out)
+				return writeJSON(cmd.OutOrStdout(), out)
 			}
 
 			if len(items) == 0 {

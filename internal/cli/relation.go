@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/service"
 )
 
 func newRelationCmd(rt *appRuntime) *cobra.Command {
@@ -69,6 +70,9 @@ func newRelationListCmd(rt *appRuntime) *cobra.Command {
 				return err
 			}
 			if asJSON {
+				if items == nil {
+					items = []service.TaskRelationItem{}
+				}
 				return writeJSON(cmd.OutOrStdout(), map[string]any{
 					"task":      task.Code,
 					"relations": items,

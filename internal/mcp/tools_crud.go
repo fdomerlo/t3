@@ -78,6 +78,13 @@ func (s *Server) tasksToItems(ctx context.Context, tasks []domain.Task) ([]taskI
 	if err != nil {
 		return nil, err
 	}
+	var relSummary map[int64]service.TaskRelationSummary
+	if s.relations != nil {
+		relSummary, err = s.relations.SummaryByTask(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	items := make([]taskItem, 0, len(tasks))
 	for _, t := range tasks {
 		d := durations[t.ID]
@@ -91,6 +98,7 @@ func (s *Server) tasksToItems(ctx context.Context, tasks []domain.Task) ([]taskI
 				Done:  t.Checklist.Done,
 			}
 		}
+		rel := relSummary[t.ID]
 		items = append(items, taskItem{
 			ID:              t.ID,
 			Code:            t.Code,
@@ -105,6 +113,8 @@ func (s *Server) tasksToItems(ctx context.Context, tasks []domain.Task) ([]taskI
 			Recurrence:      t.Recurrence,
 			Labels:          t.Labels,
 			Checklist:       checklist,
+			IsBlocked:       rel.OpenBlockedBy > 0,
+			BlockedByCount:  rel.OpenBlockedBy,
 			TrackedSeconds:  int64(d / time.Second),
 		})
 	}

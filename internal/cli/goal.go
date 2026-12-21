@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -53,10 +52,7 @@ func newGoalCmd(rt *appRuntime) *cobra.Command {
 					WeeklyMet:         prog.WeeklyMet,
 					BreakEveryMinutes: prog.Settings.BreakEveryMinutes,
 				}
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				enc.SetEscapeHTML(false)
-				return enc.Encode(payload)
+				return writeJSON(cmd.OutOrStdout(), payload)
 			}
 
 			dailyTarget := "disabled"

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/service"
 )
 
 type jsonChecklistProgress struct {
@@ -31,6 +31,8 @@ type jsonTaskListItem struct {
 	Recurrence      string                 `json:"recurrence,omitempty"`
 	Labels          []string               `json:"labels,omitempty"`
 	Checklist       *jsonChecklistProgress `json:"checklist,omitempty"`
+	IsBlocked       bool                   `json:"is_blocked"`
+	BlockedByCount  int                    `json:"blocked_by_count"`
 	TrackedSeconds  int64                  `json:"tracked_seconds"`
 }
 
@@ -104,7 +106,15 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 					return err
 				}
 
-				return writeListJSON(cmd.OutOrStdout(), tasks, projectKeys, durations)
+				var relSummary map[int64]service.TaskRelationSummary
+				if svcs.relation != nil {
+					relSummary, err = svcs.relation.SummaryByTask(cmd.Context())
+					if err != nil {
+						return err
+					}
+				}
+
+				return writeListJSON(cmd.OutOrStdout(), tasks, projectKeys, durations, relSummary)
 			}
 
 			if len(tasks) == 0 {
@@ -159,7 +169,7 @@ func newListCmd(rt *appRuntime) *cobra.Command {
 	return cmd
 }
 
-func writeListJSON(w io.Writer, tasks []domain.Task, projectKeys map[int64]string, durations map[int64]time.Duration) error {
+func writeListJSON(w io.Writer, tasks []domain.Task, projectKeys map[int64]string, durations map[int64]time.Duration, relSummary map[int64]service.TaskRelationSummary) error {
 	items := make([]jsonTaskListItem, 0, len(tasks))
 	for _, t := range tasks {
 		d := durations[t.ID]
@@ -178,6 +188,7 @@ func writeListJSON(w io.Writer, tasks []domain.Task, projectKeys map[int64]strin
 				Done:  t.Checklist.Done,
 			}
 		}
+		rel := relSummary[t.ID]
 		items = append(items, jsonTaskListItem{
 			ID:              t.ID,
 			Code:            t.Code,
@@ -191,11 +202,10 @@ func writeListJSON(w io.Writer, tasks []domain.Task, projectKeys map[int64]strin
 			Recurrence:      t.Recurrence,
 			Labels:          t.Labels,
 			Checklist:       checklist,
+			IsBlocked:       rel.OpenBlockedBy > 0,
+			BlockedByCount:  rel.OpenBlockedBy,
 			TrackedSeconds:  int64(d / time.Second),
 		})
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false)
-	return enc.Encode(items)
+	return writeJSON(w, items)
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/fdomerlo/t3/internal/domain"
 	"github.com/fdomerlo/t3/internal/service"
@@ -138,5 +139,160 @@ func TestTUIEisenhowerViewFilterNavigationAndNarrowLayout(t *testing.T) {
 	m, cmd = sendKey(t, m, tea.KeyRunes, 'q')
 	if m.mode != modeNormal || cmd != nil {
 		t.Fatalf("expected 'q' to close Eisenhower matrix without quitting, mode=%v cmd=%v", m.mode, cmd)
+	}
+}
+
+func TestTUIEisenhowerWidthBoundsHeightScrollAndDesync(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+
+	today := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	cyc, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Sprint E", Active: true})
+	if err != nil {
+		t.Fatalf("create cycle: %v", err)
+	}
+
+	// Seed 10 Q1 tasks so Q1 overflows maxRows while Q2 has 1 item.
+	for i := 1; i <= 10; i++ {
+		_, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+			Title:      "Urgent item " + strings.Repeat("X", i),
+			ProjectKey: "INBOX",
+			Status:     domain.StatusTodo,
+			Priority:   domain.PriorityUrgent,
+			DueDate:    &today,
+			CycleID:    &cyc.ID,
+		})
+		if err != nil {
+			t.Fatalf("create q1 #%d: %v", i, err)
+		}
+	}
+	_, err = env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:      "Strategic plan",
+		ProjectKey: "INBOX",
+		Status:     domain.StatusTodo,
+		Priority:   domain.PriorityHigh,
+		CycleID:    &cyc.ID,
+	})
+	if err != nil {
+		t.Fatalf("create q2: %v", err)
+	}
+
+	// Backlog task with NO cycle for Enter desync test.
+	backlogTask, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:      "Unassigned backlog urgent",
+		ProjectKey: "INBOX",
+		Status:     domain.StatusBacklog,
+		Priority:   domain.PriorityUrgent,
+	})
+	if err != nil {
+		t.Fatalf("create backlog task: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	// Open Eisenhower matrix and assert no horizontal overflow at 120, 92, and 64 cols.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'E')
+	for _, w := range []int{120, 92, 64} {
+		next, _ = m.Update(tea.WindowSizeMsg{Width: w, Height: 30})
+		m = next.(Model)
+		view := m.View()
+		for i, line := range strings.Split(view, "\n") {
+			if lw := lipgloss.Width(line); lw > w {
+				t.Fatalf("width %d line %d overflows (%d > %d): %q", w, i, lw, w, line)
+			}
+		}
+	}
+
+	// Header must not highlight filter tabs while Eisenhower overlay is open (use distinct
+	// side borders on active styles so the check is deterministic even without TTY ANSI colors).
+	headerModel := m
+	headerModel.styles.TabActive = lipgloss.NewStyle().Border(lipgloss.NormalBorder(), false, true, false, true)
+	headerModel.styles.ViewTabActive = lipgloss.NewStyle().Border(lipgloss.NormalBorder(), false, true, false, true)
+	header, _ := headerModel.buildHeader(120)
+	if strings.Contains(header, "│Activas (11)│") {
+		t.Fatalf("expected Activas tab not highlighted in Eisenhower mode: %q", header)
+	}
+	if !strings.Contains(header, "│E Matriz│") {
+		t.Fatalf("expected E Matriz tab highlighted in Eisenhower mode: %q", header)
+	}
+
+	// Render matrix at 120x30 and verify Q1/Q2 top border and bottom border align (uniform height).
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = next.(Model)
+	grid := m.renderEisenhowerView(120)
+	topBorderCount := 0
+	botBorderCount := 0
+	for _, line := range strings.Split(grid, "\n") {
+		if strings.Count(line, "╭") == 2 {
+			topBorderCount++
+		}
+		if strings.Count(line, "╰") == 2 {
+			botBorderCount++
+		}
+	}
+	if topBorderCount != 2 || botBorderCount != 2 {
+		t.Fatalf("expected 2 aligned top/bottom row pairs in 2x2 grid (top=%d bot=%d):\n%s", topBorderCount, botBorderCount, grid)
+	}
+
+	// Scroll down past maxRows in Q1 and verify cursor item is rendered in view.
+	for i := 0; i < 9; i++ {
+		m, _ = sendKey(t, m, tea.KeyRunes, 'j')
+	}
+	if m.matrixQuadIdx != 0 || m.matrixRowCursor != 9 {
+		t.Fatalf("expected Q1 cursor at 9, got quad=%d row=%d", m.matrixQuadIdx, m.matrixRowCursor)
+	}
+	scrolledView := m.renderEisenhowerView(120)
+	if !strings.Contains(scrolledView, "INBOX-10") || !strings.Contains(scrolledView, "10/10") {
+		t.Fatalf("expected scrolled Q1 view to show INBOX-10 and range ending in 10/10:\n%s", scrolledView)
+	}
+
+	// Reload clamps matrixRowCursor when out of range.
+	m.matrixRowCursor = 999
+	m = runModelCmd(t, m, m.loadDataCmd(0, ""))
+	if m.matrixRowCursor != 9 {
+		t.Fatalf("expected matrixRowCursor clamped to 9 after reload, got %d", m.matrixRowCursor)
+	}
+
+	// Real-world Backlog + active cycle desync: when matrix is opened from FilterBacklog
+	// with filterActiveCycle=true, backlogTask is visible in Q2. Pressing Enter switches to
+	// FilterAll and MUST clear filterActiveCycle so backlogTask stays visible and selected.
+	m.filterMode = FilterBacklog
+	m.filterActiveCycle = true
+	m.matrixQuadIdx = 1
+	buckets := m.buildEisenhowerBuckets()
+	foundIdx := -1
+	for i, bt := range buckets[1] {
+		if bt.ID == backlogTask.ID {
+			foundIdx = i
+			break
+		}
+	}
+	if foundIdx < 0 {
+		t.Fatalf("expected backlog task %s in Q2 buckets under FilterBacklog", backlogTask.Code)
+	}
+	m.matrixRowCursor = foundIdx
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if m.filterActiveCycle {
+		t.Fatalf("expected Enter on cycle-less backlog task to clear filterActiveCycle")
+	}
+	if !m.detailOpen || m.detailTaskID != backlogTask.ID {
+		t.Fatalf("expected detail opened for backlog task %d, open=%v id=%d", backlogTask.ID, m.detailOpen, m.detailTaskID)
+	}
+	if sel, ok := m.SelectedTask(); !ok || sel.ID != backlogTask.ID {
+		t.Fatalf("expected backlog task %d selected in filteredTasks, got %+v ok=%v", backlogTask.ID, sel, ok)
+	}
+
+	// applySavedView must reset matrixFilter to MatrixAll.
+	m.matrixFilter = MatrixQ1
+	m.savedViews = []SavedView{{Name: "AllOpen", FilterMode: int(FilterActive)}}
+	m.applySavedView("AllOpen")
+	if m.matrixFilter != MatrixAll {
+		t.Fatalf("expected applySavedView to reset matrixFilter to MatrixAll, got %v", m.matrixFilter)
 	}
 }

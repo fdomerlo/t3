@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -183,9 +182,7 @@ func newStatusCmd(rt *appRuntime) *cobra.Command {
 					}
 				}
 
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				return enc.Encode(payload)
+				return writeCompactJSON(cmd.OutOrStdout(), payload)
 			}
 
 			if !status.Active || status.Task == nil {

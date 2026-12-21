@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -192,9 +191,7 @@ func writeReportJSON(w interface{ Write([]byte) (int, error) }, report service.R
 		payload.Budget = &bs
 	}
 
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(payload)
+	return writeJSON(w, payload)
 }
 
 func writeReportTable(w interface{ Write([]byte) (int, error) }, report service.Report, budget *service.BudgetSummary) error {

@@ -48,11 +48,14 @@ func assertJSONArrayItemKeys(t *testing.T, label, out string, requiredKeys []str
 }
 
 func TestCLIJSONReadContracts(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "contracts.db")
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "contracts.db")
+	syncCfgPath := filepath.Join(tmpDir, "sync.json")
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	opts := cli.Options{
-		Clock:    func() time.Time { return now },
-		Location: time.UTC,
+		Clock:          func() time.Time { return now },
+		Location:       time.UTC,
+		SyncConfigPath: syncCfgPath,
 	}
 
 	// Seed representative entities.
@@ -65,8 +68,23 @@ func TestCLIJSONReadContracts(t *testing.T) {
 	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Contract check", "-p", "OPS", "-e", "1h", "--due", "today", "-l", "api"); err != nil {
 		t.Fatalf("add task: %v", err)
 	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "add", "Blocker item", "-p", "OPS"); err != nil {
+		t.Fatalf("add blocker: %v", err)
+	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "move", "OPS-1", "--cycle", "active"); err != nil {
 		t.Fatalf("move task: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "checklist", "add", "OPS-1", "Verify JSON contract"); err != nil {
+		t.Fatalf("checklist add: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "note", "add", "OPS-1", "Contract note", "--kind", "decision", "--author", "qa"); err != nil {
+		t.Fatalf("note add: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "relation", "add", "OPS-1", "blocked_by", "OPS-2"); err != nil {
+		t.Fatalf("relation add: %v", err)
+	}
+	if _, err := execCLI(t, opts, "--db", dbPath, "goal", "set", "--daily", "2h", "--weekly", "10h", "--break-every", "45m"); err != nil {
+		t.Fatalf("goal set: %v", err)
 	}
 	if _, err := execCLI(t, opts, "--db", dbPath, "log", "add", "OPS-1", "--duration", "30m", "-n", "spec"); err != nil {
 		t.Fatalf("log add: %v", err)
@@ -76,11 +94,23 @@ func TestCLIJSONReadContracts(t *testing.T) {
 	}
 
 	// Object contracts.
-	out, err := execCLI(t, opts, "--db", dbPath, "status", "--json")
+	out, err := execCLI(t, opts, "--db", dbPath, "version", "--json")
+	if err != nil {
+		t.Fatalf("version --json: %v", err)
+	}
+	assertJSONKeysAndNoANSI(t, "version", out, []string{"version", "commit", "date", "goVersion", "platform"})
+
+	out, err = execCLI(t, opts, "--db", dbPath, "status", "--json")
 	if err != nil {
 		t.Fatalf("status --json: %v", err)
 	}
 	assertJSONKeysAndNoANSI(t, "status", out, []string{"active", "task_code", "elapsed_seconds", "elapsed_formatted", "overdue", "pending_count"})
+
+	out, err = execCLI(t, opts, "--db", dbPath, "goal", "--json")
+	if err != nil {
+		t.Fatalf("goal --json: %v", err)
+	}
+	assertJSONKeysAndNoANSI(t, "goal", out, []string{"daily_goal_minutes", "daily_tracked_seconds", "daily_percent", "daily_met", "weekly_goal_minutes", "weekly_tracked_seconds", "weekly_percent", "weekly_met", "break_every_minutes"})
 
 	out, err = execCLI(t, opts, "--db", dbPath, "report", "--period", "week", "--cycle", "active", "--json")
 	if err != nil {
@@ -106,12 +136,33 @@ func TestCLIJSONReadContracts(t *testing.T) {
 	}
 	assertJSONKeysAndNoANSI(t, "budget show", out, []string{"scope", "has_target", "target_minutes", "estimated_minutes", "tracked_seconds", "percent_used", "over_budget", "burndown"})
 
+	out, err = execCLI(t, opts, "--db", dbPath, "relation", "list", "OPS-1", "--json")
+	if err != nil {
+		t.Fatalf("relation list --json: %v", err)
+	}
+	relObj := assertJSONKeysAndNoANSI(t, "relation list", out, []string{"task", "relations"})
+	if _, ok := relObj["relations"].([]any); !ok {
+		t.Fatalf("relation list expected JSON array for relations, got %T: %s", relObj["relations"], out)
+	}
+
+	out, err = execCLI(t, opts, "--db", dbPath, "sync", "status", "--json")
+	if err != nil {
+		t.Fatalf("sync status --json: %v", err)
+	}
+	assertJSONKeysAndNoANSI(t, "sync status", out, []string{"configured", "backend", "remote", "include_views"})
+
+	out, err = execCLI(t, opts, "--db", dbPath, "review", "--json")
+	if err != nil {
+		t.Fatalf("review --json: %v", err)
+	}
+	assertJSONKeysAndNoANSI(t, "review", out, []string{"date", "timezone", "total_seconds", "total_hms", "completed_count", "pending_tasks"})
+
 	// Array contracts.
 	out, err = execCLI(t, opts, "--db", dbPath, "list", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v", err)
 	}
-	assertJSONArrayItemKeys(t, "list", out, []string{"id", "code", "project_key", "title", "status", "priority", "estimate_minutes", "tracked_seconds"})
+	assertJSONArrayItemKeys(t, "list", out, []string{"id", "code", "project_key", "title", "status", "priority", "estimate_minutes", "is_blocked", "blocked_by_count", "tracked_seconds"})
 
 	out, err = execCLI(t, opts, "--db", dbPath, "project", "list", "--json")
 	if err != nil {
@@ -136,4 +187,29 @@ func TestCLIJSONReadContracts(t *testing.T) {
 		t.Fatalf("log list --json: %v", err)
 	}
 	assertJSONArrayItemKeys(t, "log list", out, []string{"id", "task_code", "started_at", "duration_seconds", "duration_hms"})
+
+	out, err = execCLI(t, opts, "--db", dbPath, "note", "list", "OPS-1", "--json")
+	if err != nil {
+		t.Fatalf("note list --json: %v", err)
+	}
+	assertJSONArrayItemKeys(t, "note list", out, []string{"id", "sync_id", "task_id", "kind", "author", "body", "created_at"})
+
+	out, err = execCLI(t, opts, "--db", dbPath, "checklist", "list", "OPS-1", "--json")
+	if err != nil {
+		t.Fatalf("checklist list --json: %v", err)
+	}
+	assertJSONArrayItemKeys(t, "checklist list", out, []string{"id", "task_id", "title", "done", "position"})
+
+	out, err = execCLI(t, opts, "--db", dbPath, "budget", "list", "--json")
+	if err != nil {
+		t.Fatalf("budget list --json: %v", err)
+	}
+	assertJSONArrayItemKeys(t, "budget list", out, []string{"scope", "has_target", "target_minutes", "estimated_minutes", "tracked_seconds"})
+
+	// Run review close last so it does not alter pending task state before other checks.
+	out, err = execCLI(t, opts, "--db", dbPath, "review", "close", "--json")
+	if err != nil {
+		t.Fatalf("review close --json: %v", err)
+	}
+	assertJSONKeysAndNoANSI(t, "review close", out, []string{"carried_over", "moved_to_backlog", "completed", "kept", "summary"})
 }

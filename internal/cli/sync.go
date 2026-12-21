@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -54,7 +53,7 @@ func newSyncCmd(rt *appRuntime) *cobra.Command {
 			}
 			sanitizeSyncResult(&res)
 			if flags.asJSON {
-				return writeSyncJSON(cmd.OutOrStdout(), res)
+				return writeJSON(cmd.OutOrStdout(), res)
 			}
 			return writeSyncResultTable(cmd.OutOrStdout(), res)
 		},
@@ -102,7 +101,7 @@ func newSyncInitCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 			}
 			sanitizeSyncResult(&res)
 			if flags.asJSON {
-				return writeSyncJSON(cmd.OutOrStdout(), res)
+				return writeJSON(cmd.OutOrStdout(), res)
 			}
 			return writeSyncResultTable(cmd.OutOrStdout(), res)
 		},
@@ -132,7 +131,7 @@ func newSyncStatusCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 			}
 			st.Remote = doctor.RedactURLCredentials(st.Remote)
 			if flags.asJSON {
-				return writeSyncJSON(cmd.OutOrStdout(), st)
+				return writeJSON(cmd.OutOrStdout(), st)
 			}
 			return writeSyncStatusTable(cmd.OutOrStdout(), st)
 		},
@@ -173,7 +172,7 @@ func newSyncPushCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 					Message: strings.TrimSpace(buf.String()),
 				}
 				sanitizeSyncResult(&res)
-				return writeSyncJSON(cmd.OutOrStdout(), res)
+				return writeJSON(cmd.OutOrStdout(), res)
 			}
 
 			svcs, closeFn, err := rt.openServices(cmd.Context())
@@ -190,7 +189,7 @@ func newSyncPushCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 			}
 			sanitizeSyncResult(&res)
 			if flags.asJSON {
-				return writeSyncJSON(cmd.OutOrStdout(), res)
+				return writeJSON(cmd.OutOrStdout(), res)
 			}
 			return writeSyncResultTable(cmd.OutOrStdout(), res)
 		},
@@ -229,7 +228,7 @@ func newSyncPullCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 						BackupPath: backupPath,
 					}
 					sanitizeSyncResult(&res)
-					return writeSyncJSON(cmd.OutOrStdout(), res)
+					return writeJSON(cmd.OutOrStdout(), res)
 				}
 				if backupPath != "" {
 					_, err = fmt.Fprintf(
@@ -260,7 +259,7 @@ func newSyncPullCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 			}
 			sanitizeSyncResult(&res)
 			if flags.asJSON {
-				return writeSyncJSON(cmd.OutOrStdout(), res)
+				return writeJSON(cmd.OutOrStdout(), res)
 			}
 			return writeSyncResultTable(cmd.OutOrStdout(), res)
 		},
@@ -276,12 +275,6 @@ func sanitizeSyncResult(res *service.SyncResult) {
 	}
 	res.Remote = doctor.RedactURLCredentials(res.Remote)
 	res.Message = doctor.RedactSecrets(res.Message)
-}
-
-func writeSyncJSON(w io.Writer, payload any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(payload)
 }
 
 func writeSyncStatusTable(w io.Writer, st service.SyncStatus) error {

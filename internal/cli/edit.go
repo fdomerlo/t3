@@ -61,42 +61,71 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 				newLabels = domain.ParseLabels(labelsRaw)
 			}
 
-			if flags.Changed("title") || flags.Changed("description") || flags.Changed("estimate") || flags.Changed("cycle") || flags.Changed("due") || setRecur || setLabels {
-				newTitle := task.Title
-				if flags.Changed("title") {
-					newTitle = title
+			// Validate and parse all changed flags before persisting any update.
+			newTitle := task.Title
+			if flags.Changed("title") {
+				newTitle = title
+			}
+			newDesc := task.Description
+			if flags.Changed("description") {
+				newDesc = description
+			}
+			newEst := task.EstimateMinutes
+			if flags.Changed("estimate") {
+				newEst, err = ParseEstimateMinutes(estimateRaw)
+				if err != nil {
+					return err
 				}
-				newDesc := task.Description
-				if flags.Changed("description") {
-					newDesc = description
+			}
+			newDue := task.DueDate
+			if flags.Changed("due") {
+				newDue, err = parseDueFlag(dueRaw, rt)
+				if err != nil {
+					return err
 				}
-				newEst := task.EstimateMinutes
-				if flags.Changed("estimate") {
-					newEst, err = ParseEstimateMinutes(estimateRaw)
-					if err != nil {
-						return err
-					}
+			}
+			newCycleID := task.CycleID
+			if flags.Changed("cycle") {
+				cid, clearCycle, cErr := parseCycleTarget(cmd.Context(), svcs, cycleRaw)
+				if cErr != nil {
+					return cErr
 				}
-				newDue := task.DueDate
-				if flags.Changed("due") {
-					newDue, err = parseDueFlag(dueRaw, rt)
-					if err != nil {
-						return err
-					}
+				if clearCycle {
+					newCycleID = nil
+				} else {
+					newCycleID = cid
 				}
-				newCycleID := task.CycleID
-				if flags.Changed("cycle") {
-					cid, clearCycle, err := parseCycleTarget(cmd.Context(), svcs, cycleRaw)
-					if err != nil {
-						return err
-					}
-					if clearCycle {
-						newCycleID = nil
-					} else {
-						newCycleID = cid
-					}
+			}
+			var validatedRecur string
+			if setRecur {
+				validatedRecur, err = domain.ParseRecurrence(recurRaw)
+				if err != nil {
+					return err
 				}
+			}
+			var nextPrio domain.Priority
+			if flags.Changed("priority") {
+				nextPrio, err = domain.ParsePriority(priorityRaw)
+				if err != nil {
+					return err
+				}
+			}
+			var nextStatus domain.TaskStatus
+			if flags.Changed("status") {
+				nextStatus, err = domain.ParseTaskStatus(strings.TrimSpace(statusRaw))
+				if err != nil {
+					return err
+				}
+			}
+			var moveProjKey string
+			if flags.Changed("project") {
+				moveProjKey = domain.NormalizeProjectKey(projectKey)
+				if _, err = svcs.project.GetByKey(cmd.Context(), moveProjKey); err != nil {
+					return err
+				}
+			}
 
+			if flags.Changed("title") || flags.Changed("description") || flags.Changed("estimate") || flags.Changed("cycle") || flags.Changed("due") || setRecur || setLabels {
 				task, err = svcs.task.UpdateTask(cmd.Context(), service.UpdateTaskInput{
 					Ref:             task.Code,
 					Title:           newTitle,
@@ -104,7 +133,7 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 					EstimateMinutes: newEst,
 					CycleID:         newCycleID,
 					DueDate:         newDue,
-					Recurrence:      recurRaw,
+					Recurrence:      validatedRecur,
 					SetRecurrence:   setRecur,
 					Labels:          newLabels,
 					SetLabels:       setLabels,
@@ -115,22 +144,14 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 			}
 
 			if flags.Changed("priority") {
-				prio, err := domain.ParsePriority(priorityRaw)
-				if err != nil {
-					return err
-				}
-				task, err = svcs.task.UpdateTaskPriority(cmd.Context(), task.Code, prio)
+				task, err = svcs.task.UpdateTaskPriority(cmd.Context(), task.Code, nextPrio)
 				if err != nil {
 					return err
 				}
 			}
 
 			if flags.Changed("status") {
-				status, err := domain.ParseTaskStatus(strings.TrimSpace(statusRaw))
-				if err != nil {
-					return err
-				}
-				task, err = svcs.task.UpdateTaskStatus(cmd.Context(), task.Code, status)
+				task, err = svcs.task.UpdateTaskStatus(cmd.Context(), task.Code, nextStatus)
 				if err != nil {
 					return err
 				}
@@ -139,7 +160,7 @@ func newEditCmd(rt *appRuntime) *cobra.Command {
 			if flags.Changed("project") {
 				task, err = svcs.task.MoveTask(cmd.Context(), service.MoveTaskInput{
 					Ref:        task.Code,
-					ProjectKey: projectKey,
+					ProjectKey: moveProjKey,
 				})
 				if err != nil {
 					return err

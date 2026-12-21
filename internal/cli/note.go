@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -105,10 +104,7 @@ func newNoteListCmd(rt *appRuntime) *cobra.Command {
 						CreatedAt: n.CreatedAt.UTC().Format(time.RFC3339),
 					})
 				}
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				enc.SetEscapeHTML(false)
-				return enc.Encode(out)
+				return writeJSON(cmd.OutOrStdout(), out)
 			}
 
 			if len(notes) == 0 {

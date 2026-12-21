@@ -149,6 +149,7 @@ func (m *Model) startBudgetForm(fromReports bool) tea.Cmd {
 		m.applyBudgetTargetsToScopes(m.reportBudgets)
 	}
 	m.syncBudgetTargetInput()
+	m.budgetTargetDirty = false
 	m.focusBudgetField(1)
 	return m.loadBudgetListCmd()
 }
@@ -178,6 +179,7 @@ func (m *Model) stepBudgetScope(delta int) {
 	}
 	n := len(m.budgetScopes)
 	m.budgetScopeIdx = (m.budgetScopeIdx + delta + n) % n
+	m.budgetTargetDirty = false
 	m.syncBudgetTargetInput()
 }
 
@@ -262,8 +264,12 @@ func (m Model) updateBudgetMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	prev := m.budgetTargetInput.Value()
 	var cmd tea.Cmd
 	m.budgetTargetInput, cmd = m.budgetTargetInput.Update(msg)
+	if m.budgetTargetInput.Value() != prev || msg.Type == tea.KeyBackspace || msg.Type == tea.KeyDelete || msg.Type == tea.KeyCtrlU || msg.Type == tea.KeyCtrlW || msg.Type == tea.KeyRunes {
+		m.budgetTargetDirty = true
+	}
 	return m, cmd
 }
 

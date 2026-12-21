@@ -483,3 +483,172 @@ func TestTUIAuditCriticalFixes(t *testing.T) {
 		t.Fatalf("expected detail closed and detailRelations cleared on Esc, open=%v rels=%+v", m.detailOpen, m.detailRelations)
 	}
 }
+
+func TestTUISnapshotRestoreBudgetRacePaletteHintMouseAndDoctorSeq(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+
+	cyc, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Sprint R", Active: true})
+	if err != nil {
+		t.Fatalf("create cycle: %v", err)
+	}
+	if _, err := env.budgetSvc.Set(ctx, service.SetBudgetInput{CycleID: &cyc.ID, TargetMinutes: 120}); err != nil {
+		t.Fatalf("set budget: %v", err)
+	}
+
+	task, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Note mouse target", ProjectKey: "INBOX", Status: domain.StatusTodo, CycleID: &cyc.ID})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	longBody := "Line one of a very long work log note body that wraps across multiple lines inside the detail viewport panel for hit testing."
+	if _, err := env.noteSvc.Add(ctx, task.Code, domain.NoteKindNote, "dev", longBody); err != nil {
+		t.Fatalf("add note: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	// 1. Palette hint for budgets is "T→b" and restore snapshot action exists.
+	items := m.buildPaletteItems()
+	foundBudgetHint := false
+	foundRestore := false
+	for _, it := range items {
+		if it.Action == paletteActionBudget && it.Hint == "T→b" {
+			foundBudgetHint = true
+		}
+		if it.Action == paletteActionSnapshotRestore {
+			foundRestore = true
+		}
+	}
+	if !foundBudgetHint {
+		t.Fatalf("expected paletteActionBudget hint 'T→b', got %+v", items)
+	}
+	if !foundRestore {
+		t.Fatalf("expected paletteActionSnapshotRestore in palette")
+	}
+
+	// 2. Snapshot restore two-step flow: verify -> confirm -> restore (in-process reload).
+	snapPath := filepath.Join(t.TempDir(), "snap.db")
+	if err := os.WriteFile(snapPath, []byte("sqlite-mock"), 0o600); err != nil {
+		t.Fatalf("write snap: %v", err)
+	}
+	verified := ""
+	restored := ""
+	m.snapshotVerifyFn = func(_ context.Context, src string) error {
+		verified = src
+		return nil
+	}
+	m.snapshotRestoreFn = func(_ context.Context, src string) (SnapshotRestoreResult, error) {
+		restored = src
+		return SnapshotRestoreResult{BackupPath: "/tmp/prev.bak", NeedsRestart: false}, nil
+	}
+	m.startSnapshotRestoreForm()
+	m.snapshotRestoreInput.SetValue(snapPath)
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if verified != snapPath || !m.snapshotRestoreConfirm {
+		t.Fatalf("expected verified snapshot and confirm step, verified=%q confirm=%v", verified, m.snapshotRestoreConfirm)
+	}
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'y')
+	m = runModelCmd(t, m, cmd)
+	if restored != snapPath || m.mode != modeNormal || !strings.Contains(m.feedback, "/tmp/prev.bak") {
+		t.Fatalf("expected restored snapshot with backup feedback, restored=%q mode=%v fb=%q", restored, m.mode, m.feedback)
+	}
+
+	// Also verify NeedsRestart triggers tea.Quit.
+	m.snapshotRestoreFn = func(_ context.Context, src string) (SnapshotRestoreResult, error) {
+		return SnapshotRestoreResult{NeedsRestart: true}, nil
+	}
+	next, quitCmd := m.Update(snapshotRestoredMsg{path: snapPath, res: SnapshotRestoreResult{NeedsRestart: true}})
+	m = next.(Model)
+	if quitCmd == nil {
+		t.Fatalf("expected non-nil quit cmd when NeedsRestart is true")
+	}
+
+	// 3. Budget race: clearing budgetTargetInput sets dirty flag so late budgetListLoadedMsg won't restore "2h".
+	_ = m.startBudgetForm(false)
+	m.budgetTargetInput.SetValue("2h")
+	m.budgetTargetDirty = false
+	m, _ = sendKey(t, m, tea.KeyBackspace)
+	m, _ = sendKey(t, m, tea.KeyBackspace)
+	if !m.budgetTargetDirty || m.budgetTargetInput.Value() != "" {
+		t.Fatalf("expected dirty empty budget input, dirty=%v val=%q", m.budgetTargetDirty, m.budgetTargetInput.Value())
+	}
+	next, _ = m.Update(budgetListLoadedMsg{budgets: []service.BudgetSummary{{
+		Cycle:         &cyc,
+		HasTarget:     true,
+		TargetMinutes: 120,
+	}}})
+	m = next.(Model)
+	if m.budgetTargetInput.Value() != "" {
+		t.Fatalf("expected late budgetListLoadedMsg not to overwrite cleared input, got %q", m.budgetTargetInput.Value())
+	}
+	m, _ = sendKey(t, m, tea.KeyEsc)
+
+	// 4. Bitácora wrapped body line click selects the note (use narrow single-pane width so body wraps).
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 90, Height: 30})
+	m = next.(Model)
+	cmd = m.openDetail(task)
+	m = runModelCmd(t, m, cmd)
+	m.detailSection = detailSecEntries
+	boxW := maxInt(m.effectiveWidth()-2, 20)
+	innerW := maxInt(boxW-2, 18)
+	layout := m.buildDetailContent(innerW)
+	if len(layout.noteRowLines) < 2 {
+		t.Fatalf("expected wrapped note to register multiple content lines in noteRowLines, got %+v", layout.noteRowLines)
+	}
+	metaLine := -1
+	bodyLine := -1
+	for ln := range layout.noteRowLines {
+		if metaLine == -1 || ln < metaLine {
+			metaLine = ln
+		}
+		if ln > bodyLine {
+			bodyLine = ln
+		}
+	}
+	if bodyLine <= metaLine {
+		t.Fatalf("expected bodyLine > metaLine, got meta=%d body=%d", metaLine, bodyLine)
+	}
+	// Click directly on the wrapped body line inside the detail viewport.
+	m.detailViewport.SetYOffset(0)
+	clickY := m.tableStartY() + 1 + bodyLine
+	next, _ = m.Update(tea.MouseMsg{X: 10, Y: clickY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = next.(Model)
+	if m.detailSection != detailSecNotes || m.detailNoteCursor != 0 {
+		t.Fatalf("expected click on wrapped note body line to select note section/cursor 0, sec=%d cursor=%d", m.detailSection, m.detailNoteCursor)
+	}
+
+	// 5. Doctor mouse wheel scrolls viewport and sequence guard drops stale reports.
+	m.doctorRunner = func(context.Context) doctor.Report {
+		checks := make([]doctor.Check, 0, 30)
+		for i := 0; i < 30; i++ {
+			checks = append(checks, doctor.Check{Name: fmt.Sprintf("chk-%02d", i), Status: doctor.StatusOK, Message: "ok"})
+		}
+		return doctor.Report{Status: doctor.StatusOK, Checks: checks}
+	}
+	cmd = m.openDoctorModal()
+	m = runModelCmd(t, m, cmd)
+	if m.doctorViewport.YOffset != 0 {
+		t.Fatalf("expected initial doctor YOffset=0, got %d", m.doctorViewport.YOffset)
+	}
+	next, _ = m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown})
+	m = next.(Model)
+	if m.doctorViewport.YOffset == 0 {
+		t.Fatalf("expected mouse wheel down to scroll doctorViewport")
+	}
+	staleSeq := m.doctorSeq.Load()
+	_ = m.nextDoctorSeq()
+	next, _ = m.Update(doctorLoadedMsg{
+		seq:    staleSeq,
+		report: doctor.Report{Status: doctor.StatusFail, FailedCount: 99, Checks: []doctor.Check{{Name: "stale", Status: doctor.StatusFail, Message: "stale"}}},
+	})
+	m = next.(Model)
+	if m.doctorReport == nil || m.doctorReport.FailedCount != 0 {
+		t.Fatalf("expected stale doctorLoadedMsg to be ignored, got %+v", m.doctorReport)
+	}
+}

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -213,10 +212,7 @@ func writeAgendaJSON(w io.Writer, a service.DailyAgenda) error {
 		CalendarError:       a.CalendarError,
 	}
 
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false)
-	return enc.Encode(payload)
+	return writeJSON(w, payload)
 }
 
 func writeAgendaTable(w io.Writer, a service.DailyAgenda) error {

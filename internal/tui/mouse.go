@@ -11,10 +11,7 @@ import (
 const doubleClickWindow = 400 * time.Millisecond
 
 func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if m.mode != modeNormal && m.mode != modeIdlePrompt && m.mode != modeSyncMenu && m.mode != modeProjectMenu {
-		return m, nil
-	}
-	if m.mode == modeIdlePrompt {
+	if m.mode != modeNormal && m.mode != modeSyncMenu && m.mode != modeProjectMenu && m.mode != modeDoctor {
 		return m, nil
 	}
 
@@ -24,6 +21,10 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if msg.Button == tea.MouseButtonWheelUp || msg.Button == tea.MouseButtonWheelDown {
 		up := msg.Button == tea.MouseButtonWheelUp
 		return m.handleMouseWheel(msg, up)
+	}
+
+	if m.mode == modeDoctor {
+		return m, nil
 	}
 
 	if msg.Action != tea.MouseActionPress {
@@ -63,6 +64,14 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 					m.mode = modeNormal
 				}
 				return m, m.toggleReportsView()
+			case headerTargetEisenhower:
+				if m.mode == modeEisenhower {
+					m.mode = modeNormal
+				} else {
+					m.openEisenhower()
+				}
+				m.syncWidgets()
+				return m, nil
 			case headerTargetSync:
 				return m.toggleSyncMenu()
 			}
@@ -279,7 +288,7 @@ func (m Model) handleDetailMouse(msg tea.MouseMsg, boxStartX, boxW, innerW int) 
 		m.syncDetailViewport(false)
 		return m, nil
 	}
-	if idx := matchRowAtContentLine(layout.noteRowLines, contentLine); idx >= 0 && idx < len(m.detailNotes) {
+	if idx, ok := layout.noteRowLines[contentLine]; ok && idx >= 0 && idx < len(m.detailNotes) {
 		m.detailSection = detailSecNotes
 		m.detailNoteCursor = idx
 		m.resetClickDouble()
@@ -373,6 +382,14 @@ func (m Model) handleDailyReviewMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleMouseWheel(msg tea.MouseMsg, up bool) (tea.Model, tea.Cmd) {
+	if m.mode == modeDoctor {
+		if up {
+			m.doctorViewport.LineUp(3)
+		} else {
+			m.doctorViewport.LineDown(3)
+		}
+		return m, nil
+	}
 	if m.mode == modeProjectMenu {
 		items := m.projectMenuItems()
 		if total := len(items); total > 0 {

@@ -106,6 +106,7 @@ const (
 	modeBudget
 	modeDoctor
 	modeSnapshotCreate
+	modeSnapshotRestore
 	modeRelation
 	modeEisenhower
 	modeSyncMenu
@@ -204,9 +205,11 @@ type Model struct {
 	transferSvc  *service.TransferService
 	syncSvc      *service.SyncService
 	relationSvc  *service.RelationService
-	doctorRunner func(context.Context) doctor.Report
-	snapshotFn   func(ctx context.Context, destPath string, overwrite bool) (int64, error)
-	dataVersion  func(context.Context) (int64, error)
+	doctorRunner      func(context.Context) doctor.Report
+	snapshotFn        func(ctx context.Context, destPath string, overwrite bool) (int64, error)
+	snapshotVerifyFn  func(ctx context.Context, srcPath string) error
+	snapshotRestoreFn func(ctx context.Context, srcPath string) (SnapshotRestoreResult, error)
+	dataVersion       func(context.Context) (int64, error)
 	clock        service.Clock
 	location     *time.Location
 	notifier     Notifier
@@ -289,16 +292,22 @@ type Model struct {
 	budgetScopes          []budgetScopeOption
 	budgetScopeIdx        int
 	budgetTargetInput     textinput.Model
+	budgetTargetDirty     bool
 	budgetFieldIdx        int
 	budgetReturnToReports bool
 
 	doctorReport   *doctor.Report
 	doctorLoading  bool
 	doctorViewport viewport.Model
+	doctorSeq      *atomic.Uint64
 
-	snapshotPathInput textinput.Model
-	snapshotOverwrite bool
-	snapshotFieldIdx  int
+	snapshotPathInput           textinput.Model
+	snapshotOverwrite           bool
+	snapshotFieldIdx            int
+	snapshotRestoreInput        textinput.Model
+	snapshotRestoreConfirm      bool
+	snapshotRestoreVerifiedPath string
+	snapshotRestoreBusy         bool
 
 	relationSummary     map[int64]service.TaskRelationSummary
 	detailRelations     []service.TaskRelationItem
@@ -320,12 +329,13 @@ type Model struct {
 	editEstInput    textinput.Model
 	editDueInput    textinput.Model
 	editRecurInput  textinput.Model
-	editLabelsInput textinput.Model
-	editProjectID   int64
-	editCycleID     *int64
-	editStatus      domain.TaskStatus
-	editPriority    domain.Priority
-	editFieldIdx    int
+	editLabelsInput  textinput.Model
+	editLabelPicker  labelPickerState
+	editProjectID    int64
+	editCycleID      *int64
+	editStatus       domain.TaskStatus
+	editPriority     domain.Priority
+	editFieldIdx     int
 
 	entryDurInput  textinput.Model
 	entryNoteInput textinput.Model
@@ -347,6 +357,7 @@ type Model struct {
 	batchProjectIdx  int
 	batchCycleID     *int64
 	batchLabelInput  textinput.Model
+	batchLabelPicker labelPickerState
 	moveProjectRefs  []string
 
 	cycleNameInput   textinput.Model
@@ -588,6 +599,12 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	snapshotPathIn.CharLimit = 240
 	snapshotPathIn.Width = 48
 
+	snapshotRestoreIn := textinput.New()
+	snapshotRestoreIn.Placeholder = "ruta/al/snapshot.db"
+	snapshotRestoreIn.Prompt = ""
+	snapshotRestoreIn.CharLimit = 240
+	snapshotRestoreIn.Width = 48
+
 	relationTargetIn := textinput.New()
 	relationTargetIn.Placeholder = "T3-12"
 	relationTargetIn.Prompt = ""
@@ -672,6 +689,8 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		relationSvc:         cfg.RelationSvc,
 		doctorRunner:        cfg.DoctorRunner,
 		snapshotFn:          cfg.SnapshotFunc,
+		snapshotVerifyFn:    cfg.SnapshotVerifyFunc,
+		snapshotRestoreFn:   cfg.SnapshotRestoreFunc,
 		dataVersion:         cfg.DataVersion,
 		clock:               cfg.Clock,
 		location:            loc,
@@ -698,6 +717,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		loadSeq:             new(atomic.Uint64),
 		detailSeq:           new(atomic.Uint64),
 		navSeq:              new(atomic.Uint64),
+		doctorSeq:           new(atomic.Uint64),
 		detailViewport:      detailVP,
 		reviewViewport:      reviewVP,
 		reportViewport:      reportVP,
@@ -715,6 +735,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		editDueInput:        editDueIn,
 		editRecurInput:      editRecurIn,
 		editLabelsInput:     editLabelsIn,
+		editLabelPicker:     labelPickerState{input: newLabelPickerInput("filtrar o crear label...")},
 		entryDurInput:       entryDurIn,
 		entryNoteInput:      entryNoteIn,
 		cycleNameInput:      cycleNameIn,
@@ -730,12 +751,14 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		exportPathInput:     exportPathIn,
 		importPathInput:     importPathIn,
 		batchLabelInput:     batchLabelIn,
+		batchLabelPicker:    labelPickerState{input: newLabelPickerInput("filtrar o crear (coma para varios)...")},
 		goalDailyInput:      goalDailyIn,
 		goalWeeklyInput:     goalWeeklyIn,
 		goalBreakInput:      goalBreakIn,
-		budgetTargetInput:   budgetTargetIn,
-		snapshotPathInput:   snapshotPathIn,
-		relationTargetInput: relationTargetIn,
+		budgetTargetInput:    budgetTargetIn,
+		snapshotPathInput:    snapshotPathIn,
+		snapshotRestoreInput: snapshotRestoreIn,
+		relationTargetInput:  relationTargetIn,
 		help:                h,
 		keys:                DefaultKeyMap(),
 		styles:              styles,
@@ -1040,9 +1063,12 @@ func (m Model) visibleTaskRows() int {
 		// Modal box: title + visible items + hint + 2 border lines.
 		reserved += (end - start) + 4
 	}
-	if m.mode == modeBatchStatus || m.mode == modeBatchPriority || m.mode == modeBatchCycle || m.mode == modeBatchLabel || m.mode == modeBatchProject {
+	if m.mode == modeBatchStatus || m.mode == modeBatchPriority || m.mode == modeBatchCycle || m.mode == modeBatchProject {
 		// Modal box: 3 content lines + 2 border lines.
 		reserved += 5
+	}
+	if m.mode == modeBatchLabel {
+		reserved += minInt(maxInt(len(m.batchLabelPicker.filteredOptions()), 1), 6) + 6
 	}
 	if m.mode == modeBudget {
 		reserved += 8
@@ -1051,6 +1077,9 @@ func (m Model) visibleTaskRows() int {
 		reserved += m.doctorViewport.Height + 6
 	}
 	if m.mode == modeSnapshotCreate {
+		reserved += 7
+	}
+	if m.mode == modeSnapshotRestore {
 		reserved += 7
 	}
 	if m.mode == modeRelation {

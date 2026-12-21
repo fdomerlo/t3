@@ -94,7 +94,7 @@ func newProjectListCmd(rt *appRuntime) *cobra.Command {
 					"%s\t%s\t%s\n",
 					p.Key,
 					p.Name,
-					p.CreatedAt.Local().Format("2006-01-02"),
+					p.CreatedAt.In(rt.loc()).Format("2006-01-02"),
 				)
 			}
 			return tw.Flush()

@@ -15,6 +15,17 @@ type snapshotCreatedMsg struct {
 	err       error
 }
 
+type snapshotVerifiedMsg struct {
+	path string
+	err  error
+}
+
+type snapshotRestoredMsg struct {
+	path string
+	res  SnapshotRestoreResult
+	err  error
+}
+
 func (m *Model) startSnapshotCreateForm() {
 	if m.snapshotFn == nil {
 		m.setFeedback("Snapshots locales no disponibles en este modo", true)
@@ -126,8 +137,134 @@ func (m Model) renderSnapshotCreateForm(innerW int) string {
 		m.styles.ModalTitle.Render("Snapshot local (VACUUM INTO)"),
 		field(0, "Destino", m.snapshotPathInput.View()),
 		field(1, "Sobrescribir", overwriteLabel+"  (Espacio/←/→)"),
-		m.styles.Muted.Render(truncateText("Para restaurar, cerrá la TUI y ejecutá: t3 snapshot restore <ruta>", innerW)),
+		m.styles.Muted.Render(truncateText("También podés restaurar desde Ctrl+K → Snapshot: Restaurar copia local", innerW)),
 		m.styles.ModalHint.Render(truncateText("Tab/↑↓ mover · Enter crear · Esc cancelar", innerW)),
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) startSnapshotRestoreForm() {
+	if m.snapshotRestoreFn == nil {
+		m.setFeedback("Restauración de snapshots no disponible en este modo", true)
+		return
+	}
+	m.mode = modeSnapshotRestore
+	m.snapshotRestoreConfirm = false
+	m.snapshotRestoreVerifiedPath = ""
+	m.snapshotRestoreBusy = false
+	m.snapshotRestoreInput.SetValue("")
+	m.snapshotRestoreInput.CursorEnd()
+	m.snapshotRestoreInput.Focus()
+}
+
+func (m Model) updateSnapshotRestoreMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.snapshotRestoreBusy {
+		if msg.Type == tea.KeyEsc {
+			return m, nil
+		}
+		return m, nil
+	}
+	if m.snapshotRestoreConfirm {
+		switch msg.Type {
+		case tea.KeyEsc:
+			m.mode = modeNormal
+			m.snapshotRestoreConfirm = false
+			m.snapshotRestoreVerifiedPath = ""
+			m.snapshotRestoreInput.Blur()
+			m.syncWidgets()
+			return m, nil
+		case tea.KeyEnter:
+			m.snapshotRestoreBusy = true
+			m.setFeedback("Restaurando snapshot local...", false)
+			m.syncWidgets()
+			return m, m.restoreSnapshotCmd(m.snapshotRestoreVerifiedPath)
+		}
+		switch strings.ToLower(msg.String()) {
+		case "y", "s":
+			m.snapshotRestoreBusy = true
+			m.setFeedback("Restaurando snapshot local...", false)
+			m.syncWidgets()
+			return m, m.restoreSnapshotCmd(m.snapshotRestoreVerifiedPath)
+		case "n":
+			m.mode = modeNormal
+			m.snapshotRestoreConfirm = false
+			m.snapshotRestoreVerifiedPath = ""
+			m.snapshotRestoreInput.Blur()
+			m.syncWidgets()
+			return m, nil
+		}
+		return m, nil
+	}
+
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.snapshotRestoreInput.Blur()
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyEnter:
+		srcPath := strings.TrimSpace(m.snapshotRestoreInput.Value())
+		if srcPath == "" {
+			m.setFeedback("La ruta del snapshot es obligatoria", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.snapshotRestoreBusy = true
+		m.setFeedback("Verificando integridad del snapshot...", false)
+		m.syncWidgets()
+		return m, m.verifySnapshotRestoreCmd(srcPath)
+	}
+
+	var cmd tea.Cmd
+	m.snapshotRestoreInput, cmd = m.snapshotRestoreInput.Update(msg)
+	return m, cmd
+}
+
+func (m Model) verifySnapshotRestoreCmd(srcPath string) tea.Cmd {
+	verifyFn := m.snapshotVerifyFn
+	return func() tea.Msg {
+		info, err := os.Stat(srcPath)
+		if err != nil {
+			return snapshotVerifiedMsg{path: srcPath, err: err}
+		}
+		if info.IsDir() {
+			return snapshotVerifiedMsg{path: srcPath, err: fmt.Errorf("la ruta es un directorio: %s", srcPath)}
+		}
+		if verifyFn != nil {
+			if err := verifyFn(m.ctx, srcPath); err != nil {
+				return snapshotVerifiedMsg{path: srcPath, err: err}
+			}
+		}
+		return snapshotVerifiedMsg{path: srcPath}
+	}
+}
+
+func (m Model) restoreSnapshotCmd(srcPath string) tea.Cmd {
+	fn := m.snapshotRestoreFn
+	return func() tea.Msg {
+		if fn == nil {
+			return snapshotRestoredMsg{path: srcPath, err: fmt.Errorf("snapshot restore not configured")}
+		}
+		res, err := fn(m.ctx, srcPath)
+		return snapshotRestoredMsg{path: srcPath, res: res, err: err}
+	}
+}
+
+func (m Model) renderSnapshotRestoreForm(innerW int) string {
+	if m.snapshotRestoreConfirm {
+		lines := []string{
+			m.styles.ModalTitle.Render("Confirmar restauración de snapshot"),
+			truncateText("Origen: "+m.snapshotRestoreVerifiedPath, innerW),
+			m.styles.StatusOverEst.Render(truncateText("Integridad OK. Se creará backup de la DB actual y se reemplazará.", innerW)),
+			m.styles.ModalHint.Render(truncateText("y/s/Enter restaurar · n/Esc cancelar", innerW)),
+		}
+		return strings.Join(lines, "\n")
+	}
+	lines := []string{
+		m.styles.ModalTitle.Render("Restaurar snapshot local"),
+		truncateText("▶ Origen: "+m.snapshotRestoreInput.View(), innerW),
+		m.styles.Muted.Render(truncateText("Se verificará PRAGMA integrity_check antes de confirmar.", innerW)),
+		m.styles.ModalHint.Render(truncateText("Enter verificar · Esc cancelar", innerW)),
 	}
 	return strings.Join(lines, "\n")
 }

@@ -314,43 +314,120 @@ func (m Model) updateBatchCycleMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) startBatchLabelMode() tea.Cmd {
 	m.mode = modeBatchLabel
-	m.batchLabelInput.SetValue("")
-	return m.batchLabelInput.Focus()
+	m.batchLabelPicker.init(m.labels, nil, "filtrar o crear (coma para varios)...")
+	if len(m.batchLabelPicker.options) == 0 {
+		m.batchLabelPicker.typing = true
+		return m.batchLabelPicker.input.Focus()
+	}
+	m.batchLabelPicker.typing = false
+	return nil
+}
+
+func (m Model) applyBatchLabels(labels []string) (tea.Model, tea.Cmd) {
+	refs := m.selectedTaskRefs()
+	m.mode = modeNormal
+	m.batchLabelPicker.input.Reset()
+	m.batchLabelPicker.input.Blur()
+	m.batchLabelPicker.typing = false
+	m.clearTaskSelection()
+	m.syncWidgets()
+	if len(refs) == 0 {
+		return m, nil
+	}
+	return m, m.batchUpdateCmd(service.BatchUpdateInput{
+		Refs:      refs,
+		AddLabels: labels,
+	}, fmt.Sprintf("Labels añadidos a %d tarea(s)", len(refs)))
 }
 
 func (m Model) updateBatchLabelMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyEsc:
-		m.mode = modeNormal
-		m.batchLabelInput.Reset()
-		m.batchLabelInput.Blur()
-		m.syncWidgets()
-		return m, nil
-	case tea.KeyEnter:
-		raw := strings.TrimSpace(m.batchLabelInput.Value())
-		labels := domain.ParseLabels(raw)
-		if len(labels) == 0 {
-			m.setFeedback("Indicá al menos un label válido", true)
+	if m.batchLabelPicker.typing {
+		switch msg.Type {
+		case tea.KeyEsc:
+			if len(m.batchLabelPicker.options) > 0 {
+				m.batchLabelPicker.typing = false
+				m.batchLabelPicker.input.SetValue("")
+				m.batchLabelPicker.input.Blur()
+				m.batchLabelPicker.clampCursor()
+				m.syncWidgets()
+				return m, nil
+			}
+			m.mode = modeNormal
+			m.batchLabelPicker.input.Reset()
+			m.batchLabelPicker.input.Blur()
+			m.batchLabelPicker.typing = false
+			m.syncWidgets()
+			return m, nil
+		case tea.KeyUp:
+			m.batchLabelPicker.move(-1)
+			return m, nil
+		case tea.KeyDown:
+			m.batchLabelPicker.move(1)
+			return m, nil
+		case tea.KeyTab:
+			m.batchLabelPicker.toggleCurrent()
+			return m, nil
+		case tea.KeyEnter:
+			added := m.batchLabelPicker.addFromInput()
+			if len(m.labels) == 0 && len(added) > 0 {
+				return m.applyBatchLabels(m.batchLabelPicker.selectedList())
+			}
+			if len(added) > 0 {
+				m.batchLabelPicker.typing = false
+				m.batchLabelPicker.input.Blur()
+				m.syncWidgets()
+				return m, nil
+			}
+			if sel := m.batchLabelPicker.selectedList(); len(sel) > 0 {
+				return m.applyBatchLabels(sel)
+			}
+			m.setFeedback("Seleccioná o creá al menos un label", true)
 			m.syncWidgets()
 			return m, nil
 		}
-		refs := m.selectedTaskRefs()
+		var cmd tea.Cmd
+		m.batchLabelPicker.input, cmd = m.batchLabelPicker.input.Update(msg)
+		m.batchLabelPicker.clampCursor()
+		return m, cmd
+	}
+
+	switch msg.Type {
+	case tea.KeyEsc:
 		m.mode = modeNormal
-		m.batchLabelInput.Reset()
-		m.batchLabelInput.Blur()
-		m.clearTaskSelection()
+		m.batchLabelPicker.input.Reset()
+		m.batchLabelPicker.input.Blur()
 		m.syncWidgets()
-		if len(refs) == 0 {
+		return m, nil
+	case tea.KeyUp:
+		m.batchLabelPicker.move(-1)
+		return m, nil
+	case tea.KeyDown:
+		m.batchLabelPicker.move(1)
+		return m, nil
+	case tea.KeySpace:
+		m.batchLabelPicker.toggleCurrent()
+		return m, nil
+	case tea.KeyEnter:
+		labels := m.batchLabelPicker.selectedList()
+		if len(labels) == 0 {
+			m.setFeedback("Seleccioná o creá al menos un label", true)
+			m.syncWidgets()
 			return m, nil
 		}
-		return m, m.batchUpdateCmd(service.BatchUpdateInput{
-			Refs:      refs,
-			AddLabels: labels,
-		}, fmt.Sprintf("Labels añadidos a %d tarea(s)", len(refs)))
+		return m.applyBatchLabels(labels)
 	}
-	var cmd tea.Cmd
-	m.batchLabelInput, cmd = m.batchLabelInput.Update(msg)
-	return m, cmd
+	switch msg.String() {
+	case "j":
+		m.batchLabelPicker.move(1)
+	case "k":
+		m.batchLabelPicker.move(-1)
+	case "/", "+", "n":
+		m.batchLabelPicker.typing = true
+		cmd := m.batchLabelPicker.input.Focus()
+		m.syncWidgets()
+		return m, cmd
+	}
+	return m, nil
 }
 
 func (m *Model) startMoveProjectMode() {
@@ -544,11 +621,20 @@ func (m Model) renderBatchCycleModal(innerW int) string {
 }
 
 func (m Model) renderBatchLabelModal(innerW int) string {
-	return strings.Join([]string{
+	lines := []string{
 		m.styles.ModalTitle.Render(fmt.Sprintf("Agregar labels (%d seleccionadas)", len(m.selectedTaskIDs))),
-		m.batchLabelInput.View(),
-		m.styles.ModalHint.Render(truncateText("Separados por coma (ej: backend,urgente) · Enter aplicar · Esc cancelar", innerW)),
-	}, "\n")
+	}
+	lines = append(lines, m.batchLabelPicker.renderRows(m.styles, innerW, 6, true)...)
+	hint := "j/k mover · Space marcar · / filtrar/nueva · Enter aplicar · Esc cancelar"
+	if m.batchLabelPicker.typing {
+		if len(m.batchLabelPicker.options) == 0 {
+			hint = "Separados por coma (ej: backend,urgente) · Enter aplicar · Esc cancelar"
+		} else {
+			hint = "Filtrar o crear (coma varios) · Tab marcar · Enter añadir/aplicar · Esc volver"
+		}
+	}
+	lines = append(lines, m.styles.ModalHint.Render(truncateText(hint, innerW)))
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) renderBatchProjectModal(innerW int) string {

@@ -676,6 +676,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.editDueInput.Width = maxInt(minInt(detailInputW, 20), 12)
 		m.editRecurInput.Width = maxInt(minInt(detailInputW, 24), 12)
 		m.editLabelsInput.Width = detailInputW
+		m.editLabelPicker.setWidth(maxInt(detailInputW-6, 12))
 		m.entryNoteInput.Width = detailInputW
 		m.checklistInput.Width = detailInputW
 		m.noteInput.Width = detailInputW
@@ -686,8 +687,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.exportPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.importPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.batchLabelInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
+		m.batchLabelPicker.setWidth(maxInt(minInt(msg.Width-22, 56), 12))
 		m.budgetTargetInput.Width = maxInt(minInt(msg.Width-24, 30), 12)
 		m.snapshotPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
+		m.snapshotRestoreInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.relationTargetInput.Width = maxInt(minInt(msg.Width-24, 30), 12)
 		m.goalDailyInput.Width = maxInt(minInt(msg.Width-24, 24), 10)
 		m.goalWeeklyInput.Width = maxInt(minInt(msg.Width-24, 24), 10)
@@ -842,7 +845,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case budgetListLoadedMsg:
 		if msg.err == nil && m.mode == modeBudget {
 			m.applyBudgetTargetsToScopes(msg.budgets)
-			if m.budgetTargetInput.Value() == "" {
+			if !m.budgetTargetDirty {
 				m.syncBudgetTargetInput()
 			}
 		}
@@ -864,6 +867,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case doctorLoadedMsg:
+		if m.mode != modeDoctor {
+			return m, nil
+		}
+		if m.doctorSeq != nil && msg.seq != 0 && msg.seq != m.doctorSeq.Load() {
+			return m, nil
+		}
 		m.doctorLoading = false
 		rep := msg.report
 		m.doctorReport = &rep
@@ -893,6 +902,46 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.syncWidgets()
 		return m, nil
+
+	case snapshotVerifiedMsg:
+		m.snapshotRestoreBusy = false
+		if msg.err != nil {
+			m.setFeedback("Snapshot inválido: "+msg.err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		if m.mode == modeSnapshotRestore {
+			m.snapshotRestoreConfirm = true
+			m.snapshotRestoreVerifiedPath = msg.path
+			m.snapshotRestoreInput.Blur()
+			m.setFeedback("Snapshot verificado. Confirmá la restauración.", false)
+			m.syncWidgets()
+		}
+		return m, nil
+
+	case snapshotRestoredMsg:
+		m.snapshotRestoreBusy = false
+		m.snapshotRestoreConfirm = false
+		m.snapshotRestoreVerifiedPath = ""
+		m.snapshotRestoreInput.Blur()
+		if m.mode == modeSnapshotRestore {
+			m.mode = modeNormal
+		}
+		if msg.err != nil {
+			m.setFeedback("Error restaurando snapshot: "+msg.err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		if msg.res.NeedsRestart {
+			return m, tea.Quit
+		}
+		feedback := "Snapshot restaurado desde " + msg.path
+		if msg.res.BackupPath != "" {
+			feedback = fmt.Sprintf("Snapshot restaurado desde %s (backup: %s)", msg.path, msg.res.BackupPath)
+		}
+		m.setFeedback(feedback, false)
+		m.syncWidgets()
+		return m, m.loadDataCmd(0, feedback)
 
 	case syncDoneMsg:
 		m.syncBusy = false
@@ -1045,6 +1094,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			preferredID = 0
 		}
 		m.applyFilter(preferredID)
+		m.clampMatrixCursor()
 		var postCmds []tea.Cmd
 		if m.needsFastTick() {
 			if c := m.scheduleTickCmd(); c != nil {
@@ -1096,6 +1146,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == modeSnapshotCreate {
 			return m.updateSnapshotCreateMode(msg)
+		}
+		if m.mode == modeSnapshotRestore {
+			return m.updateSnapshotRestoreMode(msg)
 		}
 
 		if m.reviewOpen {
@@ -1785,6 +1838,8 @@ func (m *Model) startEditTaskForm(task domain.Task) tea.Cmd {
 	m.editRecurInput.CursorEnd()
 	m.editLabelsInput.SetValue(strings.Join(task.Labels, ", "))
 	m.editLabelsInput.CursorEnd()
+	m.editLabelPicker.init(m.labels, task.Labels, "filtrar o crear label...")
+	m.editLabelPicker.typing = false
 	if task.CycleID != nil {
 		id := *task.CycleID
 		m.editCycleID = &id
@@ -1806,6 +1861,10 @@ func (m *Model) focusEditField(idx int) {
 	m.editDueInput.Blur()
 	m.editRecurInput.Blur()
 	m.editLabelsInput.Blur()
+	if idx != 5 {
+		m.editLabelPicker.typing = false
+		m.editLabelPicker.input.Blur()
+	}
 	switch idx {
 	case 0:
 		m.editTitleInput.Focus()
@@ -1818,11 +1877,82 @@ func (m *Model) focusEditField(idx int) {
 	case 4:
 		m.editRecurInput.Focus()
 	case 5:
-		m.editLabelsInput.Focus()
+		m.editLabelPicker.clampCursor()
 	}
 }
 
 func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.editFieldIdx == 5 {
+		if m.editLabelPicker.typing {
+			switch msg.Type {
+			case tea.KeyEsc:
+				m.editLabelPicker.typing = false
+				m.editLabelPicker.input.SetValue("")
+				m.editLabelPicker.input.Blur()
+				m.editLabelPicker.clampCursor()
+				m.syncDetailViewport(true)
+				return m, nil
+			case tea.KeyTab:
+				m.focusEditField(6)
+				m.syncDetailViewport(true)
+				return m, nil
+			case tea.KeyShiftTab:
+				m.focusEditField(4)
+				m.syncDetailViewport(true)
+				return m, nil
+			case tea.KeyUp:
+				m.editLabelPicker.move(-1)
+				m.syncDetailViewport(true)
+				return m, nil
+			case tea.KeyDown:
+				m.editLabelPicker.move(1)
+				m.syncDetailViewport(true)
+				return m, nil
+			case tea.KeyEnter:
+				m.editLabelPicker.addFromInput()
+				m.editLabelPicker.typing = false
+				m.editLabelPicker.input.Blur()
+				m.syncDetailViewport(true)
+				return m, nil
+			}
+			var cmd tea.Cmd
+			m.editLabelPicker.input, cmd = m.editLabelPicker.input.Update(msg)
+			m.editLabelPicker.clampCursor()
+			m.syncDetailViewport(true)
+			return m, cmd
+		}
+
+		switch msg.Type {
+		case tea.KeyLeft:
+			m.editLabelPicker.move(-1)
+			m.syncDetailViewport(true)
+			return m, nil
+		case tea.KeyRight:
+			m.editLabelPicker.move(1)
+			m.syncDetailViewport(true)
+			return m, nil
+		case tea.KeySpace:
+			m.editLabelPicker.toggleCurrent()
+			m.syncDetailViewport(true)
+			return m, nil
+		}
+		switch msg.String() {
+		case "j", "l":
+			m.editLabelPicker.move(1)
+			m.syncDetailViewport(true)
+			return m, nil
+		case "k", "h":
+			m.editLabelPicker.move(-1)
+			m.syncDetailViewport(true)
+			return m, nil
+		case "/", "+", "n":
+			m.editLabelPicker.typing = true
+			cmd := m.editLabelPicker.input.Focus()
+			m.syncDetailViewport(true)
+			return m, cmd
+		}
+	}
+
 	switch msg.Type {
 	case tea.KeyEsc:
 		m.mode = modeNormal
@@ -1913,7 +2043,7 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.syncDetailViewport(true)
 			return m, nil
 		}
-		labels := domain.ParseLabels(m.editLabelsInput.Value())
+		labels := m.editLabelPicker.selectedList()
 		desc := strings.TrimSpace(m.editDescInput.Value())
 		var cycleID *int64
 		if m.editCycleID != nil {
@@ -1944,8 +2074,6 @@ func (m Model) updateEditTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.editDueInput, cmd = m.editDueInput.Update(msg)
 	case 4:
 		m.editRecurInput, cmd = m.editRecurInput.Update(msg)
-	case 5:
-		m.editLabelsInput, cmd = m.editLabelsInput.Update(msg)
 	}
 	m.syncDetailViewport(true)
 	return m, cmd
@@ -2651,7 +2779,7 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Agenda):
 		return m, m.toggleAgendaView()
 
-	case msg.String() == "E":
+	case key.Matches(msg, m.keys.Eisenhower):
 		m.openEisenhower()
 		m.syncWidgets()
 		return m, nil

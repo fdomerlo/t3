@@ -11,7 +11,15 @@ import (
 )
 
 type doctorLoadedMsg struct {
+	seq    uint64
 	report doctor.Report
+}
+
+func (m *Model) nextDoctorSeq() uint64 {
+	if m.doctorSeq == nil {
+		return 0
+	}
+	return m.doctorSeq.Add(1)
 }
 
 func (m *Model) openDoctorModal() tea.Cmd {
@@ -24,14 +32,15 @@ func (m *Model) openDoctorModal() tea.Cmd {
 	m.doctorReport = nil
 	m.doctorViewport.GotoTop()
 	m.syncDoctorViewport()
-	return m.runDoctorCmd()
+	return m.runDoctorCmd(m.nextDoctorSeq())
 }
 
-func (m Model) runDoctorCmd() tea.Cmd {
+func (m Model) runDoctorCmd(seq uint64) tea.Cmd {
 	runner := m.doctorRunner
 	return func() tea.Msg {
 		if runner == nil {
 			return doctorLoadedMsg{
+				seq: seq,
 				report: doctor.Report{
 					Status:      doctor.StatusFail,
 					FailedCount: 1,
@@ -43,7 +52,7 @@ func (m Model) runDoctorCmd() tea.Cmd {
 				},
 			}
 		}
-		return doctorLoadedMsg{report: runner(m.ctx)}
+		return doctorLoadedMsg{seq: seq, report: runner(m.ctx)}
 	}
 }
 
@@ -61,6 +70,7 @@ func (m Model) updateDoctorMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case msg.Type == tea.KeyCtrlC:
 		return m, tea.Quit
 	case msg.Type == tea.KeyEsc || msg.Type == tea.KeyEnter:
+		m.nextDoctorSeq()
 		m.mode = modeNormal
 		m.doctorLoading = false
 		m.syncWidgets()
@@ -81,6 +91,7 @@ func (m Model) updateDoctorMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "q":
+		m.nextDoctorSeq()
 		m.mode = modeNormal
 		m.doctorLoading = false
 		m.syncWidgets()
@@ -88,7 +99,7 @@ func (m Model) updateDoctorMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "r":
 		m.doctorLoading = true
 		m.syncDoctorViewport()
-		return m, m.runDoctorCmd()
+		return m, m.runDoctorCmd(m.nextDoctorSeq())
 	}
 	return m, nil
 }

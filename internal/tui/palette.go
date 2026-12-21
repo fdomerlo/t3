@@ -43,9 +43,10 @@ const (
 	paletteActionReports       = "reports"
 	paletteActionEisenhower    = "eisenhower"
 	paletteActionBudget        = "budget"
-	paletteActionDoctor        = "doctor"
-	paletteActionSnapshot      = "snapshot-create"
-	paletteActionRelAdd        = "relation-add"
+	paletteActionDoctor          = "doctor"
+	paletteActionSnapshot        = "snapshot-create"
+	paletteActionSnapshotRestore = "snapshot-restore"
+	paletteActionRelAdd          = "relation-add"
 	paletteActionRelDel        = "relation-delete"
 	paletteActionExport        = "export-tasks"
 	paletteActionImport        = "import-tasks"
@@ -123,9 +124,10 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Planificar para Mañana", Hint: "mañana", Action: paletteActionPlanTomorrow},
 		{Title: "Reportes de tiempo", Hint: "T", Action: paletteActionReports},
 		{Title: "Matriz Eisenhower (2×2)", Hint: "E", Action: paletteActionEisenhower},
-		{Title: "Presupuestos de tiempo", Hint: "b", Action: paletteActionBudget},
+		{Title: "Presupuestos de tiempo", Hint: "T→b", Action: paletteActionBudget},
 		{Title: "Diagnóstico de salud (doctor)", Hint: "diag", Action: paletteActionDoctor},
 		{Title: "Snapshot: Crear copia local", Hint: "snap", Action: paletteActionSnapshot},
+		{Title: "Snapshot: Restaurar copia local", Hint: "restore", Action: paletteActionSnapshotRestore},
 		{Title: "Relación: vincular tarea (blocked_by / related)", Hint: "rel", Action: paletteActionRelAdd},
 		{Title: "Relación: quitar vínculo", Hint: "unlink", Action: paletteActionRelDel},
 		{Title: "Exportar tareas (JSON / MD)", Hint: "export", Action: paletteActionExport},
@@ -287,6 +289,10 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		return m, cmd
 	case paletteActionSnapshot:
 		m.startSnapshotCreateForm()
+		m.syncWidgets()
+		return m, nil
+	case paletteActionSnapshotRestore:
+		m.startSnapshotRestoreForm()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionExport:
@@ -498,6 +504,7 @@ func (m *Model) applySavedView(name string) {
 		m.selectedProjectKey = view.ProjectKey
 		m.filterActiveCycle = view.ActiveCycle
 		m.labelFilter = view.Label
+		m.matrixFilter = MatrixAll
 		m.searchQuery = view.Search
 		m.searchInput.SetValue(view.Search)
 		m.applyFilter(0)

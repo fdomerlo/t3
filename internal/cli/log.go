@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -20,6 +21,8 @@ func newLogCmd(rt *appRuntime) *cobra.Command {
 	cmd.AddCommand(
 		newLogAddCmd(rt),
 		newLogListCmd(rt),
+		newLogEditCmd(rt),
+		newLogDeleteCmd(rt),
 	)
 	return cmd
 }
@@ -88,7 +91,7 @@ func newLogListCmd(rt *appRuntime) *cobra.Command {
 			_, _ = fmt.Fprintln(tw, "ID\tSTARTED\tDURATION\tNOTE")
 			for _, e := range entries {
 				dur := e.Duration(now)
-				_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", e.ID, e.StartedAt.Local().Format("2006-01-02 15:04"), FormatDurationHMS(dur), e.Note)
+				_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", e.ID, e.StartedAt.In(rt.loc()).Format("2006-01-02 15:04"), FormatDurationHMS(dur), e.Note)
 			}
 			return tw.Flush()
 		},
@@ -147,4 +150,79 @@ func newLogAddCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().StringVar(&durationRaw, "duration", "", "Duration to log (e.g. 45m, 1h30m)")
 	cmd.Flags().StringVarP(&note, "note", "n", "", "Optional note for the time entry")
 	return cmd
+}
+
+func newLogEditCmd(rt *appRuntime) *cobra.Command {
+	var (
+		durationRaw string
+		note        string
+	)
+
+	cmd := &cobra.Command{
+		Use:   "edit <entry-id>",
+		Short: "Edit duration and note of an existing completed time entry",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			entryID, err := strconv.ParseInt(strings.TrimSpace(args[0]), 10, 64)
+			if err != nil || entryID <= 0 {
+				return fmt.Errorf("%w: invalid entry id %q", domain.ErrInvalidInput, args[0])
+			}
+			if strings.TrimSpace(durationRaw) == "" {
+				return fmt.Errorf("%w: --duration is required (e.g. 45m, 1h30m)", domain.ErrInvalidInput)
+			}
+			dur, err := time.ParseDuration(strings.TrimSpace(durationRaw))
+			if err != nil || dur <= 0 {
+				return fmt.Errorf("%w: invalid --duration %q (use positive duration like 45m or 1h30m)", domain.ErrInvalidInput, durationRaw)
+			}
+
+			svcs, closeFn, err := rt.openServices(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = closeFn() }()
+
+			updated, err := svcs.timer.UpdateTimeEntry(cmd.Context(), entryID, dur, note)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(
+				cmd.OutOrStdout(),
+				"Updated entry #%d [%s]\n",
+				updated.ID,
+				FormatDurationHMS(updated.Duration(time.Time{})),
+			)
+			return err
+		},
+	}
+
+	cmd.Flags().StringVar(&durationRaw, "duration", "", "New duration (e.g. 45m, 1h30m)")
+	cmd.Flags().StringVarP(&note, "note", "n", "", "Updated note for the time entry")
+	return cmd
+}
+
+func newLogDeleteCmd(rt *appRuntime) *cobra.Command {
+	return &cobra.Command{
+		Use:     "delete <entry-id>",
+		Aliases: []string{"rm", "remove"},
+		Short:   "Delete a time entry by ID",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			entryID, err := strconv.ParseInt(strings.TrimSpace(args[0]), 10, 64)
+			if err != nil || entryID <= 0 {
+				return fmt.Errorf("%w: invalid entry id %q", domain.ErrInvalidInput, args[0])
+			}
+
+			svcs, closeFn, err := rt.openServices(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer func() { _ = closeFn() }()
+
+			if err := svcs.timer.DeleteTimeEntry(cmd.Context(), entryID); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted entry #%d\n", entryID)
+			return err
+		},
+	}
 }

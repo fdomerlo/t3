@@ -26,6 +26,12 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
+      - name: Run staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+
+      - name: Lint shell scripts
+        run: shellcheck scripts/smoke-e2e.sh
+
       - name: Run unit and integration tests
         run: go test -race -count=1 ./...
 

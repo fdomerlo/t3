@@ -40,21 +40,6 @@ func (q EisenhowerQuadrant) String() string {
 	}
 }
 
-func (q EisenhowerQuadrant) shortTag() string {
-	switch q {
-	case MatrixQ1:
-		return "Q1"
-	case MatrixQ2:
-		return "Q2"
-	case MatrixQ3:
-		return "Q3"
-	case MatrixQ4:
-		return "Q4"
-	default:
-		return ""
-	}
-}
-
 // classifyEisenhower derives the Eisenhower quadrant for a task from its due
 // date (urgency) and priority (importance).
 func classifyEisenhower(t domain.Task, now time.Time, loc *time.Location) EisenhowerQuadrant {
@@ -211,6 +196,9 @@ func (m Model) updateEisenhowerMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.searchQuery = ""
 		m.searchInput.Reset()
 		m.matrixFilter = MatrixAll
+		if m.filterActiveCycle && m.activeCycle != nil && (target.CycleID == nil || *target.CycleID != m.activeCycle.ID) {
+			m.filterActiveCycle = false
+		}
 		m.applyFilter(target.ID)
 		return m, m.openDetail(target)
 	}
@@ -266,7 +254,7 @@ func (m Model) updateEisenhowerMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) renderEisenhowerView(w int) string {
 	buckets := m.buildEisenhowerBuckets()
 	outerW := maxInt(w-2, 24)
-	innerW := maxInt(outerW-4, 20)
+	innerW := maxInt(outerW-2, 20)
 
 	type quadMeta struct {
 		q      EisenhowerQuadrant
@@ -298,7 +286,8 @@ func (m Model) renderEisenhowerView(w int) string {
 	renderQuad := func(idx int, boxW int) string {
 		qm := quads[idx]
 		items := buckets[idx]
-		qInner := maxInt(boxW-4, 14)
+		// Border sits outside Lip Gloss Width(); Padding(0, 1) consumes 2 columns inside boxW.
+		qInner := maxInt(boxW-2, 14)
 		focused := idx == m.matrixQuadIdx
 
 		borderColor := m.styles.Divider.GetForeground()
@@ -312,13 +301,33 @@ func (m Model) renderEisenhowerView(w int) string {
 		if m.matrixFilter == qm.q {
 			header += " · filtro"
 		}
+
+		visibleLimit := maxRows
+		if len(items) > maxRows && maxRows > 1 {
+			visibleLimit = maxRows - 1
+		}
+		start := 0
+		if focused && m.matrixRowCursor >= visibleLimit {
+			start = m.matrixRowCursor - visibleLimit + 1
+		}
+		end := minInt(start+visibleLimit, len(items))
+		if end-visibleLimit > 0 {
+			start = end - visibleLimit
+		} else if start > 0 && end-start < visibleLimit {
+			start = maxInt(0, end-visibleLimit)
+		}
+		if maxRows == 1 && len(items) > 1 {
+			header = fmt.Sprintf("%s (%d/%d) [%s]", qm.title, minInt(m.matrixRowCursor+1, len(items)), len(items), qm.rule)
+			if focused {
+				header = "▸ " + header
+			}
+		}
 		lines := []string{qm.style.Bold(focused).Render(truncateText(header, qInner))}
 
 		if len(items) == 0 {
 			lines = append(lines, m.styles.EmptyState.Render(truncateText("(vacío)", qInner)))
 		} else {
-			limit := minInt(len(items), maxRows)
-			for r := 0; r < limit; r++ {
+			for r := start; r < end; r++ {
 				t := items[r]
 				dueTag := "-"
 				if t.DueDate != nil {
@@ -346,8 +355,8 @@ func (m Model) renderEisenhowerView(w int) string {
 					lines = append(lines, m.styles.RowNormal.Render(row))
 				}
 			}
-			if extra := len(items) - limit; extra > 0 {
-				lines = append(lines, m.styles.Muted.Render(truncateText(fmt.Sprintf("  +%d más ('%d' o 'f' para filtrar)", extra, idx+1), qInner)))
+			if len(items) > visibleLimit && maxRows > 1 {
+				lines = append(lines, m.styles.Muted.Render(truncateText(fmt.Sprintf("  %d-%d/%d ('%d' o 'f' filtrar)", start+1, end, len(items), idx+1), qInner)))
 			}
 		}
 
@@ -367,12 +376,13 @@ func (m Model) renderEisenhowerView(w int) string {
 
 	var grid string
 	if sideBySide {
-		colW := maxInt((innerW-2)/2, 24)
+		// Two bordered boxes + 2-space gap: (colW+2)*2 + 2 = 2*colW + 6 <= innerW.
+		colW := maxInt((innerW-6)/2, 20)
 		topRow := lipgloss.JoinHorizontal(lipgloss.Top, renderQuad(0, colW), "  ", renderQuad(1, colW))
 		botRow := lipgloss.JoinHorizontal(lipgloss.Top, renderQuad(2, colW), "  ", renderQuad(3, colW))
 		grid = topRow + "\n" + botRow
 	} else {
-		qW := maxInt(innerW-2, 20)
+		qW := maxInt(innerW-2, 18)
 		grid = strings.Join([]string{
 			renderQuad(0, qW),
 			renderQuad(1, qW),

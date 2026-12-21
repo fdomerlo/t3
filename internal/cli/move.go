@@ -27,12 +27,12 @@ func newMoveCmd(rt *appRuntime) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			refs := args
 			effectiveStatus := strings.TrimSpace(statusRaw)
-			if len(args) == 2 {
-				if parsed, err := domain.ParseTaskStatus(args[1]); err == nil {
+			if len(args) >= 2 {
+				if parsed, err := domain.ParseTaskStatus(args[len(args)-1]); err == nil {
 					if effectiveStatus != "" {
 						return fmt.Errorf("%w: specify status either as argument or --status flag, not both", domain.ErrInvalidInput)
 					}
-					refs = args[:1]
+					refs = args[:len(args)-1]
 					effectiveStatus = string(parsed)
 				}
 			}

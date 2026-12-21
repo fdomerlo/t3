@@ -35,6 +35,7 @@ type KeyMap struct {
 	DailyReview     key.Binding
 	Reports         key.Binding
 	Agenda          key.Binding
+	Eisenhower      key.Binding
 	NewTask         key.Binding
 	NewCycle        key.Binding
 	NewProject      key.Binding
@@ -181,6 +182,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("a"),
 			key.WithHelp("a", "agenda"),
 		),
+		Eisenhower: key.NewBinding(
+			key.WithKeys("E"),
+			key.WithHelp("E", "matriz"),
+		),
 		NewTask: key.NewBinding(
 			key.WithKeys("n"),
 			key.WithHelp("n", "nueva tarea"),
@@ -234,7 +239,7 @@ func DefaultKeyMap() KeyMap {
 			key.WithHelp("d", "completar"),
 		),
 		EditTask: key.NewBinding(
-			key.WithKeys("i", "E", "enter"),
+			key.WithKeys("i", "enter"),
 			key.WithHelp("i", "editar tarea"),
 		),
 		AddChecklist: key.NewBinding(
@@ -307,7 +312,7 @@ func (k KeyMap) ShortHelp() []key.Binding {
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.OpenDetail},
-		{k.ToggleTimer, k.TogglePomodoro, k.FocusGoals, k.DailyReview, k.Agenda, k.Reports, k.NewTask, k.Sync, k.DeleteTask, k.MoveProject, k.CycleStatus, k.CyclePriority, k.MarkDone},
+		{k.ToggleTimer, k.TogglePomodoro, k.FocusGoals, k.DailyReview, k.Agenda, k.Reports, k.Eisenhower, k.NewTask, k.Sync, k.DeleteTask, k.MoveProject, k.CycleStatus, k.CyclePriority, k.MarkDone},
 		{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.ProjectMenu, k.FilterCycle, k.Search, k.Clear},
 		{k.EditTask, k.AddChecklist, k.ToggleChecklist, k.AddNote, k.SwitchSection, k.AddEntry, k.EditEntry, k.DeleteEntry, k.Help, k.Quit},
 	}
@@ -418,7 +423,7 @@ func (m Model) activeHelpMap() help.KeyMap {
 			short: short,
 			full: [][]key.Binding{
 				row1,
-				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.FocusGoals, k.DailyReview, k.Agenda, k.Reports, k.SelectToggle, k.SelectAll, k.NewTask, k.NewCycle, k.NewProject, k.Sync, k.MoveProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
+				{k.ToggleTimer, k.ResumeLast, k.TogglePomodoro, k.FocusGoals, k.DailyReview, k.Agenda, k.Reports, k.Eisenhower, k.SelectToggle, k.SelectAll, k.NewTask, k.NewCycle, k.NewProject, k.Sync, k.MoveProject, k.DeleteTask, k.CycleStatus, k.CyclePriority, k.MarkDone},
 				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.CycleFilter, k.ProjectMenu, k.FilterCycle, k.DueFilter, k.LabelFilter, k.Palette, k.Search, k.Clear},
 				{k.Help, k.Quit},
 			},

@@ -828,6 +828,8 @@ type taskItem struct {
 	Recurrence      string             `json:"recurrence,omitempty"`
 	Labels          []string           `json:"labels,omitempty"`
 	Checklist       *checklistProgress `json:"checklist,omitempty"`
+	IsBlocked       bool               `json:"is_blocked"`
+	BlockedByCount  int                `json:"blocked_by_count"`
 	TrackedSeconds  int64              `json:"tracked_seconds"`
 }
 
