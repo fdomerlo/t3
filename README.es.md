@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/fdomerlo/t3/actions/workflows/ci.yml/badge.svg)](https://github.com/fdomerlo/t3/actions/workflows/ci.yml)
 
-**Idioma:** [English](README.md) | **Español**
+**Idioma:** [English](README.md) | **Español** · [Manual de Usuario](docs/USER_MANUAL.md)
 
 Gestor de tareas, ciclos/sprints y seguimiento de tiempo (*time tracking*) **local-first** para terminal (CLI, TUI y MCP), escrito en Go puro sin CGO. Combina flujos ágiles tipo Linear con control de tiempo persistente, modo Pomodoro e integración nativa con agentes de IA.
 

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/fdomerlo/t3/actions/workflows/ci.yml/badge.svg)](https://github.com/fdomerlo/t3/actions/workflows/ci.yml)
 
-**Language:** **English** | [Español](README.es.md)
+**Language:** **English** | [Español](README.es.md) · [User Manual (ES)](docs/USER_MANUAL.md)
 
 Local-first CLI, TUI, and MCP task & time tracker written in pure Go without CGO. Combines Linear-style project/cycle workflows with persistent time tracking, Pomodoro alerts, and native AI agent integration.
 
