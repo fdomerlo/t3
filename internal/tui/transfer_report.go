@@ -183,21 +183,51 @@ func (m Model) renderReportsView(w int) string {
 	return m.styles.DetailBox.BorderForeground(m.styles.ModalTitle.GetForeground()).Width(boxW).Render(body)
 }
 
+type reportPeriodTabHit struct {
+	startX int
+	endX   int
+	period string
+}
+
+func (m Model) reportPeriodTabs() (string, []reportPeriodTabHit) {
+	specs := []struct {
+		keyLabel string
+		period   string
+		title    string
+	}{
+		{"1", service.PeriodToday, "Hoy"},
+		{"2", service.PeriodYesterday, "Ayer"},
+		{"3", service.PeriodWeek, "Semana"},
+	}
+	parts := make([]string, 0, len(specs))
+	hits := make([]reportPeriodTabHit, 0, len(specs))
+	curX := 0
+	for i, sp := range specs {
+		if i > 0 {
+			curX++
+		}
+		label := fmt.Sprintf("[%s] %s", sp.keyLabel, sp.title)
+		var rendered string
+		if m.reportPeriod == sp.period {
+			rendered = m.styles.TabActive.Render(label)
+		} else {
+			rendered = m.styles.TabInactive.Render(label)
+		}
+		w := lipgloss.Width(rendered)
+		parts = append(parts, rendered)
+		hits = append(hits, reportPeriodTabHit{
+			startX: curX,
+			endX:   curX + w,
+			period: sp.period,
+		})
+		curX += w
+	}
+	return strings.Join(parts, " "), hits
+}
+
 func (m Model) renderReportsContent(innerW int) string {
 	var lines []string
-
-	periodTab := func(keyLabel, period, title string) string {
-		label := fmt.Sprintf("[%s] %s", keyLabel, title)
-		if m.reportPeriod == period {
-			return m.styles.TabActive.Render(label)
-		}
-		return m.styles.TabInactive.Render(label)
-	}
-	tabsLine := strings.Join([]string{
-		periodTab("1", service.PeriodToday, "Hoy"),
-		periodTab("2", service.PeriodYesterday, "Ayer"),
-		periodTab("3", service.PeriodWeek, "Semana"),
-	}, " ")
+	tabsLine, _ := m.reportPeriodTabs()
 	lines = append(lines, tabsLine)
 
 	if m.reportData == nil {

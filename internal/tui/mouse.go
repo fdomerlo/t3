@@ -90,7 +90,7 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.handleProjectMenuMouse(msg)
 	}
 	if m.mode == modeEisenhower {
-		return m, nil
+		return m.handleEisenhowerMouse(msg)
 	}
 
 	if m.agendaOpen {
@@ -100,7 +100,7 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.handleDailyReviewMouse(msg)
 	}
 	if m.reportOpen {
-		return m, nil
+		return m.handleReportsMouse(msg)
 	}
 
 	// Single-pane detail view: allow clicking inside detail pane, ignore table/context bar hits.
@@ -316,6 +316,61 @@ func (m Model) handleDetailMouse(msg tea.MouseMsg, boxStartX, boxW, innerW int) 
 		return m, nil
 	}
 	m.syncWidgets()
+	return m, nil
+}
+
+func (m Model) handleReportsMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if msg.Button != tea.MouseButtonLeft {
+		return m, nil
+	}
+	contentLine, innerX, ok := m.overlayContentCoords(msg, m.reportViewport)
+	if !ok || contentLine != 0 {
+		return m, nil
+	}
+	_, tabs := m.reportPeriodTabs()
+	for _, tab := range tabs {
+		if innerX >= tab.startX && innerX < tab.endX {
+			m.resetClickDouble()
+			return m, m.openReports(tab.period)
+		}
+	}
+	return m, nil
+}
+
+func (m Model) handleEisenhowerMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if msg.Button != tea.MouseButtonLeft {
+		return m, nil
+	}
+	relY := msg.Y - m.tableStartY()
+	layout := m.computeEisenhowerLayout(m.effectiveWidth())
+	buckets := m.buildEisenhowerBuckets()
+	for idx, rect := range layout.rects {
+		if msg.X < rect.startX || msg.X >= rect.endX || relY < rect.startY || relY >= rect.endY {
+			continue
+		}
+		items := buckets[idx]
+		_, start, end := m.eisenhowerQuadWindow(idx, len(items), layout.maxRows)
+		localY := relY - rect.startY
+		if rowIdx := localY - 2; localY >= 2 && start+rowIdx < end {
+			targetIdx := start + rowIdx
+			m.matrixQuadIdx = idx
+			m.matrixRowCursor = targetIdx
+			target := items[targetIdx]
+			if m.consumeClickForDouble(fmt.Sprintf("matrix:%d", target.ID)) {
+				return m, m.openEisenhowerTask(target)
+			}
+			m.syncWidgets()
+			return m, nil
+		}
+		m.resetClickDouble()
+		if m.matrixQuadIdx != idx {
+			m.matrixQuadIdx = idx
+			m.matrixRowCursor = 0
+			m.clampMatrixCursor()
+		}
+		m.syncWidgets()
+		return m, nil
+	}
 	return m, nil
 }
 

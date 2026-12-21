@@ -250,6 +250,20 @@ func TestTUIEisenhowerWidthBoundsHeightScrollAndDesync(t *testing.T) {
 		t.Fatalf("expected scrolled Q1 view to show INBOX-10 and range ending in 10/10:\n%s", scrolledView)
 	}
 
+	// Tall terminal expands quadrants vertically beyond the old 8-row cap (shows all 10 Q1 tasks).
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 46})
+	m = next.(Model)
+	tallLayout := m.computeEisenhowerLayout(120)
+	if tallLayout.maxRows < 10 {
+		t.Fatalf("expected tall terminal maxRows >= 10 without artificial 8-row cap, got %d", tallLayout.maxRows)
+	}
+	tallView := m.renderEisenhowerView(120)
+	if !strings.Contains(tallView, "INBOX-1") || !strings.Contains(tallView, "INBOX-10") {
+		t.Fatalf("expected tall Eisenhower view to show INBOX-1 through INBOX-10 simultaneously:\n%s", tallView)
+	}
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = next.(Model)
+
 	// Reload clamps matrixRowCursor when out of range.
 	m.matrixRowCursor = 999
 	m = runModelCmd(t, m, m.loadDataCmd(0, ""))
@@ -363,12 +377,121 @@ func TestTUIEisenhowerHeaderMouseClicks(t *testing.T) {
 		t.Fatalf("expected reportOpen after clicking Reportes from Eisenhower, mode=%v report=%v", m.mode, m.reportOpen)
 	}
 
-	// Clicking the matrix body does not leak through to close or change filters.
+	// Clicking outside the quadrants in the matrix body does not leak through to close or change filters.
 	clickHeader(headerTargetEisenhower, FilterActive)
 	prevFilter := m.filterMode
-	n, _ := m.Update(tea.MouseMsg{X: 10, Y: 6, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	n, _ := m.Update(tea.MouseMsg{X: 10, Y: m.tableStartY() + 1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = n.(Model)
 	if m.mode != modeEisenhower || m.filterMode != prevFilter {
-		t.Fatalf("expected body click ignored in Eisenhower mode, mode=%v filter=%v", m.mode, m.filterMode)
+		t.Fatalf("expected title/outside click ignored in Eisenhower mode, mode=%v filter=%v", m.mode, m.filterMode)
+	}
+}
+
+func TestTUIReportsTabsAndEisenhowerQuadrantMouseSelection(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+
+	today := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	_, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Q1 task", ProjectKey: "INBOX", Status: domain.StatusTodo, Priority: domain.PriorityUrgent, DueDate: &today})
+	if err != nil {
+		t.Fatalf("create q1: %v", err)
+	}
+	_, err = env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Q2 task", ProjectKey: "INBOX", Status: domain.StatusTodo, Priority: domain.PriorityHigh})
+	if err != nil {
+		t.Fatalf("create q2: %v", err)
+	}
+	q3Task, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Q3 task", ProjectKey: "INBOX", Status: domain.StatusTodo, Priority: domain.PriorityLow, DueDate: &today})
+	if err != nil {
+		t.Fatalf("create q3: %v", err)
+	}
+	q4Task, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Q4 task", ProjectKey: "INBOX", Status: domain.StatusTodo, Priority: domain.PriorityNone})
+	if err != nil {
+		t.Fatalf("create q4: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	// 1. Reportes: clicking [2] Ayer, [3] Semana, and [1] Hoy switches reportPeriod.
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'T')
+	m = runModelCmd(t, m, cmd)
+	if !m.reportOpen || m.reportPeriod != service.PeriodToday {
+		t.Fatalf("expected reportOpen on today, open=%v period=%q", m.reportOpen, m.reportPeriod)
+	}
+	clickReportTab := func(period string) {
+		t.Helper()
+		_, tabs := m.reportPeriodTabs()
+		for _, tab := range tabs {
+			if tab.period == period {
+				m.reportViewport.SetYOffset(0)
+				clickY := m.tableStartY() + 1
+				clickX := tab.startX + 2
+				n, c := m.Update(tea.MouseMsg{X: clickX, Y: clickY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+				m = n.(Model)
+				if c != nil {
+					m = runModelCmd(t, m, c)
+				}
+				return
+			}
+		}
+		t.Fatalf("report tab not found: %q", period)
+	}
+	clickReportTab(service.PeriodYesterday)
+	if m.reportPeriod != service.PeriodYesterday {
+		t.Fatalf("expected reportPeriod=yesterday after clicking Ayer, got %q", m.reportPeriod)
+	}
+	clickReportTab(service.PeriodWeek)
+	if m.reportPeriod != service.PeriodWeek {
+		t.Fatalf("expected reportPeriod=week after clicking Semana, got %q", m.reportPeriod)
+	}
+	clickReportTab(service.PeriodToday)
+	if m.reportPeriod != service.PeriodToday {
+		t.Fatalf("expected reportPeriod=today after clicking Hoy, got %q", m.reportPeriod)
+	}
+	m, _ = sendKey(t, m, tea.KeyEsc)
+
+	// 2. Eisenhower 2x2: click Q2 header focuses Q2; click Q3 row selects Q3; double-click opens Q3 detail.
+	m, _ = sendKey(t, m, tea.KeyRunes, 'E')
+	layout := m.computeEisenhowerLayout(m.effectiveWidth())
+	topY := m.tableStartY()
+
+	// Click Q2 header.
+	q2 := layout.rects[1]
+	next, _ = m.Update(tea.MouseMsg{X: q2.startX + 3, Y: topY + q2.startY + 1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = next.(Model)
+	if m.matrixQuadIdx != 1 || m.matrixRowCursor != 0 {
+		t.Fatalf("expected Q2 focused on click, quad=%d row=%d", m.matrixQuadIdx, m.matrixRowCursor)
+	}
+
+	// Single click Q3 first task row -> focuses Q3 row 0.
+	q3 := layout.rects[2]
+	next, _ = m.Update(tea.MouseMsg{X: q3.startX + 3, Y: topY + q3.startY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = next.(Model)
+	if m.matrixQuadIdx != 2 || m.matrixRowCursor != 0 || m.detailOpen {
+		t.Fatalf("expected Q3 row 0 selected on single click, quad=%d row=%d detailOpen=%v", m.matrixQuadIdx, m.matrixRowCursor, m.detailOpen)
+	}
+
+	// Double-click Q3 first task row -> opens detail for q3Task.
+	next, cmd = m.Update(tea.MouseMsg{X: q3.startX + 3, Y: topY + q3.startY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = runModelCmd(t, next.(Model), cmd)
+	if m.mode != modeNormal || !m.detailOpen || m.detailTaskID != q3Task.ID {
+		t.Fatalf("expected detail opened for Q3 task %d on double-click, mode=%v open=%v id=%d", q3Task.ID, m.mode, m.detailOpen, m.detailTaskID)
+	}
+
+	// 3. Narrow stacked layout: click Q4 task row focuses Q4.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 64, Height: 38})
+	m = next.(Model)
+	m, _ = sendKey(t, m, tea.KeyRunes, 'E')
+	narrowLayout := m.computeEisenhowerLayout(m.effectiveWidth())
+	q4 := narrowLayout.rects[3]
+	next, _ = m.Update(tea.MouseMsg{X: q4.startX + 3, Y: m.tableStartY() + q4.startY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = next.(Model)
+	if m.matrixQuadIdx != 3 || m.matrixRowCursor != 0 || m.buildEisenhowerBuckets()[3][0].ID != q4Task.ID {
+		t.Fatalf("expected Q4 focused on %s in stacked layout, quad=%d row=%d", q4Task.Code, m.matrixQuadIdx, m.matrixRowCursor)
 	}
 }

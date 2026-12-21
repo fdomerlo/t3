@@ -2863,7 +2863,6 @@ func TestTUITaskOrderingAndDetailMouseInteraction(t *testing.T) {
 	// Double-click on Paso beta title -> toggles Paso beta done.
 	nxt, cmd = m.Update(tea.MouseMsg{X: betaTitleX + 1, Y: betaY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = runModelCmd(t, nxt.(Model), cmd)
-	now = now.Add(120 * time.Millisecond)
 	nxt, cmd = m.Update(tea.MouseMsg{X: betaTitleX + 1, Y: betaY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = runModelCmd(t, nxt.(Model), cmd)
 	if !m.detailChecklist[1].Done {

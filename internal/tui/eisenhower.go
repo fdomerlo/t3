@@ -188,19 +188,7 @@ func (m Model) updateEisenhowerMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.clampMatrixCursor()
-		target := items[m.matrixRowCursor]
-		m.mode = modeNormal
-		m.filterMode = FilterAll
-		m.dueFilter = domain.DueAny
-		m.labelFilter = ""
-		m.searchQuery = ""
-		m.searchInput.Reset()
-		m.matrixFilter = MatrixAll
-		if m.filterActiveCycle && m.activeCycle != nil && (target.CycleID == nil || *target.CycleID != m.activeCycle.ID) {
-			m.filterActiveCycle = false
-		}
-		m.applyFilter(target.ID)
-		return m, m.openDetail(target)
+		return m, m.openEisenhowerTask(items[m.matrixRowCursor])
 	}
 
 	switch msg.String() {
@@ -251,10 +239,111 @@ func (m Model) updateEisenhowerMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) renderEisenhowerView(w int) string {
-	buckets := m.buildEisenhowerBuckets()
+func (m *Model) openEisenhowerTask(target domain.Task) tea.Cmd {
+	m.mode = modeNormal
+	m.filterMode = FilterAll
+	m.dueFilter = domain.DueAny
+	m.labelFilter = ""
+	m.searchQuery = ""
+	m.searchInput.Reset()
+	m.matrixFilter = MatrixAll
+	if m.filterActiveCycle && m.activeCycle != nil && (target.CycleID == nil || *target.CycleID != m.activeCycle.ID) {
+		m.filterActiveCycle = false
+	}
+	m.applyFilter(target.ID)
+	return m.openDetail(target)
+}
+
+type eisenhowerQuadRect struct {
+	startX int
+	endX   int
+	startY int // offset relative to DetailBox top border (m.tableStartY())
+	endY   int
+}
+
+type eisenhowerLayout struct {
+	outerW     int
+	innerW     int
+	boxW       int
+	maxRows    int
+	sideBySide bool
+	rects      [4]eisenhowerQuadRect
+}
+
+func (m Model) computeEisenhowerLayout(w int) eisenhowerLayout {
 	outerW := maxInt(w-2, 24)
 	innerW := maxInt(outerW-2, 20)
+	sideBySide := innerW >= 88
+	maxRows := 5
+	// modeEisenhower replaces the task table (including its header row), so add 1 row to visibleTaskRows().
+	// Inside DetailBox: top border (1) + title (1) + rule (1) + divider (1) + hint (1) + bottom border (1) = 6 lines.
+	if gridAvail := (m.visibleTaskRows() + 1) - 6; gridAvail > 0 {
+		if sideBySide {
+			perHalf := gridAvail / 2
+			maxRows = maxInt(perHalf-3, 2)
+		} else {
+			perQuad := gridAvail / 4
+			maxRows = maxInt(perQuad-3, 1)
+		}
+	}
+	boxH := maxRows + 3 // top border + header + maxRows + bottom border
+	var boxW int
+	var rects [4]eisenhowerQuadRect
+	// Inside DetailBox: border (1) + padding (1) = X offset 2; top border + title + rule = Y offset 3.
+	const (
+		gridX = 2
+		gridY = 3
+	)
+	if sideBySide {
+		boxW = maxInt((innerW-6)/2, 20)
+		fullBoxW := boxW + 2
+		rects[0] = eisenhowerQuadRect{startX: gridX, endX: gridX + fullBoxW, startY: gridY, endY: gridY + boxH}
+		rects[1] = eisenhowerQuadRect{startX: gridX + fullBoxW + 2, endX: gridX + fullBoxW*2 + 2, startY: gridY, endY: gridY + boxH}
+		rects[2] = eisenhowerQuadRect{startX: gridX, endX: gridX + fullBoxW, startY: gridY + boxH, endY: gridY + boxH*2}
+		rects[3] = eisenhowerQuadRect{startX: gridX + fullBoxW + 2, endX: gridX + fullBoxW*2 + 2, startY: gridY + boxH, endY: gridY + boxH*2}
+	} else {
+		boxW = maxInt(innerW-2, 18)
+		fullBoxW := boxW + 2
+		for i := 0; i < 4; i++ {
+			rects[i] = eisenhowerQuadRect{
+				startX: gridX,
+				endX:   gridX + fullBoxW,
+				startY: gridY + i*boxH,
+				endY:   gridY + (i+1)*boxH,
+			}
+		}
+	}
+	return eisenhowerLayout{
+		outerW:     outerW,
+		innerW:     innerW,
+		boxW:       boxW,
+		maxRows:    maxRows,
+		sideBySide: sideBySide,
+		rects:      rects,
+	}
+}
+
+func (m Model) eisenhowerQuadWindow(idx, total, maxRows int) (visibleLimit, start, end int) {
+	visibleLimit = maxRows
+	if total > maxRows && maxRows > 1 {
+		visibleLimit = maxRows - 1
+	}
+	if idx == m.matrixQuadIdx && m.matrixRowCursor >= visibleLimit {
+		start = m.matrixRowCursor - visibleLimit + 1
+	}
+	end = minInt(start+visibleLimit, total)
+	if end-visibleLimit > 0 {
+		start = end - visibleLimit
+	} else if start > 0 && end-start < visibleLimit {
+		start = maxInt(0, end-visibleLimit)
+	}
+	return visibleLimit, start, end
+}
+
+func (m Model) renderEisenhowerView(w int) string {
+	buckets := m.buildEisenhowerBuckets()
+	layout := m.computeEisenhowerLayout(w)
+	outerW, innerW, maxRows, sideBySide := layout.outerW, layout.innerW, layout.maxRows, layout.sideBySide
 
 	type quadMeta struct {
 		q      EisenhowerQuadrant
@@ -268,19 +357,6 @@ func (m Model) renderEisenhowerView(w int) string {
 		{MatrixQ2, "Q2 PLANIFICAR", "U· I✓", m.styles.Code.GetForeground(), m.styles.Code},
 		{MatrixQ3, "Q3 DELEGAR", "U✓ I·", m.styles.StatusInProgress.GetForeground(), m.styles.StatusInProgress},
 		{MatrixQ4, "Q4 DIFERIR", "U· I·", m.styles.Muted.GetForeground(), m.styles.Muted},
-	}
-
-	sideBySide := innerW >= 88
-	maxRows := 5
-	if avail := m.viewportBodyHeight(); avail > 0 {
-		if sideBySide {
-			// Two stacked rows of boxes: each box has top/bottom border + header line.
-			perHalf := (avail - 4) / 2
-			maxRows = maxInt(minInt(perHalf-3, 8), 2)
-		} else {
-			perQuad := (avail - 3) / 4
-			maxRows = maxInt(minInt(perQuad-3, 4), 1)
-		}
 	}
 
 	renderQuad := func(idx int, boxW int) string {
@@ -302,20 +378,7 @@ func (m Model) renderEisenhowerView(w int) string {
 			header += " · filtro"
 		}
 
-		visibleLimit := maxRows
-		if len(items) > maxRows && maxRows > 1 {
-			visibleLimit = maxRows - 1
-		}
-		start := 0
-		if focused && m.matrixRowCursor >= visibleLimit {
-			start = m.matrixRowCursor - visibleLimit + 1
-		}
-		end := minInt(start+visibleLimit, len(items))
-		if end-visibleLimit > 0 {
-			start = end - visibleLimit
-		} else if start > 0 && end-start < visibleLimit {
-			start = maxInt(0, end-visibleLimit)
-		}
+		visibleLimit, start, end := m.eisenhowerQuadWindow(idx, len(items), maxRows)
 		if maxRows == 1 && len(items) > 1 {
 			header = fmt.Sprintf("%s (%d/%d) [%s]", qm.title, minInt(m.matrixRowCursor+1, len(items)), len(items), qm.rule)
 			if focused {
@@ -376,13 +439,12 @@ func (m Model) renderEisenhowerView(w int) string {
 
 	var grid string
 	if sideBySide {
-		// Two bordered boxes + 2-space gap: (colW+2)*2 + 2 = 2*colW + 6 <= innerW.
-		colW := maxInt((innerW-6)/2, 20)
+		colW := layout.boxW
 		topRow := lipgloss.JoinHorizontal(lipgloss.Top, renderQuad(0, colW), "  ", renderQuad(1, colW))
 		botRow := lipgloss.JoinHorizontal(lipgloss.Top, renderQuad(2, colW), "  ", renderQuad(3, colW))
 		grid = topRow + "\n" + botRow
 	} else {
-		qW := maxInt(innerW-2, 18)
+		qW := layout.boxW
 		grid = strings.Join([]string{
 			renderQuad(0, qW),
 			renderQuad(1, qW),
