@@ -98,8 +98,10 @@ func (s *RelationService) Add(ctx context.Context, sourceRef string, kindRaw str
 	}
 
 	srcID, tgtID := src.ID, tgt.ID
+	storedSrcCode, storedTgtCode := src.Code, tgt.Code
 	if kind == domain.RelationRelated && srcID > tgtID {
 		srcID, tgtID = tgtID, srcID
+		storedSrcCode, storedTgtCode = tgt.Code, src.Code
 	}
 
 	created, err := s.relations.AddRelation(ctx, domain.TaskRelation{
@@ -120,8 +122,8 @@ func (s *RelationService) Add(ctx context.Context, sourceRef string, kindRaw str
 		SyncID:      created.SyncID,
 		Kind:        kind,
 		Direction:   direction,
-		SourceCode:  src.Code,
-		TargetCode:  tgt.Code,
+		SourceCode:  storedSrcCode,
+		TargetCode:  storedTgtCode,
 		OtherTaskID: other.ID,
 		OtherCode:   other.Code,
 		OtherTitle:  other.Title,
@@ -145,7 +147,11 @@ func (s *RelationService) Remove(ctx context.Context, sourceRef string, kindRaw 
 	if err != nil {
 		return err
 	}
-	return s.relations.DeleteRelation(ctx, src.ID, tgt.ID, kind)
+	srcID, tgtID := src.ID, tgt.ID
+	if kind == domain.RelationRelated && srcID > tgtID {
+		srcID, tgtID = tgtID, srcID
+	}
+	return s.relations.DeleteRelation(ctx, srcID, tgtID, kind)
 }
 
 // List returns all resolved relations involving taskRef.
@@ -166,13 +172,18 @@ func (s *RelationService) ListByTaskID(ctx context.Context, taskID int64) ([]Tas
 	if len(rels) == 0 {
 		return nil, nil
 	}
-	allTasks, err := s.tasks.ListTasks(ctx, domain.TaskFilter{})
-	if err != nil {
-		return nil, err
-	}
-	byID := make(map[int64]domain.Task, len(allTasks))
-	for _, t := range allTasks {
-		byID[t.ID] = t
+	byID := make(map[int64]domain.Task, len(rels)+1)
+	for _, r := range rels {
+		for _, id := range []int64{r.SourceTaskID, r.TargetTaskID} {
+			if _, ok := byID[id]; ok {
+				continue
+			}
+			t, err := s.tasks.GetTaskByID(ctx, id)
+			if err != nil {
+				continue
+			}
+			byID[id] = t
+		}
 	}
 
 	out := make([]TaskRelationItem, 0, len(rels))
@@ -254,7 +265,7 @@ func (s *RelationService) SummaryByTask(ctx context.Context) (map[int64]TaskRela
 		case domain.RelationBlockedBy:
 			srcSum := out[r.SourceTaskID]
 			srcSum.TotalBlockedBy++
-			if isOpenStatus(statusByID[r.TargetTaskID]) {
+			if st, ok := statusByID[r.TargetTaskID]; ok && isOpenStatus(st) {
 				srcSum.OpenBlockedBy++
 			}
 			out[r.SourceTaskID] = srcSum

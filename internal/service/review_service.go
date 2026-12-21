@@ -102,6 +102,7 @@ type CloseDayOutcome struct {
 type ReviewService struct {
 	reports  *ReportService
 	tasks    domain.TaskRepository
+	taskSvc  *TaskService
 	timers   domain.TimeEntryRepository
 	projects domain.ProjectRepository
 	now      Clock
@@ -109,6 +110,14 @@ type ReviewService struct {
 }
 
 type ReviewOption func(*ReviewService)
+
+func WithReviewTaskService(taskSvc *TaskService) ReviewOption {
+	return func(s *ReviewService) {
+		if taskSvc != nil {
+			s.taskSvc = taskSvc
+		}
+	}
+}
 
 func WithReviewClock(clock Clock) ReviewOption {
 	return func(s *ReviewService) {
@@ -223,17 +232,6 @@ func (s *ReviewService) GetDailyReview(ctx context.Context, input DailyReviewInp
 func (s *ReviewService) CloseDay(ctx context.Context, input CloseDayInput) (CloseDayOutcome, error) {
 	var outcome CloseDayOutcome
 
-	if input.StopActiveTimer && s.timers != nil {
-		stopped, err := s.timers.StopActiveTimer(ctx, s.now().UTC())
-		if err != nil && !errors.Is(err, domain.ErrNoActiveTimer) {
-			return CloseDayOutcome{}, err
-		}
-		if err == nil {
-			t := stopped.Task
-			outcome.StoppedTimerTask = &t
-		}
-	}
-
 	decisions := make([]TaskCloseDecision, 0, len(input.Decisions))
 	seenTaskIDs := make(map[int64]struct{})
 
@@ -253,6 +251,17 @@ func (s *ReviewService) CloseDay(ctx context.Context, input CloseDayInput) (Clos
 			Ref:    task.Code,
 			Action: dec.Action,
 		})
+	}
+
+	if input.StopActiveTimer && s.timers != nil {
+		stopped, err := s.timers.StopActiveTimer(ctx, s.now().UTC())
+		if err != nil && !errors.Is(err, domain.ErrNoActiveTimer) {
+			return CloseDayOutcome{}, err
+		}
+		if err == nil {
+			t := stopped.Task
+			outcome.StoppedTimerTask = &t
+		}
 	}
 
 	if input.CarryAllPending {
@@ -289,6 +298,11 @@ func (s *ReviewService) CloseDay(ctx context.Context, input CloseDayInput) (Clos
 		case ActionCarryOver:
 			// Carry over to tomorrow: reset in_progress back to todo so tomorrow starts with a clean active queue.
 			if task.Status == domain.StatusInProgress {
+				if s.timers != nil {
+					if _, err := s.timers.StopActiveTimerForTask(ctx, task.ID, now); err != nil {
+						return CloseDayOutcome{}, err
+					}
+				}
 				task, err = s.tasks.UpdateTaskStatus(ctx, task.ID, domain.StatusTodo, now, nil)
 				if err != nil {
 					return CloseDayOutcome{}, err
@@ -312,14 +326,21 @@ func (s *ReviewService) CloseDay(ctx context.Context, input CloseDayInput) (Clos
 
 		case ActionDone:
 			if task.Status != domain.StatusDone {
-				completedAt := now
-				task, err = s.tasks.UpdateTaskStatus(ctx, task.ID, domain.StatusDone, now, &completedAt)
-				if err != nil {
-					return CloseDayOutcome{}, err
-				}
-				if s.timers != nil {
-					if _, err := s.timers.StopActiveTimerForTask(ctx, task.ID, now); err != nil {
+				if s.taskSvc != nil {
+					task, err = s.taskSvc.UpdateTaskStatus(ctx, task.Code, domain.StatusDone)
+					if err != nil {
 						return CloseDayOutcome{}, err
+					}
+				} else {
+					completedAt := now
+					task, err = s.tasks.UpdateTaskStatus(ctx, task.ID, domain.StatusDone, now, &completedAt)
+					if err != nil {
+						return CloseDayOutcome{}, err
+					}
+					if s.timers != nil {
+						if _, err := s.timers.StopActiveTimerForTask(ctx, task.ID, now); err != nil {
+							return CloseDayOutcome{}, err
+						}
 					}
 				}
 			}

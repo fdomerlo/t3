@@ -89,6 +89,16 @@ func (s *Store) DeleteLabel(ctx context.Context, name string) error {
 }
 
 func (s *Store) SetTaskLabels(ctx context.Context, taskID int64, names []string) error {
+	return s.setTaskLabels(ctx, taskID, names, true)
+}
+
+// ReplaceTaskLabels replaces a task's labels without bumping tasks.updated_at,
+// preserving deterministic LWW timestamps during Git sync imports.
+func (s *Store) ReplaceTaskLabels(ctx context.Context, taskID int64, names []string) error {
+	return s.setTaskLabels(ctx, taskID, names, false)
+}
+
+func (s *Store) setTaskLabels(ctx context.Context, taskID int64, names []string, bumpUpdatedAt bool) error {
 	if taskID <= 0 {
 		return domain.ErrTaskNotFound
 	}
@@ -132,6 +142,12 @@ func (s *Store) SetTaskLabels(ctx context.Context, taskID int64, names []string)
 			label.Name,
 		); err != nil {
 			return fmt.Errorf("attach label %q: %w", label.Name, err)
+		}
+	}
+
+	if bumpUpdatedAt {
+		if err := bumpTaskUpdatedAtTx(ctx, tx, taskID, time.Now().UTC()); err != nil {
+			return err
 		}
 	}
 

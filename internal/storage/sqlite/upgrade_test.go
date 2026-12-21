@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -279,5 +280,33 @@ func TestUpgradeFromHistoricalFixtures(t *testing.T) {
 			}
 			tc.verify(t, reopened)
 		})
+	}
+}
+
+func TestConcurrentOpenFreshDB(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "concurrent.db")
+
+	const workers = 4
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, err := Open(ctx, dbPath)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if err := st.Close(); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent Open failed: %v", err)
 	}
 }

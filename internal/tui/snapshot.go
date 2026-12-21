@@ -11,6 +11,7 @@ import (
 type snapshotCreatedMsg struct {
 	path      string
 	sizeBytes int64
+	keepModal bool
 	err       error
 }
 
@@ -70,21 +71,7 @@ func (m Model) updateSnapshotCreateMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.syncWidgets()
 			return m, nil
 		}
-		if info, err := os.Stat(destPath); err == nil {
-			if info.IsDir() {
-				m.setFeedback("El destino es un directorio: "+destPath, true)
-				m.syncWidgets()
-				return m, nil
-			}
-			if !m.snapshotOverwrite {
-				m.setFeedback("El archivo ya existe: activá 'Sobrescribir' (Tab → Espacio) o elegí otra ruta", true)
-				m.syncWidgets()
-				return m, nil
-			}
-		}
 		overwrite := m.snapshotOverwrite
-		m.mode = modeNormal
-		m.focusSnapshotField(-1)
 		m.setFeedback("Creando snapshot local...", false)
 		m.syncWidgets()
 		return m, m.createSnapshotCmd(destPath, overwrite)
@@ -103,6 +90,20 @@ func (m Model) createSnapshotCmd(destPath string, overwrite bool) tea.Cmd {
 	return func() tea.Msg {
 		if fn == nil {
 			return snapshotCreatedMsg{err: fmt.Errorf("snapshot function not configured")}
+		}
+		if info, err := os.Stat(destPath); err == nil {
+			if info.IsDir() {
+				return snapshotCreatedMsg{
+					keepModal: true,
+					err:       fmt.Errorf("El destino es un directorio: %s", destPath),
+				}
+			}
+			if !overwrite {
+				return snapshotCreatedMsg{
+					keepModal: true,
+					err:       fmt.Errorf("El archivo ya existe: activá 'Sobrescribir' (Tab → Espacio) o elegí otra ruta"),
+				}
+			}
 		}
 		size, err := fn(m.ctx, destPath, overwrite)
 		return snapshotCreatedMsg{path: destPath, sizeBytes: size, err: err}

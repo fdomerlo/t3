@@ -363,6 +363,7 @@ type Model struct {
 
 	syncStatus        *service.SyncStatus
 	syncBusy          bool
+	pendingSyncOp     string
 	projectMenuCursor int
 	renameProjectKey  string
 	syncMenuCursor    int
@@ -811,10 +812,14 @@ func (m Model) selectedProjectID() (int64, bool) {
 }
 
 func (m Model) matchesContext(t domain.Task) bool {
+	return m.matchesContextForMode(t, m.filterMode)
+}
+
+func (m Model) matchesContextForMode(t domain.Task, mode FilterMode) bool {
 	if pid, ok := m.selectedProjectID(); ok && t.ProjectID != pid {
 		return false
 	}
-	if m.filterMode != FilterBacklog && m.filterActiveCycle && m.activeCycle != nil {
+	if mode != FilterBacklog && m.filterActiveCycle && m.activeCycle != nil {
 		if t.CycleID == nil || *t.CycleID != m.activeCycle.ID {
 			return false
 		}
@@ -905,7 +910,7 @@ func matchesSearch(t domain.Task, query string) bool {
 func (m Model) countByFilter(mode FilterMode) int {
 	count := 0
 	for _, t := range m.allTasks {
-		if !m.matchesContext(t) {
+		if !m.matchesContextForMode(t, mode) {
 			continue
 		}
 		if !matchesFilterMode(t, mode) {
@@ -915,6 +920,9 @@ func (m Model) countByFilter(mode FilterMode) int {
 			continue
 		}
 		if m.labelFilter != "" && !hasLabel(t, m.labelFilter) {
+			continue
+		}
+		if m.matrixFilter != MatrixAll && (t.Status == domain.StatusDone || t.Status == domain.StatusCanceled || classifyEisenhower(t, m.now, m.location) != m.matrixFilter) {
 			continue
 		}
 		count++
@@ -1035,6 +1043,18 @@ func (m Model) visibleTaskRows() int {
 	if m.mode == modeBatchStatus || m.mode == modeBatchPriority || m.mode == modeBatchCycle || m.mode == modeBatchLabel || m.mode == modeBatchProject {
 		// Modal box: 3 content lines + 2 border lines.
 		reserved += 5
+	}
+	if m.mode == modeBudget {
+		reserved += 8
+	}
+	if m.mode == modeDoctor {
+		reserved += m.doctorViewport.Height + 6
+	}
+	if m.mode == modeSnapshotCreate {
+		reserved += 7
+	}
+	if m.mode == modeRelation {
+		reserved += 6
 	}
 	if m.pomodoroAlert != "" {
 		reserved++

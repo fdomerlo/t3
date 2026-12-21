@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/fdomerlo/t3/internal/doctor"
 	"github.com/fdomerlo/t3/internal/service"
 	"github.com/fdomerlo/t3/internal/storage/sqlite"
 	"github.com/fdomerlo/t3/internal/sync/config"
@@ -51,6 +52,7 @@ func newSyncCmd(rt *appRuntime) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			sanitizeSyncResult(&res)
 			if flags.asJSON {
 				return writeSyncJSON(cmd.OutOrStdout(), res)
 			}
@@ -98,6 +100,7 @@ func newSyncInitCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			sanitizeSyncResult(&res)
 			if flags.asJSON {
 				return writeSyncJSON(cmd.OutOrStdout(), res)
 			}
@@ -127,6 +130,7 @@ func newSyncStatusCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			st.Remote = doctor.RedactURLCredentials(st.Remote)
 			if flags.asJSON {
 				return writeSyncJSON(cmd.OutOrStdout(), st)
 			}
@@ -161,13 +165,15 @@ func newSyncPushCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 				if err := rclone.PushWithOutput(cmd.Context(), dbPath, resolved.Remote, &buf); err != nil {
 					return err
 				}
-				return writeSyncJSON(cmd.OutOrStdout(), service.SyncResult{
+				res := service.SyncResult{
 					Action:  "push",
 					Backend: resolved.Backend,
 					Remote:  resolved.Remote,
 					Pushed:  true,
 					Message: strings.TrimSpace(buf.String()),
-				})
+				}
+				sanitizeSyncResult(&res)
+				return writeSyncJSON(cmd.OutOrStdout(), res)
 			}
 
 			svcs, closeFn, err := rt.openServices(cmd.Context())
@@ -182,6 +188,7 @@ func newSyncPushCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			sanitizeSyncResult(&res)
 			if flags.asJSON {
 				return writeSyncJSON(cmd.OutOrStdout(), res)
 			}
@@ -214,25 +221,27 @@ func newSyncPullCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 					return err
 				}
 				if flags.asJSON {
-					return writeSyncJSON(cmd.OutOrStdout(), service.SyncResult{
+					res := service.SyncResult{
 						Action:     "pull",
 						Backend:    resolved.Backend,
 						Remote:     resolved.Remote,
 						Pulled:     true,
 						BackupPath: backupPath,
-					})
+					}
+					sanitizeSyncResult(&res)
+					return writeSyncJSON(cmd.OutOrStdout(), res)
 				}
 				if backupPath != "" {
 					_, err = fmt.Fprintf(
 						cmd.OutOrStdout(),
 						"Pulled %s -> %s (backup: %s)\n",
-						resolved.Remote,
+						doctor.RedactURLCredentials(resolved.Remote),
 						dbPath,
 						backupPath,
 					)
 					return err
 				}
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Pulled %s -> %s\n", resolved.Remote, dbPath)
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Pulled %s -> %s\n", doctor.RedactURLCredentials(resolved.Remote), dbPath)
 				return err
 			}
 
@@ -249,6 +258,7 @@ func newSyncPullCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			sanitizeSyncResult(&res)
 			if flags.asJSON {
 				return writeSyncJSON(cmd.OutOrStdout(), res)
 			}
@@ -258,6 +268,14 @@ func newSyncPullCmd(rt *appRuntime, flags *syncFlags) *cobra.Command {
 
 	cmd.Flags().BoolVar(&noAutoResolve, "no-auto-resolve", false, "Abort rebase on conflicts instead of LWW auto-resolution")
 	return cmd
+}
+
+func sanitizeSyncResult(res *service.SyncResult) {
+	if res == nil {
+		return
+	}
+	res.Remote = doctor.RedactURLCredentials(res.Remote)
+	res.Message = doctor.RedactSecrets(res.Message)
 }
 
 func writeSyncJSON(w io.Writer, payload any) error {

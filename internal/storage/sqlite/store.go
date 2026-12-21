@@ -66,7 +66,7 @@ func OpenWithOptions(ctx context.Context, dbPath string, opts OpenOptions) (*Sto
 		}
 	}
 
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := sql.Open("sqlite", appendDSNParam(dbPath, "_txlock", "immediate"))
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite database: %w", err)
 	}
@@ -180,6 +180,24 @@ func (s *Store) DataVersion(ctx context.Context) (int64, error) {
 	return ver, nil
 }
 
+func appendDSNParam(dsn, key, val string) string {
+	if dsn == ":memory:" {
+		return "file::memory:?" + key + "=" + val
+	}
+	if _, q, ok := strings.Cut(dsn, "?"); ok {
+		for _, part := range strings.Split(q, "&") {
+			if strings.HasPrefix(part, key+"=") {
+				return dsn
+			}
+		}
+		if q == "" {
+			return dsn + key + "=" + val
+		}
+		return dsn + "&" + key + "=" + val
+	}
+	return dsn + "?" + key + "=" + val
+}
+
 func isInMemoryDSN(dbPath string) bool {
 	return dbPath == ":memory:" ||
 		strings.HasPrefix(dbPath, "file::memory:") ||
@@ -203,7 +221,7 @@ func seedDefaultProject(ctx context.Context, db *sql.DB) error {
 
 	if _, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO projects (key, name, created_at) VALUES (?, ?, ?)`,
+		`INSERT INTO projects (key, name, created_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING`,
 		domain.DefaultProjectKey,
 		domain.DefaultProjectName,
 		formatTime(time.Now().UTC()),
@@ -380,8 +398,8 @@ func (s *Store) CreateCycle(ctx context.Context, cycle domain.Cycle) (domain.Cyc
 		`INSERT INTO cycles (sync_id, name, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)`,
 		cycle.SyncID,
 		cycle.Name,
-		formatDate(cycle.StartDate),
-		formatDate(cycle.EndDate),
+		formatDate(domain.DateOnly(cycle.StartDate)),
+		formatDate(domain.DateOnly(cycle.EndDate)),
 		string(cycle.Status),
 	)
 	if err != nil {
@@ -570,8 +588,8 @@ func (s *Store) UpdateCycle(ctx context.Context, cycle domain.Cycle) (domain.Cyc
 		ctx,
 		`UPDATE cycles SET name = ?, start_date = ?, end_date = ? WHERE id = ?`,
 		cycle.Name,
-		formatDate(cycle.StartDate),
-		formatDate(cycle.EndDate),
+		formatDate(domain.DateOnly(cycle.StartDate)),
+		formatDate(domain.DateOnly(cycle.EndDate)),
 		cycle.ID,
 	)
 	if err != nil {
@@ -1071,9 +1089,8 @@ func nextTaskCodeTx(ctx context.Context, tx *sql.Tx, projectID int64, projectKey
 		ctx,
 		`SELECT COALESCE(MAX(CAST(SUBSTR(code, ?) AS INTEGER)), 0)
 		 FROM tasks
-		 WHERE project_id = ? AND SUBSTR(code, 1, ?) = ?`,
+		 WHERE SUBSTR(code, 1, ?) = ?`,
 		len(prefix)+1,
-		projectID,
 		len(prefix),
 		prefix,
 	).Scan(&maxNum)
@@ -1241,17 +1258,21 @@ func (s *Store) StartTimer(ctx context.Context, taskID int64, note string, now t
 		return domain.StartTimerOutcome{}, err
 	}
 	if err == nil {
-		endedCopy := now
+		prevEnd := now
+		if prevEnd.Before(prevEntry.StartedAt) {
+			prevEnd = prevEntry.StartedAt
+		}
+		endedCopy := prevEnd
 		prevEntry.EndedAt = &endedCopy
 		prevPtr = &prevEntry
-	}
-
-	if _, err := tx.ExecContext(
-		ctx,
-		`UPDATE time_entries SET ended_at = ? WHERE ended_at IS NULL`,
-		nowStr,
-	); err != nil {
-		return domain.StartTimerOutcome{}, fmt.Errorf("close active timer: %w", err)
+		if _, err := tx.ExecContext(
+			ctx,
+			`UPDATE time_entries SET ended_at = ? WHERE id = ?`,
+			formatTime(prevEnd),
+			prevEntry.ID,
+		); err != nil {
+			return domain.StartTimerOutcome{}, fmt.Errorf("close active timer: %w", err)
+		}
 	}
 
 	entrySyncID := domain.NewSyncID()
@@ -1310,7 +1331,6 @@ func (s *Store) StopActiveTimer(ctx context.Context, now time.Time) (domain.Acti
 	} else {
 		now = now.UTC()
 	}
-	nowStr := formatTime(now)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1330,15 +1350,19 @@ func (s *Store) StopActiveTimer(ctx context.Context, now time.Time) (domain.Acti
 		return domain.ActiveTimer{}, err
 	}
 
+	endAt := now
+	if endAt.Before(entry.StartedAt) {
+		endAt = entry.StartedAt
+	}
 	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE time_entries SET ended_at = ? WHERE id = ?`,
-		nowStr,
+		formatTime(endAt),
 		entry.ID,
 	); err != nil {
 		return domain.ActiveTimer{}, fmt.Errorf("stop active timer: %w", err)
 	}
-	endedCopy := now
+	endedCopy := endAt
 	entry.EndedAt = &endedCopy
 
 	taskRow := tx.QueryRowContext(
@@ -1369,7 +1393,6 @@ func (s *Store) StopActiveTimerForTask(ctx context.Context, taskID int64, now ti
 	} else {
 		now = now.UTC()
 	}
-	nowStr := formatTime(now)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1393,15 +1416,19 @@ func (s *Store) StopActiveTimerForTask(ctx context.Context, taskID int64, now ti
 		return nil, err
 	}
 
+	endAt := now
+	if endAt.Before(entry.StartedAt) {
+		endAt = entry.StartedAt
+	}
 	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE time_entries SET ended_at = ? WHERE id = ?`,
-		nowStr,
+		formatTime(endAt),
 		entry.ID,
 	); err != nil {
 		return nil, fmt.Errorf("stop task timer: %w", err)
 	}
-	endedCopy := now
+	endedCopy := endAt
 	entry.EndedAt = &endedCopy
 
 	if err := tx.Commit(); err != nil {
@@ -2028,8 +2055,10 @@ func scanTimeEntry(row rowScanner) (domain.TimeEntry, error) {
 	return e, nil
 }
 
+const sqliteTimeLayout = "2006-01-02T15:04:05.000000000Z"
+
 func formatTime(t time.Time) string {
-	return t.UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format(sqliteTimeLayout)
 }
 
 func parseTime(s string) (time.Time, error) {
@@ -2062,7 +2091,7 @@ func (s *Store) GetLatestTimeEntry(ctx context.Context) (domain.TimeEntry, error
 		ctx,
 		`SELECT `+timeEntrySelectCols+`
 		 FROM time_entries
-		 ORDER BY COALESCE(ended_at, started_at) DESC, id DESC
+		 ORDER BY julianday(COALESCE(ended_at, started_at)) DESC, COALESCE(ended_at, started_at) DESC, id DESC
 		 LIMIT 1`,
 	)
 	entry, err := scanTimeEntry(row)

@@ -84,9 +84,12 @@ func TestMCPBudgetAndReportBurnDown(t *testing.T) {
 		t.Fatalf("unexpected report budget: %+v", repPayload.Budget)
 	}
 
-	// Missing target_minutes on set returns JSON-RPC invalid params (-32602).
-	if resps[8].Error == nil || resps[8].Error.Code != -32602 {
-		t.Fatalf("expected -32602 for missing target_minutes, got %+v", resps[8])
+	// Missing target_minutes on set returns tool error (isError: true).
+	var missingRes struct {
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(resps[8].Result, &missingRes); err != nil || !missingRes.IsError {
+		t.Fatalf("expected isError=true for missing target_minutes, got %+v (err=%v)", resps[8], err)
 	}
 
 	// Delete succeeds.

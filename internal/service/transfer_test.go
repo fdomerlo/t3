@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -357,5 +358,131 @@ func TestTransferServiceGlobalLabelsV2AndV1Compat(t *testing.T) {
 	jsonNotes, err := jsonDst.ListNotesByTask(ctx, jsonTask.ID)
 	if err != nil || len(jsonNotes) != 1 || jsonNotes[0].Author != "antigravity" {
 		t.Fatalf("unexpected notes after json import: %+v err=%v", jsonNotes, err)
+	}
+}
+
+func TestTransferServiceAuditFixes(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	src, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open src: %v", err)
+	}
+	t.Cleanup(func() { _ = src.Close() })
+
+	// No WithTransferRelationRepository passed: must auto-detect from store.
+	srcTransfer := service.NewTransferService(src, src, src, src, service.WithTransferClock(clock))
+	tasks := service.NewTaskService(src, src, src, service.WithTaskClock(clock), service.WithLabelRepository(src), service.WithTaskChecklistRepository(src))
+	cls := service.NewChecklistService(src, src, service.WithChecklistClock(clock))
+	rels := service.NewRelationService(src, src, service.WithRelationClock(clock))
+
+	t1, err := tasks.CreateTask(ctx, service.CreateTaskInput{Title: "Daily standup", Recurrence: "daily"})
+	if err != nil {
+		t.Fatalf("create t1: %v", err)
+	}
+	if _, err := cls.Add(ctx, t1.Code, "Step A"); err != nil {
+		t.Fatalf("add checklist: %v", err)
+	}
+	t2, err := tasks.CreateTask(ctx, service.CreateTaskInput{Title: "Follow-up"})
+	if err != nil {
+		t.Fatalf("create t2: %v", err)
+	}
+	if _, err := rels.Add(ctx, t2.Code, string(domain.RelationBlockedBy), t1.Code); err != nil {
+		t.Fatalf("add relation: %v", err)
+	}
+
+	// 1. Export nonexistent project must return ErrProjectNotFound.
+	if _, _, err := srcTransfer.Export(ctx, service.ExportInput{ProjectKey: "MISSING"}); !errors.Is(err, domain.ErrProjectNotFound) {
+		t.Fatalf("expected ErrProjectNotFound, got %v", err)
+	}
+
+	// 2. Markdown round-trip preserves recurrence without leaving [recur:daily] in title.
+	_, mdBytes, err := srcTransfer.Export(ctx, service.ExportInput{Format: service.FormatMarkdown})
+	if err != nil {
+		t.Fatalf("export md: %v", err)
+	}
+	mdDst, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open mdDst: %v", err)
+	}
+	t.Cleanup(func() { _ = mdDst.Close() })
+	mdTransfer := service.NewTransferService(mdDst, mdDst, mdDst, mdDst, service.WithTransferClock(clock))
+	if _, err := mdTransfer.Import(ctx, service.ImportInput{Format: service.FormatMarkdown, Data: mdBytes, OnConflict: service.ConflictSkip}); err != nil {
+		t.Fatalf("import md: %v", err)
+	}
+	gotMD, err := mdDst.GetTaskByCode(ctx, t1.Code)
+	if err != nil {
+		t.Fatalf("get md task: %v", err)
+	}
+	if gotMD.Title != "Daily standup" || gotMD.Recurrence != "daily" {
+		t.Fatalf("expected clean title + daily recurrence after MD import, got title=%q recur=%q", gotMD.Title, gotMD.Recurrence)
+	}
+
+	// 3. JSON export/import: auto-detected relations + ConflictNew links newly created tasks + zero budget skipped.
+	_, jsonBytes, err := srcTransfer.Export(ctx, service.ExportInput{Format: service.FormatJSON})
+	if err != nil {
+		t.Fatalf("export json: %v", err)
+	}
+	dst, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open dst: %v", err)
+	}
+	t.Cleanup(func() { _ = dst.Close() })
+	dstTasks := service.NewTaskService(dst, dst, dst, service.WithTaskClock(clock))
+	dstRels := service.NewRelationService(dst, dst, service.WithRelationClock(clock))
+	dstTransfer := service.NewTransferService(dst, dst, dst, dst, service.WithTransferClock(clock))
+
+	// Pre-populate conflicting INBOX-1 & INBOX-2.
+	if _, err := dstTasks.CreateTask(ctx, service.CreateTaskInput{Title: "Existing 1"}); err != nil {
+		t.Fatalf("seed dst 1: %v", err)
+	}
+	if _, err := dstTasks.CreateTask(ctx, service.CreateTaskInput{Title: "Existing 2"}); err != nil {
+		t.Fatalf("seed dst 2: %v", err)
+	}
+	// Under ConflictNew, imported tasks become INBOX-3 and INBOX-4 and relation must link INBOX-4 -> INBOX-3.
+	if _, err := dstTransfer.Import(ctx, service.ImportInput{Format: service.FormatJSON, Data: jsonBytes, OnConflict: service.ConflictNew}); err != nil {
+		t.Fatalf("import ConflictNew: %v", err)
+	}
+	existingRels, err := dstRels.List(ctx, "INBOX-2")
+	if err != nil || len(existingRels) != 0 {
+		t.Fatalf("expected existing INBOX-2 untouched under ConflictNew, got %+v err=%v", existingRels, err)
+	}
+	newRels, err := dstRels.List(ctx, "INBOX-4")
+	if err != nil || len(newRels) != 1 || newRels[0].TargetCode != "INBOX-3" {
+		t.Fatalf("expected new relation INBOX-4 -> INBOX-3 under ConflictNew, got %+v err=%v", newRels, err)
+	}
+
+	// 4. ConflictUpdate updates checklists and zero target_minutes budget is skipped.
+	updateJSON := []byte(`{
+		"version": 2,
+		"exported_at": "2026-12-21T10:00:00Z",
+		"projects": [{"key": "INBOX", "name": "Inbox", "created_at": "2026-12-21T10:00:00Z"}],
+		"tasks": [{
+			"code": "INBOX-1",
+			"project_key": "INBOX",
+			"title": "Existing 1 updated",
+			"status": "todo",
+			"checklist": [{"title": "Updated step", "done": true}],
+			"created_at": "2026-12-21T10:00:00Z",
+			"updated_at": "2026-12-21T10:00:00Z"
+		}],
+		"budgets": [{"project_key": "INBOX", "target_minutes": 0, "updated_at": "2026-12-21T10:00:00Z"}]
+	}`)
+	updRes, err := dstTransfer.Import(ctx, service.ImportInput{Format: service.FormatJSON, Data: updateJSON, OnConflict: service.ConflictUpdate})
+	if err != nil {
+		t.Fatalf("import ConflictUpdate: %v", err)
+	}
+	clItems, err := dst.ListChecklistItems(ctx, 1)
+	if err != nil || len(clItems) != 1 || clItems[0].Title != "Updated step" || !clItems[0].Done {
+		t.Fatalf("expected checklist updated under ConflictUpdate, got %+v err=%v", clItems, err)
+	}
+	buds, err := dst.ListBudgets(ctx)
+	if err != nil || len(buds) != 0 {
+		t.Fatalf("expected zero target_minutes budget skipped, got %+v err=%v", buds, err)
+	}
+	if len(updRes.Warnings) == 0 {
+		t.Fatalf("expected warning for skipped non-positive budget")
 	}
 }

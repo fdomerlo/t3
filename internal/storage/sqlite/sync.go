@@ -88,7 +88,9 @@ func recordTombstoneTx(ctx context.Context, tx *sql.Tx, tombstone domain.Tombsto
 		 ON CONFLICT(entity_type, sync_id) DO UPDATE SET
 		     deleted_at = excluded.deleted_at,
 		     device_id = excluded.device_id
-		 WHERE excluded.deleted_at >= sync_tombstones.deleted_at`,
+		 WHERE julianday(excluded.deleted_at) > julianday(sync_tombstones.deleted_at)
+		    OR (julianday(excluded.deleted_at) = julianday(sync_tombstones.deleted_at)
+		        AND excluded.deleted_at >= sync_tombstones.deleted_at)`,
 		string(tombstone.EntityType),
 		tombstone.SyncID,
 		formatTime(deletedAt),
@@ -181,8 +183,8 @@ func (s *Store) UpsertCycleBySyncID(ctx context.Context, cycle domain.Cycle) (do
 			`INSERT INTO cycles (sync_id, name, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)`,
 			cycle.SyncID,
 			cycle.Name,
-			formatDate(cycle.StartDate),
-			formatDate(cycle.EndDate),
+			formatDate(domain.DateOnly(cycle.StartDate)),
+			formatDate(domain.DateOnly(cycle.EndDate)),
 			string(cycle.Status),
 		); err != nil {
 			if isUniqueViolation(err) {
@@ -197,8 +199,8 @@ func (s *Store) UpsertCycleBySyncID(ctx context.Context, cycle domain.Cycle) (do
 			ctx,
 			`UPDATE cycles SET name = ?, start_date = ?, end_date = ?, status = ? WHERE id = ?`,
 			cycle.Name,
-			formatDate(cycle.StartDate),
-			formatDate(cycle.EndDate),
+			formatDate(domain.DateOnly(cycle.StartDate)),
+			formatDate(domain.DateOnly(cycle.EndDate)),
 			string(cycle.Status),
 			existingID,
 		); err != nil {
@@ -507,8 +509,20 @@ func (s *Store) ApplyTombstone(ctx context.Context, tombstone domain.Tombstone) 
 
 	switch tombstone.EntityType {
 	case domain.SyncEntityTask:
-		if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE sync_id = ?`, tombstone.SyncID); err != nil {
-			return fmt.Errorf("delete tombstoned task %s: %w", tombstone.SyncID, err)
+		var activeCount int
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT COUNT(*) FROM time_entries te
+			 JOIN tasks t ON t.id = te.task_id
+			 WHERE t.sync_id = ? AND te.ended_at IS NULL`,
+			tombstone.SyncID,
+		).Scan(&activeCount); err != nil {
+			return fmt.Errorf("check active timer for tombstoned task %s: %w", tombstone.SyncID, err)
+		}
+		if activeCount == 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE sync_id = ?`, tombstone.SyncID); err != nil {
+				return fmt.Errorf("delete tombstoned task %s: %w", tombstone.SyncID, err)
+			}
 		}
 	case domain.SyncEntityCycle:
 		if _, err := tx.ExecContext(ctx, `DELETE FROM cycles WHERE sync_id = ?`, tombstone.SyncID); err != nil {
@@ -532,7 +546,10 @@ func (s *Store) ApplyTombstone(ctx context.Context, tombstone domain.Tombstone) 
 		}
 	case domain.SyncEntityProject:
 		norm := domain.NormalizeProjectKey(tombstone.SyncID)
-		if norm != "" && norm != domain.DefaultProjectKey {
+		if norm == domain.DefaultProjectKey {
+			return nil
+		}
+		if norm != "" {
 			var taskCount int
 			if err := tx.QueryRowContext(
 				ctx,
@@ -547,6 +564,14 @@ func (s *Store) ApplyTombstone(ctx context.Context, tombstone domain.Tombstone) 
 				}
 			}
 			tombstone.SyncID = norm
+		}
+	case domain.SyncEntityBudget:
+		if _, err := tx.ExecContext(ctx, `DELETE FROM time_budgets WHERE sync_id = ?`, tombstone.SyncID); err != nil {
+			return fmt.Errorf("delete tombstoned budget %s: %w", tombstone.SyncID, err)
+		}
+	case domain.SyncEntityRelation:
+		if _, err := tx.ExecContext(ctx, `DELETE FROM task_relations WHERE sync_id = ?`, tombstone.SyncID); err != nil {
+			return fmt.Errorf("delete tombstoned relation %s: %w", tombstone.SyncID, err)
 		}
 	}
 

@@ -35,7 +35,11 @@ func (s *Server) handleRelation(ctx context.Context, rawArgs json.RawMessage) (a
 
 	switch action {
 	case "list":
-		items, err := s.relations.List(ctx, code)
+		task, err := s.tasks.GetTask(ctx, code)
+		if err != nil {
+			return nil, err
+		}
+		items, err := s.relations.ListByTaskID(ctx, task.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -43,7 +47,7 @@ func (s *Server) handleRelation(ctx context.Context, rawArgs json.RawMessage) (a
 			items = []service.TaskRelationItem{}
 		}
 		return map[string]any{
-			"code":      strings.ToUpper(code),
+			"code":      task.Code,
 			"relations": items,
 		}, nil
 

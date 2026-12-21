@@ -15,12 +15,21 @@ type relationDoneMsg struct {
 	err      error
 }
 
+func (m Model) relationSubjectTask() (domain.Task, bool) {
+	if m.detailOpen {
+		if t, ok := m.DetailTask(); ok {
+			return t, true
+		}
+	}
+	return m.SelectedTask()
+}
+
 func (m *Model) startRelationForm(remove bool) tea.Cmd {
 	if m.relationSvc == nil {
 		m.setFeedback("Relaciones no disponibles en este modo", true)
 		return nil
 	}
-	if _, ok := m.SelectedTask(); !ok {
+	if _, ok := m.relationSubjectTask(); !ok {
 		m.setFeedback("No hay tarea seleccionada", true)
 		return nil
 	}
@@ -65,7 +74,7 @@ func (m Model) updateRelationMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case tea.KeyEnter:
-		sel, ok := m.SelectedTask()
+		sel, ok := m.relationSubjectTask()
 		target := strings.TrimSpace(m.relationTargetInput.Value())
 		if !ok || target == "" {
 			m.setFeedback("Indicá el código de la tarea destino (ej. T3-12)", true)
@@ -112,7 +121,7 @@ func (m Model) renderRelationForm(innerW int) string {
 		title = "Quitar relación"
 	}
 	src := ""
-	if sel, ok := m.SelectedTask(); ok {
+	if sel, ok := m.relationSubjectTask(); ok {
 		src = sel.Code
 	}
 	field := func(idx int, label, value string) string {

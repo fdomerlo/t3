@@ -20,15 +20,12 @@ import (
 )
 
 const (
-	EnvXDGConfig      = "XDG_CONFIG_HOME"
-	EnvPassword       = "T3_CALDAV_PASSWORD"
-	configFileName    = "caldav.json"
-	appDirName        = "t3"
-	defaultTimeout    = 15 * time.Second
-	maxResponseBytes  = 8 << 20
-	DefaultWorkStart  = "09:00"
-	DefaultWorkEnd    = "18:00"
-	DefaultMinFocusMn = 30
+	EnvXDGConfig     = "XDG_CONFIG_HOME"
+	EnvPassword      = "T3_CALDAV_PASSWORD"
+	configFileName   = "caldav.json"
+	appDirName       = "t3"
+	defaultTimeout   = 15 * time.Second
+	maxResponseBytes = 8 << 20
 )
 
 var ErrNotConfigured = errors.New("caldav is not configured")
@@ -37,15 +34,11 @@ var ErrNotConfigured = errors.New("caldav is not configured")
 // The password can come from T3_CALDAV_PASSWORD (preferred), the env var named by
 // password_env, or the 0600 file itself.
 type Config struct {
-	URL             string `json:"url"`
-	Username        string `json:"username,omitempty"`
-	Password        string `json:"password,omitempty"`
-	PasswordEnv     string `json:"password_env,omitempty"`
-	WorkStart       string `json:"work_start,omitempty"`
-	WorkEnd         string `json:"work_end,omitempty"`
-	MinFocusMinutes int    `json:"min_focus_minutes,omitempty"`
-	InsecureSkipTLS bool   `json:"-"`
-	TimeoutSeconds  int    `json:"timeout_seconds,omitempty"`
+	URL            string `json:"url"`
+	Username       string `json:"username,omitempty"`
+	Password       string `json:"password,omitempty"`
+	PasswordEnv    string `json:"password_env,omitempty"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 }
 
 // Event is a calendar event normalized for agenda rendering.
@@ -101,7 +94,7 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, ErrNotConfigured
 	}
 	if _, err := url.ParseRequestURI(cfg.URL); err != nil {
-		return Config{}, fmt.Errorf("invalid caldav url: %w", err)
+		return Config{}, fmt.Errorf("invalid caldav url")
 	}
 	return cfg, nil
 }
@@ -167,7 +160,11 @@ func NewClientFromConfigFile(path string) (*Client, Config, error) {
 
 const calendarQueryTmpl = `<?xml version="1.0" encoding="utf-8" ?>
 <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
-  <D:prop><C:calendar-data/></D:prop>
+  <D:prop>
+    <C:calendar-data>
+      <C:expand start="%s" end="%s"/>
+    </C:calendar-data>
+  </D:prop>
   <C:filter>
     <C:comp-filter name="VCALENDAR">
       <C:comp-filter name="VEVENT">
@@ -187,12 +184,24 @@ type multistatus struct {
 	} `xml:"response"`
 }
 
+func sanitizeURLError(err error, redacted string) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		ueCopy := *ue
+		ueCopy.URL = redacted
+		return &ueCopy
+	}
+	return err
+}
+
 // Events fetches and parses VEVENTs overlapping [from, to). Read-only.
 func (c *Client) Events(ctx context.Context, from, to time.Time) ([]Event, error) {
-	body := fmt.Sprintf(calendarQueryTmpl, from.UTC().Format("20060102T150405Z"), to.UTC().Format("20060102T150405Z"))
+	startUTC := from.UTC().Format("20060102T150405Z")
+	endUTC := to.UTC().Format("20060102T150405Z")
+	body := fmt.Sprintf(calendarQueryTmpl, startUTC, endUTC, startUTC, endUTC)
 	req, err := http.NewRequestWithContext(ctx, "REPORT", c.cfg.URL, bytes.NewBufferString(body))
 	if err != nil {
-		return nil, fmt.Errorf("build caldav request: %w", err)
+		return nil, fmt.Errorf("build caldav request: %w", sanitizeURLError(err, c.cfg.RedactedURL()))
 	}
 	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
 	req.Header.Set("Depth", "1")
@@ -201,7 +210,8 @@ func (c *Client) Events(ctx context.Context, from, to time.Time) ([]Event, error
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("caldav request to %s failed: %w", c.cfg.RedactedURL(), err)
+		redacted := c.cfg.RedactedURL()
+		return nil, fmt.Errorf("caldav request to %s failed: %w", redacted, sanitizeURLError(err, redacted))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
@@ -244,31 +254,42 @@ func (c *Client) Events(ctx context.Context, from, to time.Time) ([]Event, error
 	return out, nil
 }
 
-// ParseICS extracts VEVENTs from an iCalendar document. Recurrence rules are not
-// expanded: servers are expected to return expanded instances or single events.
+// ParseICS extracts VEVENTs from an iCalendar document, ignoring nested
+// subcomponents such as VALARM.
 func ParseICS(data string) ([]Event, error) {
 	lines := unfoldICS(data)
 	var (
-		events []Event
-		cur    *Event
-		props  map[string]icsProp
+		events   []Event
+		cur      *Event
+		props    map[string]icsProp
+		subDepth int
 	)
 	for _, line := range lines {
-		switch strings.ToUpper(strings.TrimSpace(line)) {
-		case "BEGIN:VEVENT":
+		upper := strings.ToUpper(strings.TrimSpace(line))
+		switch {
+		case upper == "BEGIN:VEVENT":
 			cur = &Event{}
 			props = map[string]icsProp{}
+			subDepth = 0
 			continue
-		case "END:VEVENT":
+		case upper == "END:VEVENT":
 			if cur != nil {
 				if ev, ok := buildEvent(cur, props); ok {
 					events = append(events, ev)
 				}
 			}
-			cur, props = nil, nil
+			cur, props, subDepth = nil, nil, 0
+			continue
+		case cur != nil && strings.HasPrefix(upper, "BEGIN:"):
+			subDepth++
+			continue
+		case cur != nil && strings.HasPrefix(upper, "END:"):
+			if subDepth > 0 {
+				subDepth--
+			}
 			continue
 		}
-		if cur == nil {
+		if cur == nil || subDepth > 0 {
 			continue
 		}
 		name, p, ok := parseICSLine(line)
@@ -299,12 +320,40 @@ func unfoldICS(data string) []string {
 }
 
 func parseICSLine(line string) (string, icsProp, bool) {
-	idx := strings.Index(line, ":")
-	if idx <= 0 {
+	inQuotes := false
+	colonIdx := -1
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '"':
+			inQuotes = !inQuotes
+		case ':':
+			if !inQuotes {
+				colonIdx = i
+			}
+		}
+		if colonIdx >= 0 {
+			break
+		}
+	}
+	if colonIdx <= 0 {
 		return "", icsProp{}, false
 	}
-	head, value := line[:idx], line[idx+1:]
-	parts := strings.Split(head, ";")
+	head, value := line[:colonIdx], line[colonIdx+1:]
+	var parts []string
+	start := 0
+	inQuotes = false
+	for i := 0; i < len(head); i++ {
+		switch head[i] {
+		case '"':
+			inQuotes = !inQuotes
+		case ';':
+			if !inQuotes {
+				parts = append(parts, head[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, head[start:])
 	name := strings.ToUpper(parts[0])
 	params := map[string]string{}
 	for _, p := range parts[1:] {
@@ -378,29 +427,39 @@ func buildEvent(cur *Event, props map[string]icsProp) (Event, bool) {
 // parseICSDuration handles the common PnDTnHnMnS / PTnHnM forms.
 func parseICSDuration(v string) (time.Duration, bool) {
 	v = strings.TrimSpace(strings.ToUpper(v))
-	if !strings.HasPrefix(v, "P") {
+	if !strings.HasPrefix(v, "P") || len(v) == 1 {
 		return 0, false
 	}
 	v = v[1:]
 	var total time.Duration
 	inTime := false
 	num := 0
-	have := false
+	haveDigit := false
+	parsedUnit := false
 	for _, r := range v {
 		switch {
 		case r == 'T':
+			if inTime || haveDigit {
+				return 0, false
+			}
 			inTime = true
 		case r >= '0' && r <= '9':
 			num = num*10 + int(r-'0')
-			have = true
+			haveDigit = true
 		default:
-			if !have {
+			if !haveDigit {
 				return 0, false
 			}
 			switch r {
 			case 'W':
+				if inTime {
+					return 0, false
+				}
 				total += time.Duration(num) * 7 * 24 * time.Hour
 			case 'D':
+				if inTime {
+					return 0, false
+				}
 				total += time.Duration(num) * 24 * time.Hour
 			case 'H':
 				if !inTime {
@@ -413,12 +472,19 @@ func parseICSDuration(v string) (time.Duration, bool) {
 				}
 				total += time.Duration(num) * time.Minute
 			case 'S':
+				if !inTime {
+					return 0, false
+				}
 				total += time.Duration(num) * time.Second
 			default:
 				return 0, false
 			}
-			num, have = 0, false
+			num, haveDigit = 0, false
+			parsedUnit = true
 		}
+	}
+	if haveDigit || !parsedUnit {
+		return 0, false
 	}
 	return total, true
 }

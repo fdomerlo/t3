@@ -24,6 +24,7 @@ func TestSyncSnapshotMetaCompatibilityValidation(t *testing.T) {
 	}{
 		{name: "v1_compatible", content: `{"format":"t3-git-sync","schema_version":1}`},
 		{name: "v2_compatible", content: `{"format":"t3-git-sync","schema_version":2,"min_compatible_version":1}`},
+		{name: "v3_compatible", content: `{"format":"t3-git-sync","schema_version":3,"min_compatible_version":1}`},
 		{name: "wrong_format", content: `{"format":"other-app","schema_version":2}`, wantErr: "unsupported sync format"},
 		{name: "newer_schema", content: `{"format":"t3-git-sync","schema_version":99}`, wantErr: "upgrade t3"},
 		{name: "newer_min_compat", content: `{"format":"t3-git-sync","schema_version":2,"min_compatible_version":99}`, wantErr: "minimum version"},
@@ -248,5 +249,174 @@ func TestSyncServiceSkewedClocksActiveTimerAndPartialFailureRecovery(t *testing.
 	stA, err = timerA.Status(ctx)
 	if err != nil || !stA.Active {
 		t.Fatalf("expected active timer still running after recovery sync, got %+v err=%v", stA, err)
+	}
+}
+
+func TestSyncBudgetsRelationsTombstonesAndDeleteReuse(t *testing.T) {
+	ctx := context.Background()
+	remote := initBareSyncRemote(t)
+
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	emptyHome := t.TempDir()
+	gitClient := git.NewClient(git.WithEnv([]string{
+		"HOME=" + emptyHome,
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_SYSTEM=/dev/null",
+	}))
+
+	dbA, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatalf("open A: %v", err)
+	}
+	t.Cleanup(func() { _ = dbA.Close() })
+	dbB, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "b.db"))
+	if err != nil {
+		t.Fatalf("open B: %v", err)
+	}
+	t.Cleanup(func() { _ = dbB.Close() })
+
+	newSnap := func(st *sqlite.Store) *service.SyncSnapshotStore {
+		return service.NewSyncSnapshotStore(st, st, st, st, st, st, clock,
+			service.WithSyncSnapshotChecklists(st),
+			service.WithSyncSnapshotNotes(st),
+			service.WithSyncSnapshotGoals(st),
+			service.WithSyncSnapshotBudgets(st),
+			service.WithSyncSnapshotRelations(st),
+		)
+	}
+	syncA := service.NewSyncService(newSnap(dbA), service.WithSyncGitClient(gitClient), service.WithSyncClock(clock), service.WithSyncConfigPath(filepath.Join(t.TempDir(), "a.json")))
+	syncB := service.NewSyncService(newSnap(dbB), service.WithSyncGitClient(gitClient), service.WithSyncClock(clock), service.WithSyncConfigPath(filepath.Join(t.TempDir(), "b.json")))
+	taskA := service.NewTaskService(dbA, dbA, dbA, service.WithTaskClock(clock))
+	budgetA := service.NewBudgetService(dbA, dbA, dbA, dbA, dbA, service.WithBudgetClock(clock))
+	relA := service.NewRelationService(dbA, dbA, service.WithRelationClock(clock))
+	relB := service.NewRelationService(dbB, dbB, service.WithRelationClock(clock))
+
+	// Init A & B against bare remote.
+	if _, err := syncA.Init(ctx, service.InitSyncInput{Backend: "git", Remote: remote, Branch: "main", LocalDir: filepath.Join(t.TempDir(), "repoA")}); err != nil {
+		t.Fatalf("init A: %v", err)
+	}
+	if _, err := syncB.Init(ctx, service.InitSyncInput{Backend: "git", Remote: remote, Branch: "main", LocalDir: filepath.Join(t.TempDir(), "repoB")}); err != nil {
+		t.Fatalf("init B: %v", err)
+	}
+
+	// Create tasks, project budget, and relation on A -> sync to B.
+	t1, err := taskA.CreateTask(ctx, service.CreateTaskInput{Title: "Task 1"})
+	if err != nil {
+		t.Fatalf("create t1: %v", err)
+	}
+	t2, err := taskA.CreateTask(ctx, service.CreateTaskInput{Title: "Task 2"})
+	if err != nil {
+		t.Fatalf("create t2: %v", err)
+	}
+	if _, err := budgetA.Set(ctx, service.SetBudgetInput{ProjectKey: "INBOX", TargetMinutes: 180}); err != nil {
+		t.Fatalf("set budget A: %v", err)
+	}
+	if _, err := relA.Add(ctx, t1.Code, string(domain.RelationRelated), t2.Code); err != nil {
+		t.Fatalf("add rel A: %v", err)
+	}
+	if _, err := syncA.Sync(ctx, service.SyncOptions{}); err != nil {
+		t.Fatalf("sync A1: %v", err)
+	}
+	if _, err := syncB.Sync(ctx, service.SyncOptions{}); err != nil {
+		t.Fatalf("sync B1: %v", err)
+	}
+
+	budsB, err := dbB.ListBudgets(ctx)
+	if err != nil || len(budsB) != 1 || budsB[0].TargetMinutes != 180 {
+		t.Fatalf("expected budget synced to B, got %+v err=%v", budsB, err)
+	}
+	relsB, err := dbB.ListAllRelations(ctx)
+	if err != nil || len(relsB) != 1 {
+		t.Fatalf("expected relation synced to B, got %+v err=%v", relsB, err)
+	}
+
+	// Delete budget & relation on A, plus delete INBOX-2 and create new task (reusing INBOX-2).
+	now = now.Add(time.Minute)
+	if err := budgetA.Delete(ctx, service.BudgetScopeInput{ProjectKey: "INBOX"}); err != nil {
+		t.Fatalf("delete budget A: %v", err)
+	}
+	if err := relA.Remove(ctx, t1.Code, string(domain.RelationRelated), t2.Code); err != nil {
+		t.Fatalf("remove rel A: %v", err)
+	}
+	if err := taskA.DeleteTask(ctx, t2.Code); err != nil {
+		t.Fatalf("delete t2 A: %v", err)
+	}
+	t2New, err := taskA.CreateTask(ctx, service.CreateTaskInput{Title: "Task 2 replacement"})
+	if err != nil {
+		t.Fatalf("create t2New: %v", err)
+	}
+	if t2New.Code != "INBOX-2" {
+		t.Fatalf("expected reused code INBOX-2, got %q", t2New.Code)
+	}
+	if _, err := syncA.Sync(ctx, service.SyncOptions{}); err != nil {
+		t.Fatalf("sync A2: %v", err)
+	}
+	resB2, err := syncB.Sync(ctx, service.SyncOptions{})
+	if err != nil {
+		t.Fatalf("sync B2: %v", err)
+	}
+	if resB2.Summary.TasksRenumbered != 0 {
+		t.Fatalf("expected no false code collision renumbering, got summary=%+v", resB2.Summary)
+	}
+	if budsB, err = dbB.ListBudgets(ctx); err != nil || len(budsB) != 0 {
+		t.Fatalf("expected budget deletion synced to B, got %+v err=%v", budsB, err)
+	}
+	if relsBItems, err := relB.List(ctx, t1.Code); err != nil || len(relsBItems) != 0 {
+		t.Fatalf("expected relation deletion synced to B (not resurrected), got %+v err=%v", relsBItems, err)
+	}
+	gotNewOnB, err := dbB.GetTaskByCode(ctx, "INBOX-2")
+	if err != nil || gotNewOnB.Title != "Task 2 replacement" {
+		t.Fatalf("expected INBOX-2 replacement on B, got %+v err=%v", gotNewOnB, err)
+	}
+}
+
+func TestSyncServiceInitDoesNotSaveConfigOnImportFailure(t *testing.T) {
+	ctx := context.Background()
+	remote := initBareSyncRemote(t)
+
+	// Push an incompatible schema_version=99 snapshot into remote.
+	seedDir := filepath.Join(t.TempDir(), "seed")
+	emptyHome := t.TempDir()
+	client := git.NewClient(git.WithEnv([]string{
+		"HOME=" + emptyHome,
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_SYSTEM=/dev/null",
+	}))
+	if _, err := client.InitOrClone(ctx, remote, seedDir, "main"); err != nil {
+		t.Fatalf("init seed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(seedDir, "meta.json"), []byte(`{"format":"t3-git-sync","schema_version":99}`), 0o644); err != nil {
+		t.Fatalf("write meta: %v", err)
+	}
+	if _, _, err := client.CommitAll(ctx, seedDir, "future schema"); err != nil {
+		t.Fatalf("commit seed: %v", err)
+	}
+	if err := client.Push(ctx, seedDir, "main"); err != nil {
+		t.Fatalf("push seed: %v", err)
+	}
+
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	snap := service.NewSyncSnapshotStore(db, db, db, db, db, db, func() time.Time { return now })
+	cfgPath := filepath.Join(t.TempDir(), "sync.json")
+	svc := service.NewSyncService(snap, service.WithSyncGitClient(client), service.WithSyncConfigPath(cfgPath))
+
+	_, err = svc.Init(ctx, service.InitSyncInput{
+		Backend:  "git",
+		Remote:   remote,
+		Branch:   "main",
+		LocalDir: filepath.Join(t.TempDir(), "repo"),
+	})
+	if err == nil {
+		t.Fatalf("expected Init error on incompatible schema")
+	}
+	if _, statErr := os.Stat(cfgPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected sync.json NOT saved on failed Init, stat err=%v", statErr)
 	}
 }

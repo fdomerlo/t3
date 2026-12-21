@@ -86,7 +86,7 @@ func (s *Store) ListNotesByTask(ctx context.Context, taskID int64) ([]domain.Tas
 		`SELECT `+noteSelectCols+`
 		 FROM task_notes
 		 WHERE task_id = ?
-		 ORDER BY created_at ASC, id ASC`,
+		 ORDER BY julianday(created_at) ASC, created_at ASC, id ASC`,
 		taskID,
 	)
 	if err != nil {
@@ -229,6 +229,56 @@ func ensureTaskExistsTx(ctx context.Context, tx *sql.Tx, taskID int64, op string
 		return domain.ErrTaskNotFound
 	}
 	return nil
+}
+
+func (s *Store) ListRecentNotesByKind(ctx context.Context, kind domain.NoteKind, limit int) ([]domain.TaskNote, map[int64]string, error) {
+	if limit <= 0 {
+		return nil, map[int64]string{}, nil
+	}
+	if !kind.Valid() {
+		return nil, nil, fmt.Errorf("%w: invalid note kind %q", domain.ErrInvalidInput, kind)
+	}
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT n.id, n.sync_id, n.task_id, n.kind, n.author, n.body, n.created_at, t.code
+		 FROM task_notes n
+		 JOIN tasks t ON t.id = n.task_id
+		 WHERE n.kind = ?
+		 ORDER BY julianday(n.created_at) DESC, n.id DESC
+		 LIMIT ?`,
+		string(kind),
+		limit,
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list recent notes by kind: %w", err)
+	}
+	defer rows.Close()
+
+	var out []domain.TaskNote
+	codes := make(map[int64]string)
+	for rows.Next() {
+		var (
+			note       domain.TaskNote
+			kindRaw    string
+			createdRaw string
+			code       string
+		)
+		if err := rows.Scan(&note.ID, &note.SyncID, &note.TaskID, &kindRaw, &note.Author, &note.Body, &createdRaw, &code); err != nil {
+			return nil, nil, fmt.Errorf("scan recent task note: %w", err)
+		}
+		createdAt, err := parseTime(createdRaw)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse recent note created_at: %w", err)
+		}
+		note.Kind = domain.NoteKind(kindRaw)
+		note.CreatedAt = createdAt
+		out = append(out, note)
+		codes[note.TaskID] = code
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("iterate recent task notes: %w", err)
+	}
+	return out, codes, nil
 }
 
 func scanTaskNote(scanner interface{ Scan(...any) error }) (domain.TaskNote, error) {

@@ -386,6 +386,10 @@ func (s *Server) handleGetTask(ctx context.Context, rawArgs json.RawMessage) (an
 		relationsOut = append(relationsOut, rels...)
 	}
 
+	labelsOut := item.Labels
+	if labelsOut == nil {
+		labelsOut = []string{}
+	}
 	resp := map[string]any{
 		"id":               item.ID,
 		"code":             item.Code,
@@ -398,7 +402,7 @@ func (s *Server) handleGetTask(ctx context.Context, rawArgs json.RawMessage) (an
 		"estimate_minutes": item.EstimateMinutes,
 		"due_date":         item.DueDate,
 		"recurrence":       item.Recurrence,
-		"labels":           item.Labels,
+		"labels":           labelsOut,
 		"checklist":        item.Checklist,
 		"tracked_seconds":  item.TrackedSeconds,
 		"created_at":       task.CreatedAt.UTC().Format(time.RFC3339),
@@ -620,12 +624,16 @@ func (s *Server) handleLog(ctx context.Context, rawArgs json.RawMessage) (any, e
 		if strings.TrimSpace(args.Code) == "" {
 			return nil, fmt.Errorf("%w: code is required when action is 'list'", domain.ErrInvalidInput)
 		}
-		entries, err := s.timers.ListTimeEntries(ctx, args.Code)
+		task, err := s.tasks.GetTask(ctx, args.Code)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := s.timers.ListTimeEntries(ctx, task.Code)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{
-			"task_code":    strings.ToUpper(strings.TrimSpace(args.Code)),
+			"task_code":    task.Code,
 			"time_entries": toTimeEntryPayloads(entries, s.now()),
 		}, nil
 

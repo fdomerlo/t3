@@ -34,6 +34,8 @@ func newMCPCmd(rt *appRuntime) *cobra.Command {
 				Reviews:    svcs.review,
 				Sync:       svcs.sync,
 				Version:    rt.version,
+				Clock:      rt.clock,
+				Location:   rt.location,
 				In:         cmd.InOrStdin(),
 				Out:        cmd.OutOrStdout(),
 				Err:        cmd.ErrOrStderr(),

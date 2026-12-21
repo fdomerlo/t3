@@ -700,3 +700,175 @@ func TestProjectCycleAndTaskUpdateDelete(t *testing.T) {
 		t.Fatalf("expected ErrProjectNotFound after DeleteProject, got %v", err)
 	}
 }
+
+func TestCycleDatesPreserveLocalCalendarDayAndTimerClamp(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	// 1. Cycle midnight in UTC+2 must stay on the same calendar date (not shift to previous day in UTC).
+	plus2 := time.FixedZone("UTC+2", 2*3600)
+	start := time.Date(2026, 12, 21, 0, 0, 0, 0, plus2)
+	end := time.Date(2026, 12, 28, 0, 0, 0, 0, plus2)
+	cyc, err := store.CreateCycle(ctx, domain.Cycle{
+		Name:      "TZ Sprint",
+		StartDate: start,
+		EndDate:   end,
+		Status:    domain.CycleStatusUpcoming,
+	})
+	if err != nil {
+		t.Fatalf("CreateCycle: %v", err)
+	}
+	got, err := store.GetCycleByID(ctx, cyc.ID)
+	if err != nil {
+		t.Fatalf("GetCycleByID: %v", err)
+	}
+	if got.StartDate.Format(time.DateOnly) != "2026-12-21" || got.EndDate.Format(time.DateOnly) != "2026-12-28" {
+		t.Fatalf("cycle dates shifted: start=%s end=%s", got.StartDate.Format(time.DateOnly), got.EndDate.Format(time.DateOnly))
+	}
+
+	got.StartDate = time.Date(2026, 12, 22, 0, 0, 0, 0, plus2)
+	if _, err := store.UpdateCycle(ctx, got); err != nil {
+		t.Fatalf("UpdateCycle: %v", err)
+	}
+	updated, err := store.GetCycleByID(ctx, cyc.ID)
+	if err != nil || updated.StartDate.Format(time.DateOnly) != "2026-12-22" {
+		t.Fatalf("updated cycle date shifted: %v err=%v", updated.StartDate, err)
+	}
+
+	// 2. Stopping/switching timers with now < started_at clamps ended_at to started_at.
+	inbox, err := store.GetProjectByKey(ctx, "INBOX")
+	if err != nil {
+		t.Fatalf("get INBOX: %v", err)
+	}
+	t1, err := store.CreateTask(ctx, domain.Task{ProjectID: inbox.ID, Title: "T1", Status: domain.StatusTodo})
+	if err != nil {
+		t.Fatalf("create T1: %v", err)
+	}
+	t2, err := store.CreateTask(ctx, domain.Task{ProjectID: inbox.ID, Title: "T2", Status: domain.StatusTodo})
+	if err != nil {
+		t.Fatalf("create T2: %v", err)
+	}
+	base := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	if _, err := store.StartTimer(ctx, t1.ID, "", base); err != nil {
+		t.Fatalf("StartTimer T1: %v", err)
+	}
+	switched, err := store.StartTimer(ctx, t2.ID, "", base.Add(-time.Minute))
+	if err != nil {
+		t.Fatalf("StartTimer T2 with skewed clock: %v", err)
+	}
+	if switched.PreviousEntry == nil || switched.PreviousEntry.EndedAt == nil || switched.PreviousEntry.EndedAt.Before(base) {
+		t.Fatalf("expected previous entry clamped >= started_at (%v), got %+v", base, switched.PreviousEntry)
+	}
+	stopped, err := store.StopActiveTimer(ctx, base.Add(-2*time.Minute))
+	if err != nil {
+		t.Fatalf("StopActiveTimer with skewed clock: %v", err)
+	}
+	if stopped.Entry.EndedAt == nil || stopped.Entry.EndedAt.Before(stopped.Entry.StartedAt) {
+		t.Fatalf("expected stopped ended_at >= started_at, got %+v", stopped.Entry)
+	}
+	if _, err := store.StartTimer(ctx, t1.ID, "", base.Add(time.Minute)); err != nil {
+		t.Fatalf("StartTimer T1 again: %v", err)
+	}
+	stoppedTask, err := store.StopActiveTimerForTask(ctx, t1.ID, base)
+	if err != nil || stoppedTask == nil || stoppedTask.EndedAt == nil || stoppedTask.EndedAt.Before(stoppedTask.StartedAt) {
+		t.Fatalf("expected StopActiveTimerForTask clamped >= started_at, got %+v err=%v", stoppedTask, err)
+	}
+
+	// 3. nextTaskCodeTx avoids colliding with legacy CORE-1 after CORE->INBOX rename.
+	if _, err := store.DB().ExecContext(ctx, `UPDATE tasks SET code = 'CORE-1' WHERE id = ?`, t1.ID); err != nil {
+		t.Fatalf("seed legacy CORE-1: %v", err)
+	}
+	coreProj, err := store.CreateProject(ctx, domain.Project{Key: "CORE", Name: "New Core"})
+	if err != nil {
+		t.Fatalf("create CORE project: %v", err)
+	}
+	coreTask, err := store.CreateTask(ctx, domain.Task{ProjectID: coreProj.ID, Title: "After rename", Status: domain.StatusTodo})
+	if err != nil {
+		t.Fatalf("create task under new CORE project: %v", err)
+	}
+	if coreTask.Code != "CORE-2" {
+		t.Fatalf("expected CORE-2 avoiding CORE-1 collision, got %q", coreTask.Code)
+	}
+}
+
+func TestSubsecondTimestampOrderingAndIndexes(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	inbox, err := store.GetProjectByKey(ctx, "INBOX")
+	if err != nil {
+		t.Fatalf("get INBOX: %v", err)
+	}
+	task, err := store.CreateTask(ctx, domain.Task{ProjectID: inbox.ID, Title: "Ordering", Status: domain.StatusTodo})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	tZero := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	tHalf := time.Date(2026, 12, 21, 10, 0, 0, 500_000_000, time.UTC)
+
+	// RecordTombstone with legacy "...Z" vs "...5Z" must keep newer tHalf.
+	if err := store.DB().QueryRowContext(ctx, `SELECT 1`).Scan(new(int)); err != nil {
+		t.Fatalf("ping: %v", err)
+	}
+	if err := store.RecordTombstone(ctx, domain.Tombstone{
+		EntityType: domain.SyncEntityTask,
+		SyncID:     "subsec-tomb",
+		DeletedAt:  tZero,
+	}); err != nil {
+		t.Fatalf("record tZero: %v", err)
+	}
+	if err := store.RecordTombstone(ctx, domain.Tombstone{
+		EntityType: domain.SyncEntityTask,
+		SyncID:     "subsec-tomb",
+		DeletedAt:  tHalf,
+	}); err != nil {
+		t.Fatalf("record tHalf: %v", err)
+	}
+	tombs, err := store.ListTombstones(ctx)
+	if err != nil {
+		t.Fatalf("ListTombstones: %v", err)
+	}
+	var gotTomb time.Time
+	for _, tb := range tombs {
+		if tb.SyncID == "subsec-tomb" {
+			gotTomb = tb.DeletedAt
+		}
+	}
+	if !gotTomb.Equal(tHalf) {
+		t.Fatalf("expected tombstone at %v, got %v", tHalf, gotTomb)
+	}
+
+	// Insert legacy RFC3339Nano note & time entry strings directly to test julianday ordering.
+	if _, err := store.DB().ExecContext(ctx,
+		`INSERT INTO task_notes (sync_id, task_id, kind, author, body, created_at) VALUES ('n1', ?, 'note', 'human', 'older', ?), ('n2', ?, 'note', 'human', 'newer', ?)`,
+		task.ID, tZero.Format(time.RFC3339Nano),
+		task.ID, tHalf.Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatalf("insert notes: %v", err)
+	}
+	notes, err := store.ListNotesByTask(ctx, task.ID)
+	if err != nil || len(notes) != 2 || notes[0].Body != "older" || notes[1].Body != "newer" {
+		t.Fatalf("unexpected subsecond note order: %+v err=%v", notes, err)
+	}
+
+	if _, err := store.DB().ExecContext(ctx,
+		`INSERT INTO time_entries (sync_id, device_id, task_id, started_at, ended_at, note) VALUES ('te1', '', ?, ?, ?, 'older'), ('te2', '', ?, ?, ?, 'newer')`,
+		task.ID, tZero.Format(time.RFC3339Nano), tZero.Format(time.RFC3339Nano),
+		task.ID, tHalf.Format(time.RFC3339Nano), tHalf.Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatalf("insert entries: %v", err)
+	}
+	latest, err := store.GetLatestTimeEntry(ctx)
+	if err != nil || latest.Note != "newer" {
+		t.Fatalf("expected latest entry 'newer', got %+v err=%v", latest, err)
+	}
+
+	// Verify 013_indexes.sql indexes exist.
+	for _, idx := range []string{"idx_tasks_completed_at", "idx_time_budgets_cycle_id"} {
+		var count int
+		if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("expected index %s to exist, count=%d err=%v", idx, count, err)
+		}
+	}
+}

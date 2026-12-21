@@ -110,3 +110,98 @@ func TestReviewServiceGetDailyReviewAndCloseDay(t *testing.T) {
 		t.Fatalf("expected 2 completed tasks after CloseDay, got %d", len(outcome.PostCloseSummary.Report.CompletedTasks))
 	}
 }
+
+func TestReviewServiceAuditFixesAndTimerProjectCycleInvariants(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	// Local timezone UTC-3 at 23:00 local (02:00 UTC next day).
+	art := time.FixedZone("ART", -3*3600)
+	now := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	reportSvc := service.NewReportService(store, service.WithReportClock(clock), service.WithReportLocation(art))
+	taskSvc := service.NewTaskService(store, store, store, service.WithTaskClock(clock), service.WithCycleRepository(store), service.WithTaskLocation(art))
+	timerSvc := service.NewTimerService(store, store, service.WithTimerClock(clock))
+	projSvc := service.NewProjectService(store, service.WithProjectClock(clock))
+	cycleSvc := service.NewCycleService(store, store, service.WithCycleClock(clock), service.WithCycleLocation(art))
+	reviewSvc := service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(art), service.WithReviewTaskService(taskSvc))
+
+	// 1. CycleService.Create uses local TZ (2026-12-21, not UTC 2026-12-22).
+	cyc, err := cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Local Sprint"})
+	if err != nil {
+		t.Fatalf("cycle create: %v", err)
+	}
+	if cyc.StartDate.Format(time.DateOnly) != "2026-12-21" {
+		t.Fatalf("expected local cycle start 2026-12-21, got %s", cyc.StartDate.Format(time.DateOnly))
+	}
+
+	// 2. ProjectService.Update accepts numeric ID.
+	p, err := projSvc.Create(ctx, "OPS", "Old Ops")
+	if err != nil {
+		t.Fatalf("proj create: %v", err)
+	}
+	updatedProj, err := projSvc.Update(ctx, "2", "New Ops")
+	if err != nil || updatedProj.Name != "New Ops" || updatedProj.ID != p.ID {
+		t.Fatalf("expected numeric project ID update, got %+v err=%v", updatedProj, err)
+	}
+
+	// 3. Invalid decision in CloseDay must NOT stop active timer.
+	t1, err := taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Recurring daily", Recurrence: "daily"})
+	if err != nil {
+		t.Fatalf("create t1: %v", err)
+	}
+	if _, err := timerSvc.StartTimer(ctx, t1.Code, ""); err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
+	if _, err := reviewSvc.CloseDay(ctx, service.CloseDayInput{
+		Decisions:       []service.TaskCloseDecision{{Ref: t1.Code, Action: "bogus"}},
+		StopActiveTimer: true,
+		Location:        art,
+	}); err == nil {
+		t.Fatalf("expected error on invalid close-day action")
+	}
+	st, err := timerSvc.Status(ctx)
+	if err != nil || !st.Active {
+		t.Fatalf("expected active timer preserved after failed CloseDay validation, got %+v err=%v", st, err)
+	}
+
+	// 4. ResumeLast while already active does not duplicate segment.
+	resumed, err := timerSvc.ResumeLast(ctx)
+	if err != nil || resumed.Entry.ID != st.Entry.ID {
+		t.Fatalf("expected ResumeLast to return existing active entry %d, got %+v err=%v", st.Entry.ID, resumed, err)
+	}
+
+	// 5. TrimActiveTimer rejects future timestamp.
+	if _, err := timerSvc.TrimActiveTimer(ctx, now.Add(time.Minute)); err == nil {
+		t.Fatalf("expected error trimming timer into the future")
+	}
+
+	// 6. CloseDay ActionDone spawns next recurrence occurrence, and StartTimer rejects done task.
+	if _, err := reviewSvc.CloseDay(ctx, service.CloseDayInput{
+		Decisions:       []service.TaskCloseDecision{{Ref: t1.Code, Action: service.ActionDone}},
+		StopActiveTimer: true,
+		Location:        art,
+	}); err != nil {
+		t.Fatalf("CloseDay ActionDone: %v", err)
+	}
+	allTasks, err := taskSvc.ListTasks(ctx, domain.TaskFilter{})
+	if err != nil || len(allTasks) != 2 {
+		t.Fatalf("expected recurring occurrence spawned (2 tasks total), got %d err=%v", len(allTasks), err)
+	}
+	if _, err := timerSvc.StartTimer(ctx, t1.Code, ""); err == nil {
+		t.Fatalf("expected error starting timer on done task")
+	}
+
+	// 7. AssignTask rejects closed cycle.
+	if _, err := store.UpdateCycleStatus(ctx, cyc.ID, domain.CycleStatusClosed); err != nil {
+		t.Fatalf("close cycle: %v", err)
+	}
+	if _, err := cycleSvc.AssignTask(ctx, allTasks[1].Code, &cyc.ID); err == nil {
+		t.Fatalf("expected error assigning task to closed cycle")
+	}
+}

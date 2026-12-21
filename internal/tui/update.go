@@ -682,13 +682,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cycleNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.projectNameInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.syncRemoteInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
+		m.syncBranchInput.Width = maxInt(minInt(msg.Width-16, 40), 12)
 		m.exportPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.importPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.batchLabelInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
+		m.budgetTargetInput.Width = maxInt(minInt(msg.Width-24, 30), 12)
+		m.snapshotPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
+		m.relationTargetInput.Width = maxInt(minInt(msg.Width-24, 30), 12)
+		m.goalDailyInput.Width = maxInt(minInt(msg.Width-24, 24), 10)
+		m.goalWeeklyInput.Width = maxInt(minInt(msg.Width-24, 24), 10)
+		m.goalBreakInput.Width = maxInt(minInt(msg.Width-24, 24), 10)
+		m.paletteInput.Width = maxInt(minInt(msg.Width-16, 60), 14)
+		m.saveViewInput.Width = maxInt(minInt(msg.Width-16, 50), 14)
 		m.adjustScroll()
 		m.syncWidgets()
 		if m.detailOpen {
 			m.syncDetailViewport(true)
+		}
+		if m.mode == modeDoctor {
+			m.syncDoctorViewport()
 		}
 		return m, nil
 
@@ -784,6 +796,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case syncStatusMsg:
 		if msg.err != nil {
+			m.pendingSyncOp = ""
 			if msg.notify {
 				m.setFeedback("Sync estado: "+msg.err.Error(), true)
 				m.syncWidgets()
@@ -792,8 +805,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		st := msg.status
 		m.syncStatus = &st
+		if m.pendingSyncOp != "" {
+			op := m.pendingSyncOp
+			m.pendingSyncOp = ""
+			return m.triggerSyncOp(op)
+		}
 		if msg.notify {
 			m.setFeedback(formatSyncStatusFeedback(st), false)
+			m.syncWidgets()
+		}
+		return m, nil
+
+	case savedViewsLoadedMsg:
+		if msg.err == nil {
+			m.savedViews = msg.views
+		}
+		return m, nil
+
+	case savedViewsSavedMsg:
+		if msg.err != nil {
+			m.setFeedback("Error guardando vista: "+msg.err.Error(), true)
 			m.syncWidgets()
 		}
 		return m, nil
@@ -841,6 +872,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case snapshotCreatedMsg:
+		if msg.keepModal {
+			m.setFeedback(msg.err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		if m.mode == modeSnapshotCreate {
+			m.mode = modeNormal
+			m.focusSnapshotField(-1)
+		}
 		if msg.err != nil {
 			m.setFeedback("Error creando snapshot: "+msg.err.Error(), true)
 			m.syncWidgets()
@@ -864,13 +904,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if m.viewStore != nil {
-			if views, err := m.viewStore.Load(); err == nil {
-				m.savedViews = views
-			}
-		}
 		feedback := formatSyncResultFeedback(msg.result)
 		cmds := []tea.Cmd{m.loadDataCmd(0, feedback)}
+		if m.viewStore != nil {
+			store := m.viewStore
+			cmds = append(cmds, func() tea.Msg {
+				views, err := store.Load()
+				return savedViewsLoadedMsg{views: views, err: err}
+			})
+		}
 		if m.syncSvc != nil {
 			cmds = append(cmds, m.syncStatusCmd(false, false))
 		}
@@ -1712,6 +1754,7 @@ func (m *Model) openDetail(task domain.Task) tea.Cmd {
 		m.detailEntries = nil
 		m.detailChecklist = nil
 		m.detailNotes = nil
+		m.detailRelations = nil
 	}
 	m.mode = modeNormal
 	m.detailViewport.GotoTop()
@@ -2199,6 +2242,7 @@ func (m Model) updateConfirmDeleteTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 				m.detailChecklistCursor = 0
 				m.detailNotes = nil
 				m.detailNoteCursor = 0
+				m.detailRelations = nil
 			}
 			m.clearTaskSelection()
 			m.syncWidgets()
@@ -2214,6 +2258,7 @@ func (m Model) updateConfirmDeleteTaskMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 			m.detailChecklistCursor = 0
 			m.detailNotes = nil
 			m.detailNoteCursor = 0
+			m.detailRelations = nil
 		}
 		if taskID != 0 {
 			delete(m.selectedTaskIDs, taskID)
@@ -2236,6 +2281,13 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.detailOpen = false
 		m.detailFocused = false
 		m.detailTaskID = 0
+		m.detailEntries = nil
+		m.detailEntryCursor = 0
+		m.detailChecklist = nil
+		m.detailChecklistCursor = 0
+		m.detailNotes = nil
+		m.detailNoteCursor = 0
+		m.detailRelations = nil
 		m.syncWidgets()
 		return m, nil
 	}
@@ -2275,6 +2327,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.detailChecklistCursor = 0
 		m.detailNotes = nil
 		m.detailNoteCursor = 0
+		m.detailRelations = nil
 		m.syncWidgets()
 		return m, nil
 
@@ -2411,7 +2464,11 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.detailSection = detailSecEntries
-		entry := m.detailEntries[m.detailEntryCursor]
+		entryIdx := m.detailEntryCursor
+		if entryIdx < 0 || entryIdx >= len(m.detailEntries) {
+			entryIdx = 0
+		}
+		entry := m.detailEntries[entryIdx]
 		if entry.IsActive() {
 			m.setFeedback("No se puede editar un timer activo; detenlo primero", true)
 			m.syncWidgets()
@@ -2447,7 +2504,11 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.syncWidgets()
 			return m, nil
 		}
-		entry := m.detailEntries[m.detailEntryCursor]
+		entryIdx := m.detailEntryCursor
+		if entryIdx < 0 || entryIdx >= len(m.detailEntries) {
+			entryIdx = 0
+		}
+		entry := m.detailEntries[entryIdx]
 		if entry.IsActive() {
 			m.setFeedback("No se puede eliminar un timer activo; detenlo primero", true)
 			m.syncWidgets()
@@ -2552,6 +2613,11 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.detailTaskID = 0
 			m.detailEntries = nil
 			m.detailEntryCursor = 0
+			m.detailChecklist = nil
+			m.detailChecklistCursor = 0
+			m.detailNotes = nil
+			m.detailNoteCursor = 0
+			m.detailRelations = nil
 			m.syncWidgets()
 		}
 		return m, nil
@@ -3011,6 +3077,7 @@ func (m *Model) syncSplitPreviewAfterMove() tea.Cmd {
 			m.detailEntries = nil
 			m.detailChecklist = nil
 			m.detailNotes = nil
+			m.detailRelations = nil
 			m.detailEntryCursor = 0
 			m.detailChecklistCursor = 0
 			m.detailNoteCursor = 0
@@ -3025,6 +3092,7 @@ func (m *Model) syncSplitPreviewAfterMove() tea.Cmd {
 	m.detailEntries = nil
 	m.detailChecklist = nil
 	m.detailNotes = nil
+	m.detailRelations = nil
 	m.detailEntryCursor = 0
 	m.detailChecklistCursor = 0
 	m.detailNoteCursor = 0
@@ -3243,15 +3311,14 @@ func (m Model) openSyncMenu() (Model, tea.Cmd) {
 		return m, nil
 	}
 	m.closeViewOverlays()
+	var cmd tea.Cmd
 	if m.syncStatus == nil {
-		if st, err := m.syncSvc.Status(m.ctx, config.Overrides{}, false); err == nil {
-			m.syncStatus = &st
-		}
+		cmd = m.syncStatusCmd(false, false)
 	}
 	m.mode = modeSyncMenu
 	m.syncMenuCursor = 0
 	m.syncWidgets()
-	return m, nil
+	return m, cmd
 }
 
 func (m Model) updateSyncMenuMode(msg tea.KeyMsg) (Model, tea.Cmd) {
@@ -3483,9 +3550,10 @@ func (m Model) triggerSyncOp(op string) (Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.syncStatus == nil {
-		if st, err := m.syncSvc.Status(m.ctx, config.Overrides{}, false); err == nil {
-			m.syncStatus = &st
-		}
+		m.pendingSyncOp = op
+		m.setFeedback("Consultando estado de sync...", false)
+		m.syncWidgets()
+		return m, m.syncStatusCmd(false, false)
 	}
 	if m.syncStatus == nil || !m.syncStatus.Configured {
 		m.startSyncInitForm()

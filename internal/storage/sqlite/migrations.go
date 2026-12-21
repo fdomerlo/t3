@@ -126,7 +126,7 @@ func InspectMigrations(ctx context.Context, dbPath string) (MigrationStatus, err
 	roURI := (&url.URL{
 		Scheme:   "file",
 		Path:     filepath.ToSlash(absPath),
-		RawQuery: "mode=ro",
+		RawQuery: "mode=ro&_busy_timeout=5000",
 	}).String()
 
 	db, err := sql.Open("sqlite", roURI)
@@ -199,18 +199,20 @@ func runMigrationFiles(ctx context.Context, db *sql.DB, files []string, extra []
 	sources = append(sources, extra...)
 
 	for _, src := range sources {
-		var exists int
-		err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, src.name).Scan(&exists)
-		if err != nil {
-			return fmt.Errorf("check migration %s: %w", src.name, err)
-		}
-		if exists > 0 {
-			continue
-		}
-
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("begin migration %s transaction: %w", src.name, err)
+		}
+
+		var exists int
+		err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, src.name).Scan(&exists)
+		if err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("check migration %s: %w", src.name, err)
+		}
+		if exists > 0 {
+			_ = tx.Rollback()
+			continue
 		}
 
 		if err := applyMigration(ctx, tx, src.name, src.content); err != nil {

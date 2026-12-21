@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -16,6 +17,7 @@ import (
 	"github.com/fdomerlo/t3/internal/service"
 	"github.com/fdomerlo/t3/internal/storage/sqlite"
 	"github.com/fdomerlo/t3/internal/sync/git"
+	"github.com/fdomerlo/t3/internal/sync/rclone"
 	"github.com/fdomerlo/t3/internal/tui"
 	"github.com/fdomerlo/t3/internal/version"
 )
@@ -46,6 +48,20 @@ type appRuntime struct {
 	syncViewsPath    string
 	syncGitClient    *git.Client
 	caldavConfigPath string
+}
+
+type rcloneServiceAdapter struct{}
+
+func (rcloneServiceAdapter) Push(ctx context.Context, dbPath, remote string) (string, error) {
+	var buf strings.Builder
+	if err := rclone.PushWithOutput(ctx, dbPath, remote, &buf); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(buf.String()), nil
+}
+
+func (rcloneServiceAdapter) Pull(ctx context.Context, dbPath, remote string) (string, error) {
+	return rclone.Pull(ctx, dbPath, remote)
 }
 
 type caldavAgendaAdapter struct {
@@ -129,6 +145,14 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		migrationBackupPath = store.LastMigrationBackupPath()
 	}
 
+	taskSvc := service.NewTaskService(
+		store, store, store,
+		service.WithTaskClock(r.clock),
+		service.WithCycleRepository(store),
+		service.WithLabelRepository(store),
+		service.WithTaskChecklistRepository(store),
+		service.WithTaskLocation(r.location),
+	)
 	reportSvc := service.NewReportService(store, service.WithReportClock(r.clock), service.WithReportLocation(r.location))
 	reviewSvc := service.NewReviewService(
 		reportSvc,
@@ -137,6 +161,7 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		store,
 		service.WithReviewClock(r.clock),
 		service.WithReviewLocation(r.location),
+		service.WithReviewTaskService(taskSvc),
 	)
 	agendaOpts := []service.AgendaOption{
 		service.WithAgendaClock(r.clock),
@@ -175,12 +200,14 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		service.WithSyncSnapshotChecklists(store),
 		service.WithSyncSnapshotNotes(store),
 		service.WithSyncSnapshotGoals(store),
+		service.WithSyncSnapshotBudgets(store),
 		service.WithSyncSnapshotRelations(store),
 	)
 	syncOpts := []service.SyncOption{
 		service.WithSyncDBPath(dbPath),
 		service.WithSyncClock(r.clock),
 		service.WithSyncBackupFunc(makeSyncBackupFunc(store)),
+		service.WithSyncRcloneBackend(rcloneServiceAdapter{}),
 	}
 	if r.syncConfigPath != "" {
 		syncOpts = append(syncOpts, service.WithSyncConfigPath(r.syncConfigPath))
@@ -193,17 +220,10 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 	}
 
 	svcs := runtimeServices{
-		task: service.NewTaskService(
-			store, store, store,
-			service.WithTaskClock(r.clock),
-			service.WithCycleRepository(store),
-			service.WithLabelRepository(store),
-			service.WithTaskChecklistRepository(store),
-			service.WithTaskLocation(r.location),
-		),
+		task:                taskSvc,
 		timer:               service.NewTimerService(store, store, service.WithTimerClock(r.clock)),
 		project:             service.NewProjectService(store, service.WithProjectClock(r.clock)),
-		cycle:               service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
+		cycle:               service.NewCycleService(store, store, service.WithCycleClock(r.clock), service.WithCycleLocation(r.location)),
 		report:              reportSvc,
 		review:              reviewSvc,
 		agenda:              agendaSvc,
@@ -326,11 +346,12 @@ func NewRootCmd(opts Options) *cobra.Command {
 				SnapshotFunc: svcs.snapshotFn,
 				DoctorRunner: func(diagCtx context.Context) doctor.Report {
 					return doctor.Run(diagCtx, doctor.Options{
-						DBFlag:         rt.dbFlag,
-						DBPath:         resolvedDBPath,
-						SyncConfigPath: rt.syncConfigPath,
-						Version:        verInfo.Version,
-						Commit:         verInfo.Commit,
+						DBFlag:           rt.dbFlag,
+						DBPath:           resolvedDBPath,
+						SyncConfigPath:   rt.syncConfigPath,
+						CalDAVConfigPath: rt.caldavConfigPath,
+						Version:          verInfo.Version,
+						Commit:           verInfo.Commit,
 					})
 				},
 				DataVersion:      svcs.dataVersion,

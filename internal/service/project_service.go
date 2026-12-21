@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/fdomerlo/t3/internal/domain"
@@ -81,7 +82,14 @@ func (s *ProjectService) Delete(ctx context.Context, keyOrID string) error {
 }
 
 func (s *ProjectService) resolveProjectRef(ctx context.Context, ref string) (domain.Project, error) {
-	key := domain.NormalizeProjectKey(ref)
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == "" {
+		return domain.Project{}, fmt.Errorf("%w: project key is required", domain.ErrInvalidInput)
+	}
+	if id, err := strconv.ParseInt(trimmed, 10, 64); err == nil && id > 0 {
+		return s.projects.GetProjectByID(ctx, id)
+	}
+	key := domain.NormalizeProjectKey(trimmed)
 	if key == "" {
 		return domain.Project{}, fmt.Errorf("%w: project key is required", domain.ErrInvalidInput)
 	}

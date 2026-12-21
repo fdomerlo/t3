@@ -272,13 +272,14 @@ func TestTUISnapshotCreateModalAndErrors(t *testing.T) {
 	m = next.(Model)
 	m = runModelCmd(t, m, m.Init())
 
-	// 1. Existing file without overwrite -> validation error keeps modal open.
+	// 1. Existing file without overwrite -> async validation error keeps modal open without invoking snapshotFn.
 	m.startSnapshotCreateForm()
 	m.snapshotPathInput.SetValue(existing)
 	var cmd tea.Cmd
 	m, cmd = sendKey(t, m, tea.KeyEnter)
-	if cmd != nil {
-		t.Fatalf("expected no snapshot command when file exists without overwrite")
+	m = runModelCmd(t, m, cmd)
+	if gotPath != "" {
+		t.Fatalf("expected snapshotFn not called when file exists without overwrite, got %q", gotPath)
 	}
 	if m.mode != modeSnapshotCreate || !m.feedbackIsErr || !strings.Contains(m.feedback, "ya existe") {
 		t.Fatalf("expected overwrite validation error, mode=%v err=%v msg=%q", m.mode, m.feedbackIsErr, m.feedback)
@@ -398,5 +399,87 @@ func TestTUIAgendaRendersCalDAVEventsAndError(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected %q in agenda view:\n%s", want, view)
 		}
+	}
+}
+
+func TestTUIAuditCriticalFixes(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+
+	// Seed an active cycle, 1 task in cycle, and 1 backlog task without cycle.
+	cyc, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{Name: "Sprint X", Active: true})
+	if err != nil {
+		t.Fatalf("create cycle: %v", err)
+	}
+	tCycle, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "In cycle", Priority: domain.PriorityHigh, CycleID: &cyc.ID})
+	if err != nil {
+		t.Fatalf("create cycle task: %v", err)
+	}
+	tBacklog, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Backlog no cycle", Status: domain.StatusBacklog})
+	if err != nil {
+		t.Fatalf("create backlog task: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	// 1. q closes Doctor modal without quitting app.
+	m.mode = modeDoctor
+	m.syncDoctorViewport()
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'q')
+	if m.mode != modeNormal || cmd != nil {
+		t.Fatalf("expected 'q' in modeDoctor to return modeNormal with nil cmd, mode=%v cmd=%v", m.mode, cmd)
+	}
+
+	// 2. countByFilter(FilterBacklog) counts unassigned backlog tasks while on FilterActive with active cycle ON,
+	//    and respects matrixFilter.
+	m.filterMode = FilterActive
+	m.filterActiveCycle = true
+	m.matrixFilter = MatrixAll
+	if got := m.countByFilter(FilterBacklog); got != 1 {
+		t.Fatalf("expected countByFilter(FilterBacklog)=1 from FilterActive, got %d", got)
+	}
+	m.matrixFilter = MatrixQ2 // tCycle is high priority & no due date => Q2; tBacklog is none => Q4.
+	if got := m.countByFilter(FilterBacklog); got != 0 {
+		t.Fatalf("expected countByFilter(FilterBacklog)=0 under MatrixQ2, got %d", got)
+	}
+	if got := m.countByFilter(FilterActive); got != 1 {
+		t.Fatalf("expected countByFilter(FilterActive)=1 under MatrixQ2, got %d", got)
+	}
+	m.matrixFilter = MatrixAll
+
+	// 3. visibleTaskRows reserves vertical space for Budget, Doctor, SnapshotCreate, and Relation modals.
+	baseRows := m.visibleTaskRows()
+	for _, mode := range []InputMode{modeBudget, modeDoctor, modeSnapshotCreate, modeRelation} {
+		m.mode = mode
+		if got := m.visibleTaskRows(); got >= baseRows {
+			t.Fatalf("expected visibleTaskRows for mode %v (%d) < base (%d)", mode, got, baseRows)
+		}
+	}
+	m.mode = modeNormal
+
+	// 4. updateBatchProjectMode with out-of-range batchProjectIdx does not panic.
+	m.mode = modeBatchProject
+	m.batchProjectIdx = 999
+	m.moveProjectRefs = []string{tCycle.Code}
+	m, _ = sendKey(t, m, tea.KeyEnter)
+	if m.mode != modeNormal {
+		t.Fatalf("expected modeNormal after safe clamped Enter, got %v", m.mode)
+	}
+
+	// 5. relations.go prefers DetailTask over SelectedTask and clears detailRelations on close.
+	m.detailOpen = true
+	m.detailTaskID = tBacklog.ID
+	m.detailRelations = []service.TaskRelationItem{{OtherCode: tCycle.Code}}
+	if subj, ok := m.relationSubjectTask(); !ok || subj.ID != tBacklog.ID {
+		t.Fatalf("expected relationSubjectTask to return DetailTask %d, got %+v ok=%v", tBacklog.ID, subj, ok)
+	}
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.detailOpen || m.detailRelations != nil {
+		t.Fatalf("expected detail closed and detailRelations cleared on Esc, open=%v rels=%+v", m.detailOpen, m.detailRelations)
 	}
 }

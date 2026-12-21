@@ -10,6 +10,15 @@ import (
 	"github.com/fdomerlo/t3/internal/service"
 )
 
+type savedViewsLoadedMsg struct {
+	views []SavedView
+	err   error
+}
+
+type savedViewsSavedMsg struct {
+	err error
+}
+
 // PaletteItem is a single entry of the Ctrl+K command palette.
 type PaletteItem struct {
 	Title    string
@@ -195,6 +204,9 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.closePalette()
 		m.syncWidgets()
 		return m, nil
+	}
+	if m.paletteCursor < 0 || m.paletteCursor >= len(m.paletteItems) {
+		m.paletteCursor = 0
 	}
 	item := m.paletteItems[m.paletteCursor]
 	m.closePalette()
@@ -496,7 +508,7 @@ func (m *Model) applySavedView(name string) {
 }
 
 // saveCurrentView persists the current filters under the given name.
-func (m *Model) saveCurrentView(name string) error {
+func (m *Model) saveCurrentView(name string) tea.Cmd {
 	name = strings.TrimSpace(name)
 	view := m.currentSavedView(name)
 	replaced := false
@@ -511,8 +523,15 @@ func (m *Model) saveCurrentView(name string) error {
 		m.savedViews = append(m.savedViews, view)
 	}
 	if m.viewStore != nil {
-		if err := m.viewStore.Save(m.savedViews); err != nil {
-			return err
+		viewsCopy := append([]SavedView(nil), m.savedViews...)
+		store := m.viewStore
+		if replaced {
+			m.setFeedback("Vista actualizada: "+name, false)
+		} else {
+			m.setFeedback("Vista guardada: "+name, false)
+		}
+		return func() tea.Msg {
+			return savedViewsSavedMsg{err: store.Save(viewsCopy)}
 		}
 	}
 	if replaced {
@@ -559,14 +578,11 @@ func (m Model) updateSaveViewMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.setFeedback("El nombre de la vista es obligatorio", true)
 			return m, nil
 		}
-		if err := m.saveCurrentView(name); err != nil {
-			m.setFeedback(err.Error(), true)
-			return m, nil
-		}
+		saveCmd := m.saveCurrentView(name)
 		m.mode = modeNormal
 		m.saveViewInput.Blur()
 		m.syncWidgets()
-		return m, nil
+		return m, saveCmd
 	}
 
 	var cmd tea.Cmd

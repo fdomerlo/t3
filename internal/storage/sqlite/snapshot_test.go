@@ -248,3 +248,103 @@ func TestRestoreSnapshotCreatesBackupCleansWALAndReplacesAtomically(t *testing.T
 	}
 	_ = bakStore.Close()
 }
+
+func TestCreateSnapshotAtomicPermissionsAndOverwritePreserve(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "live.db")
+
+	store, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open live store: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	snapPath := filepath.Join(dir, "snap.db")
+	if err := store.CreateSnapshot(ctx, snapPath); err != nil {
+		t.Fatalf("create initial snapshot: %v", err)
+	}
+	info, err := os.Stat(snapPath)
+	if err != nil {
+		t.Fatalf("stat snapshot: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("expected snapshot permissions 0600, got %o", perm)
+	}
+
+	// Overwrite with canceled context must fail and preserve the existing snapshot.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := store.CreateSnapshotWithOptions(canceledCtx, snapPath, sqlite.SnapshotOptions{Overwrite: true}); err == nil {
+		t.Fatal("expected error when overwriting snapshot with canceled context")
+	}
+	if err := sqlite.VerifyDatabaseIntegrity(ctx, snapPath); err != nil {
+		t.Fatalf("existing snapshot should remain intact after failed overwrite: %v", err)
+	}
+}
+
+func TestRestoreSnapshotBackupPreservesWALAndCorruptFallback(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	// Create clean source snapshot.
+	srcPath := filepath.Join(dir, "src.db")
+	srcStore, err := sqlite.Open(ctx, srcPath)
+	if err != nil {
+		t.Fatalf("open src: %v", err)
+	}
+	snapPath := filepath.Join(dir, "src_snap.db")
+	if err := srcStore.CreateSnapshot(ctx, snapPath); err != nil {
+		t.Fatalf("create src snap: %v", err)
+	}
+	_ = srcStore.Close()
+
+	// Create target DB in WAL mode and keep a committed row in WAL while open.
+	targetPath := filepath.Join(dir, "target.db")
+	tgtStore, err := sqlite.Open(ctx, targetPath)
+	if err != nil {
+		t.Fatalf("open target: %v", err)
+	}
+	inbox, err := tgtStore.GetProjectByKey(ctx, "INBOX")
+	if err != nil {
+		t.Fatalf("get INBOX: %v", err)
+	}
+	if _, err := tgtStore.CreateTask(ctx, domain.Task{
+		ProjectID: inbox.ID,
+		Title:     "Committed in WAL",
+		Status:    domain.StatusTodo,
+	}); err != nil {
+		t.Fatalf("create WAL task: %v", err)
+	}
+	// RestoreSnapshot must capture WAL commits into backup before cleaning sidecars.
+	backupPath, err := sqlite.RestoreSnapshot(ctx, snapPath, targetPath)
+	_ = tgtStore.Close()
+	if err != nil {
+		t.Fatalf("RestoreSnapshot with active WAL: %v", err)
+	}
+	bakStore, err := sqlite.Open(ctx, backupPath)
+	if err != nil {
+		t.Fatalf("open backup: %v", err)
+	}
+	got, err := bakStore.GetTaskByCode(ctx, "INBOX-1")
+	_ = bakStore.Close()
+	if err != nil || got.Title != "Committed in WAL" {
+		t.Fatalf("expected WAL commit preserved in backup, got %+v err=%v", got, err)
+	}
+
+	// Corrupt target fallback still restores cleanly.
+	corruptTarget := filepath.Join(dir, "corrupt.db")
+	if err := os.WriteFile(corruptTarget, []byte("not sqlite"), 0o600); err != nil {
+		t.Fatalf("write corrupt target: %v", err)
+	}
+	corruptBak, err := sqlite.RestoreSnapshot(ctx, snapPath, corruptTarget)
+	if err != nil {
+		t.Fatalf("RestoreSnapshot over corrupt target: %v", err)
+	}
+	if corruptBak == "" {
+		t.Fatal("expected fallback backup path for corrupt target")
+	}
+	if err := sqlite.VerifyDatabaseIntegrity(ctx, corruptTarget); err != nil {
+		t.Fatalf("restored target integrity failed: %v", err)
+	}
+}

@@ -56,6 +56,9 @@ func (s *TimerService) StartTimer(ctx context.Context, taskRef string, note stri
 	if err != nil {
 		return domain.StartTimerOutcome{}, err
 	}
+	if task.Status == domain.StatusDone || task.Status == domain.StatusCanceled {
+		return domain.StartTimerOutcome{}, fmt.Errorf("%w: cannot start timer on %s task %s", domain.ErrInvalidInput, task.Status, task.Code)
+	}
 	return s.timers.StartTimer(ctx, task.ID, strings.TrimSpace(note), s.now().UTC())
 }
 
@@ -202,14 +205,25 @@ func (s *TimerService) DeleteTimeEntry(ctx context.Context, entryID int64) error
 }
 
 // ResumeLast starts a new timer on the task of the most recent time entry.
+// If that task already has an active timer running, it returns the active timer without splitting it.
 func (s *TimerService) ResumeLast(ctx context.Context) (domain.StartTimerOutcome, error) {
 	entry, err := s.timers.GetLatestTimeEntry(ctx)
 	if err != nil {
 		return domain.StartTimerOutcome{}, err
 	}
+	if entry.EndedAt == nil {
+		task, err := s.tasks.GetTaskByID(ctx, entry.TaskID)
+		if err != nil {
+			return domain.StartTimerOutcome{}, err
+		}
+		return domain.StartTimerOutcome{Entry: entry, Task: task}, nil
+	}
 	task, err := s.tasks.GetTaskByID(ctx, entry.TaskID)
 	if err != nil {
 		return domain.StartTimerOutcome{}, err
+	}
+	if task.Status == domain.StatusDone || task.Status == domain.StatusCanceled {
+		return domain.StartTimerOutcome{}, fmt.Errorf("%w: cannot resume timer on %s task %s", domain.ErrInvalidInput, task.Status, task.Code)
 	}
 	return s.timers.StartTimer(ctx, task.ID, "", s.now().UTC())
 }
@@ -219,5 +233,9 @@ func (s *TimerService) TrimActiveTimer(ctx context.Context, endAt time.Time) (do
 	if endAt.IsZero() {
 		return domain.ActiveTimer{}, fmt.Errorf("%w: trim timestamp is required", domain.ErrInvalidInput)
 	}
-	return s.timers.TrimActiveTimer(ctx, endAt.UTC())
+	endUTC := endAt.UTC()
+	if endUTC.After(s.now().UTC()) {
+		return domain.ActiveTimer{}, fmt.Errorf("%w: trim timestamp cannot be in the future", domain.ErrInvalidInput)
+	}
+	return s.timers.TrimActiveTimer(ctx, endUTC)
 }

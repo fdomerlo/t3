@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/fdomerlo/t3/internal/domain"
@@ -83,32 +84,23 @@ func PushWithOutput(ctx context.Context, dbPath string, remote string, out io.Wr
 		return fmt.Errorf("%w: database path %q is a directory", domain.ErrInvalidInput, dbPath)
 	}
 
-	store, err := sqlite.Open(ctx, dbPath)
+	tmpDir, err := os.MkdirTemp("", "t3-snapshot-*")
 	if err != nil {
-		return fmt.Errorf("open local database for snapshot: %w", err)
+		return fmt.Errorf("create temp snapshot directory: %w", err)
 	}
-	defer func() { _ = store.Close() }()
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	tempSnapshot := filepath.Join(tmpDir, "snapshot.db")
 
-	tmpFile, err := os.CreateTemp("", "t3-snapshot-*.db")
-	if err != nil {
-		return fmt.Errorf("create temp snapshot path: %w", err)
-	}
-	tempSnapshot := tmpFile.Name()
-	_ = tmpFile.Close()
-	_ = os.Remove(tempSnapshot)
-	defer func() { _ = os.Remove(tempSnapshot) }()
-
-	if err := store.CreateSnapshot(ctx, tempSnapshot); err != nil {
+	if err := sqlite.SnapshotFile(ctx, dbPath, tempSnapshot); err != nil {
 		return fmt.Errorf("create temporary snapshot: %w", err)
 	}
-	_ = store.Close()
 
 	snapInfo, err := os.Stat(tempSnapshot)
 	if err != nil {
 		return fmt.Errorf("stat temporary snapshot: %w", err)
 	}
 
-	if err := runRclone(ctx, rcloneBin, "copyto", tempSnapshot, resolvedRemote); err != nil {
+	if err := runRclone(ctx, rcloneBin, "copyto", "--", tempSnapshot, resolvedRemote); err != nil {
 		return err
 	}
 
@@ -138,15 +130,14 @@ func Pull(ctx context.Context, dbPath string, remote string) (string, error) {
 		return "", err
 	}
 
-	tmpFile, err := os.CreateTemp("", "t3-pull-*.db")
+	tmpDir, err := os.MkdirTemp("", "t3-pull-*")
 	if err != nil {
-		return "", fmt.Errorf("create temp download path: %w", err)
+		return "", fmt.Errorf("create temp download directory: %w", err)
 	}
-	tempPath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() { _ = os.Remove(tempPath) }()
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	tempPath := filepath.Join(tmpDir, "pull.db")
 
-	if err := runRclone(ctx, rcloneBin, "copyto", resolvedRemote, tempPath); err != nil {
+	if err := runRclone(ctx, rcloneBin, "copyto", "--", resolvedRemote, tempPath); err != nil {
 		return "", err
 	}
 

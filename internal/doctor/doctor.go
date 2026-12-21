@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/fdomerlo/t3/internal/calendar"
 	"github.com/fdomerlo/t3/internal/storage/sqlite"
 	"github.com/fdomerlo/t3/internal/sync/config"
 )
@@ -40,11 +41,12 @@ type Report struct {
 }
 
 type Options struct {
-	DBFlag         string
-	DBPath         string
-	SyncConfigPath string
-	Version        string
-	Commit         string
+	DBFlag           string
+	DBPath           string
+	SyncConfigPath   string
+	CalDAVConfigPath string
+	Version          string
+	Commit           string
 }
 
 // Run executes read-only health diagnostics for database path, permissions,
@@ -136,6 +138,7 @@ func Run(ctx context.Context, opts Options) Report {
 	}
 
 	checks = append(checks, checkSyncConfig(opts.SyncConfigPath))
+	checks = append(checks, checkCalDAVConfig(opts.CalDAVConfigPath))
 	checks = append(checks, checkOptionalBinary("tool_git", "git", "needed for Git multi-device sync"))
 	checks = append(checks, checkOptionalBinary("tool_rclone", "rclone", "optional legacy rclone snapshot sync"))
 	checks = append(checks, checkNotifierBinary())
@@ -258,6 +261,55 @@ func checkOptionalBinary(checkName, bin, purpose string) Check {
 	}
 }
 
+func checkCalDAVConfig(cfgPath string) Check {
+	path := strings.TrimSpace(cfgPath)
+	if path == "" {
+		p, err := calendar.DefaultConfigPath()
+		if err != nil {
+			return Check{
+				Name:    "caldav_config",
+				Status:  StatusWarn,
+				Message: "could not resolve default caldav config path",
+				Detail:  err.Error(),
+			}
+		}
+		path = p
+	}
+	cfg, err := calendar.LoadConfig(path)
+	if errors.Is(err, calendar.ErrNotConfigured) {
+		return Check{
+			Name:    "caldav_config",
+			Status:  StatusOK,
+			Message: "not configured (optional read-only agenda calendar)",
+			Detail:  path,
+		}
+	}
+	if err != nil {
+		return Check{
+			Name:    "caldav_config",
+			Status:  StatusFail,
+			Message: "invalid caldav config",
+			Detail:  RedactSecrets(err.Error()),
+		}
+	}
+	if runtime.GOOS != "windows" && strings.TrimSpace(cfg.Password) != "" {
+		if info, statErr := os.Stat(path); statErr == nil && info.Mode().Perm()&0o077 != 0 {
+			return Check{
+				Name:    "caldav_config",
+				Status:  StatusWarn,
+				Message: fmt.Sprintf("caldav config has plaintext password with permissive mode %04o (recommend 0600 or T3_CALDAV_PASSWORD)", info.Mode().Perm()),
+				Detail:  cfg.RedactedURL(),
+			}
+		}
+	}
+	return Check{
+		Name:    "caldav_config",
+		Status:  StatusOK,
+		Message: "configured",
+		Detail:  cfg.RedactedURL(),
+	}
+}
+
 func checkNotifierBinary() Check {
 	switch runtime.GOOS {
 	case "darwin":
@@ -279,22 +331,26 @@ func RedactURLCredentials(raw string) string {
 
 func RedactSecrets(s string) string {
 	out := s
+	offset := 0
 	for {
-		schemeIdx := strings.Index(out, "://")
-		if schemeIdx < 0 {
+		rel := strings.Index(out[offset:], "://")
+		if rel < 0 {
 			break
 		}
-		rest := out[schemeIdx+3:]
-		atIdx := strings.Index(rest, "@")
-		slashIdx := strings.IndexAny(rest, "/?# ")
-		if atIdx < 0 || (slashIdx >= 0 && slashIdx < atIdx) {
-			break
+		schemeEnd := offset + rel + 3
+		rest := out[schemeEnd:]
+		authEnd := strings.IndexAny(rest, "/?# \t\r\n\"'<>")
+		if authEnd < 0 {
+			authEnd = len(rest)
 		}
-		userInfo := rest[:atIdx]
-		if userInfo == "***" {
-			break
+		authority := rest[:authEnd]
+		atIdx := strings.LastIndex(authority, "@")
+		if atIdx < 0 {
+			offset = schemeEnd + authEnd
+			continue
 		}
-		out = out[:schemeIdx+3] + "***" + rest[atIdx:]
+		out = out[:schemeEnd] + "***" + rest[atIdx:]
+		offset = schemeEnd + len("***") + (authEnd - atIdx)
 	}
 	return out
 }

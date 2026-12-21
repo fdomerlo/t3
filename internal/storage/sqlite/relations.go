@@ -69,22 +69,47 @@ func (s *Store) DeleteRelation(ctx context.Context, sourceTaskID, targetTaskID i
 	if kind == domain.RelationRelated && sourceTaskID > targetTaskID {
 		sourceTaskID, targetTaskID = targetTaskID, sourceTaskID
 	}
-	res, err := s.db.ExecContext(
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete relation tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var syncID string
+	err = tx.QueryRowContext(
+		ctx,
+		`SELECT sync_id FROM task_relations WHERE source_task_id = ? AND target_task_id = ? AND kind = ?`,
+		sourceTaskID,
+		targetTaskID,
+		string(kind),
+	).Scan(&syncID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ErrRelationNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lookup relation for delete: %w", err)
+	}
+
+	if _, err := tx.ExecContext(
 		ctx,
 		`DELETE FROM task_relations WHERE source_task_id = ? AND target_task_id = ? AND kind = ?`,
 		sourceTaskID,
 		targetTaskID,
 		string(kind),
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("delete task relation: %w", err)
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("delete task relation rows affected: %w", err)
+	if strings.TrimSpace(syncID) != "" {
+		if err := recordTombstoneTx(ctx, tx, domain.Tombstone{
+			EntityType: domain.SyncEntityRelation,
+			SyncID:     syncID,
+			DeletedAt:  time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
 	}
-	if affected == 0 {
-		return domain.ErrRelationNotFound
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete task relation: %w", err)
 	}
 	return nil
 }

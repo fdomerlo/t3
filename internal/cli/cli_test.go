@@ -455,8 +455,10 @@ func TestCLISnapshotAndSyncWorkflow(t *testing.T) {
 	script := `#!/usr/bin/env bash
 set -euo pipefail
 cmd="${1:-}"
-src="${2:-}"
-dst="${3:-}"
+shift || true
+if [[ "${1:-}" == "--" ]]; then shift; fi
+src="${1:-}"
+dst="${2:-}"
 STORE_DIR="` + remoteDir + `"
 if [[ "$src" == *:* ]]; then
   cp "$STORE_DIR/${src//:/__}" "$dst"

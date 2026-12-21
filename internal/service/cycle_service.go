@@ -14,6 +14,7 @@ type CycleService struct {
 	cycles domain.CycleRepository
 	tasks  domain.TaskRepository
 	now    Clock
+	loc    *time.Location
 }
 
 type CycleOption func(*CycleService)
@@ -26,11 +27,20 @@ func WithCycleClock(clock Clock) CycleOption {
 	}
 }
 
+func WithCycleLocation(loc *time.Location) CycleOption {
+	return func(s *CycleService) {
+		if loc != nil {
+			s.loc = loc
+		}
+	}
+}
+
 func NewCycleService(cycles domain.CycleRepository, tasks domain.TaskRepository, opts ...CycleOption) *CycleService {
 	svc := &CycleService{
 		cycles: cycles,
 		tasks:  tasks,
 		now:    defaultClock,
+		loc:    time.Local,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -48,7 +58,11 @@ type CreateCycleInput struct {
 }
 
 func (s *CycleService) Create(ctx context.Context, input CreateCycleInput) (domain.Cycle, error) {
-	now := s.now().UTC()
+	loc := s.loc
+	if loc == nil {
+		loc = time.Local
+	}
+	now := s.now().In(loc)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 
 	start := input.StartDate
@@ -119,6 +133,15 @@ func (s *CycleService) Close(ctx context.Context, cycleID int64, nextCycleID *in
 }
 
 func (s *CycleService) AssignTask(ctx context.Context, taskRef string, cycleID *int64) (domain.Task, error) {
+	if cycleID != nil {
+		c, err := s.cycles.GetCycleByID(ctx, *cycleID)
+		if err != nil {
+			return domain.Task{}, err
+		}
+		if c.Status == domain.CycleStatusClosed {
+			return domain.Task{}, fmt.Errorf("%w: cannot assign task to closed cycle %q", domain.ErrInvalidInput, c.Name)
+		}
+	}
 	task, err := resolveTaskRef(ctx, s.tasks, taskRef)
 	if err != nil {
 		return domain.Task{}, err

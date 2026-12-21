@@ -19,7 +19,7 @@ import (
 
 const (
 	SyncSnapshotFormat        = "t3-git-sync"
-	SyncSnapshotSchemaVersion = 2
+	SyncSnapshotSchemaVersion = 3
 
 	syncSnapshotFormat        = SyncSnapshotFormat
 	syncSnapshotSchemaVersion = SyncSnapshotSchemaVersion
@@ -55,6 +55,10 @@ type SyncApplySummary struct {
 	TimeEntriesCreated   int      `json:"time_entries_created"`
 	TimeEntriesUpdated   int      `json:"time_entries_updated"`
 	TimeEntriesDeleted   int      `json:"time_entries_deleted"`
+	BudgetsUpserted      int      `json:"budgets_upserted,omitempty"`
+	BudgetsDeleted       int      `json:"budgets_deleted,omitempty"`
+	RelationsAdded       int      `json:"relations_added,omitempty"`
+	RelationsDeleted     int      `json:"relations_deleted,omitempty"`
 	FocusSettingsUpdated bool     `json:"focus_settings_updated,omitempty"`
 	ViewsMerged          int      `json:"views_merged"`
 	Warnings             []string `json:"warnings,omitempty"`
@@ -117,6 +121,14 @@ func ValidateSyncSnapshotMeta(dir string) (bool, error) {
 		)
 	}
 	return true, nil
+}
+
+type syncBudgetFile struct {
+	SyncID        string    `json:"sync_id"`
+	ProjectKey    string    `json:"project_key,omitempty"`
+	CycleSyncID   string    `json:"cycle_sync_id,omitempty"`
+	TargetMinutes int       `json:"target_minutes"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type syncRelationFile struct {
@@ -210,6 +222,7 @@ type SyncSnapshotStore struct {
 	checklists domain.ChecklistRepository
 	notes      domain.NoteRepository
 	goals      domain.FocusGoalRepository
+	budgets    domain.TimeBudgetRepository
 	relations  domain.TaskRelationRepository
 	sync       domain.SyncRepository
 	now        Clock
@@ -237,6 +250,14 @@ func WithSyncSnapshotGoals(repo domain.FocusGoalRepository) SyncSnapshotOption {
 	return func(s *SyncSnapshotStore) {
 		if repo != nil {
 			s.goals = repo
+		}
+	}
+}
+
+func WithSyncSnapshotBudgets(repo domain.TimeBudgetRepository) SyncSnapshotOption {
+	return func(s *SyncSnapshotStore) {
+		if repo != nil {
+			s.budgets = repo
 		}
 	}
 }
@@ -279,6 +300,11 @@ func NewSyncSnapshotStore(
 	if store.notes == nil {
 		if nr, ok := tasks.(domain.NoteRepository); ok {
 			store.notes = nr
+		}
+	}
+	if store.budgets == nil {
+		if br, ok := tasks.(domain.TimeBudgetRepository); ok {
+			store.budgets = br
 		}
 	}
 	if store.relations == nil {
@@ -610,6 +636,62 @@ func (s *SyncSnapshotStore) ExportToDir(ctx context.Context, opts ExportDirOptio
 		}
 	}
 
+	if s.budgets != nil {
+		budgets, err := s.budgets.ListBudgets(ctx)
+		if err != nil {
+			return nil, err
+		}
+		cycleSyncByID := make(map[int64]string, len(cycles))
+		for _, c := range cycles {
+			cycleSyncByID[c.ID] = c.SyncID
+		}
+		var outBudgets []syncBudgetFile
+		for _, b := range budgets {
+			var pKey, cSync string
+			if b.ProjectID != nil {
+				p, ok := projectByID[*b.ProjectID]
+				if !ok || p.Key == "" {
+					continue
+				}
+				pKey = p.Key
+			}
+			if b.CycleID != nil {
+				sid, ok := cycleSyncByID[*b.CycleID]
+				if !ok || sid == "" {
+					continue
+				}
+				cSync = sid
+			}
+			if pKey == "" && cSync == "" {
+				continue
+			}
+			outBudgets = append(outBudgets, syncBudgetFile{
+				SyncID:        b.SyncID,
+				ProjectKey:    pKey,
+				CycleSyncID:   cSync,
+				TargetMinutes: b.TargetMinutes,
+				UpdatedAt:     b.UpdatedAt.UTC(),
+			})
+		}
+		sort.Slice(outBudgets, func(i, j int) bool {
+			if outBudgets[i].ProjectKey != outBudgets[j].ProjectKey {
+				return outBudgets[i].ProjectKey < outBudgets[j].ProjectKey
+			}
+			if outBudgets[i].CycleSyncID != outBudgets[j].CycleSyncID {
+				return outBudgets[i].CycleSyncID < outBudgets[j].CycleSyncID
+			}
+			return outBudgets[i].SyncID < outBudgets[j].SyncID
+		})
+		budPath := filepath.Join(dir, "budgets.json")
+		if len(outBudgets) > 0 {
+			if err := writeJSONIfChanged(budPath, outBudgets); err != nil {
+				return nil, err
+			}
+		} else if err := os.Remove(budPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+
 	if s.relations != nil {
 		rels, err := s.relations.ListAllRelations(ctx)
 		if err != nil {
@@ -626,6 +708,9 @@ func (s *SyncSnapshotStore) ExportToDir(ctx context.Context, opts ExportDirOptio
 			if !okSrc || !okTgt || srcSID == "" || tgtSID == "" {
 				continue
 			}
+			if r.Kind == domain.RelationRelated && srcSID > tgtSID {
+				srcSID, tgtSID = tgtSID, srcSID
+			}
 			outRels = append(outRels, syncRelationFile{
 				SyncID:       r.SyncID,
 				SourceSyncID: srcSID,
@@ -635,6 +720,15 @@ func (s *SyncSnapshotStore) ExportToDir(ctx context.Context, opts ExportDirOptio
 			})
 		}
 		sort.Slice(outRels, func(i, j int) bool {
+			if outRels[i].SourceSyncID != outRels[j].SourceSyncID {
+				return outRels[i].SourceSyncID < outRels[j].SourceSyncID
+			}
+			if outRels[i].TargetSyncID != outRels[j].TargetSyncID {
+				return outRels[i].TargetSyncID < outRels[j].TargetSyncID
+			}
+			if outRels[i].Kind != outRels[j].Kind {
+				return outRels[i].Kind < outRels[j].Kind
+			}
 			return outRels[i].SyncID < outRels[j].SyncID
 		})
 		if len(outRels) > 0 {
@@ -945,7 +1039,124 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 		summary.CyclesUpserted++
 	}
 
+	// 4.5. Import budgets.json (LWW by updated_at) and apply budget tombstones.
+	if s.budgets != nil {
+		localBudgets, err := s.budgets.ListBudgets(ctx)
+		if err != nil {
+			return summary, err
+		}
+		allProjsNow, err := s.projects.ListProjects(ctx)
+		if err != nil {
+			return summary, err
+		}
+		projKeyByID := make(map[int64]string, len(allProjsNow))
+		projByKeyNow := make(map[string]domain.Project, len(allProjsNow))
+		for _, p := range allProjsNow {
+			projKeyByID[p.ID] = p.Key
+			projByKeyNow[p.Key] = p
+		}
+		cycleSyncByID := make(map[int64]string, len(cycleBySyncID))
+		for sid, c := range cycleBySyncID {
+			cycleSyncByID[c.ID] = sid
+		}
+		budgetScopeKey := func(pKey, cSync string) string { return pKey + "|" + cSync }
+		budgetByScope := make(map[string]domain.TimeBudget, len(localBudgets))
+		budgetBySyncID := make(map[string]domain.TimeBudget, len(localBudgets))
+		for _, b := range localBudgets {
+			var pKey, cSync string
+			if b.ProjectID != nil {
+				pKey = projKeyByID[*b.ProjectID]
+			}
+			if b.CycleID != nil {
+				cSync = cycleSyncByID[*b.CycleID]
+			}
+			budgetByScope[budgetScopeKey(pKey, cSync)] = b
+			if b.SyncID != "" {
+				budgetBySyncID[b.SyncID] = b
+			}
+		}
+
+		var remoteBudgets []syncBudgetFile
+		if err := readJSONFile(filepath.Join(dir, "budgets.json"), &remoteBudgets); err == nil {
+			for _, rb := range remoteBudgets {
+				syncID := strings.TrimSpace(rb.SyncID)
+				if syncID == "" || rb.TargetMinutes <= 0 {
+					continue
+				}
+				if ts, tombstoned := tombMap[tombKey{domain.SyncEntityBudget, syncID}]; tombstoned && !rb.UpdatedAt.UTC().After(ts.DeletedAt) {
+					continue
+				}
+				pKey := domain.NormalizeProjectKey(rb.ProjectKey)
+				cSync := strings.TrimSpace(rb.CycleSyncID)
+				var projID *int64
+				if pKey != "" {
+					p, ok := projByKeyNow[pKey]
+					if !ok {
+						continue
+					}
+					id := p.ID
+					projID = &id
+				}
+				var cycleID *int64
+				if cSync != "" {
+					c, ok := cycleBySyncID[cSync]
+					if !ok {
+						continue
+					}
+					id := c.ID
+					cycleID = &id
+				}
+				if projID == nil && cycleID == nil {
+					continue
+				}
+				sk := budgetScopeKey(pKey, cSync)
+				if local, exists := budgetByScope[sk]; exists && !rb.UpdatedAt.UTC().After(local.UpdatedAt.UTC()) {
+					continue
+				}
+				upserted, err := s.budgets.UpsertBudget(ctx, domain.TimeBudget{
+					SyncID:        syncID,
+					ProjectID:     projID,
+					CycleID:       cycleID,
+					TargetMinutes: rb.TargetMinutes,
+					UpdatedAt:     rb.UpdatedAt.UTC(),
+				})
+				if err != nil {
+					return summary, err
+				}
+				budgetByScope[sk] = upserted
+				budgetBySyncID[upserted.SyncID] = upserted
+				summary.BudgetsUpserted++
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return summary, err
+		}
+
+		for k, ts := range tombMap {
+			if k.entityType != domain.SyncEntityBudget {
+				continue
+			}
+			if local, exists := budgetBySyncID[k.syncID]; exists {
+				if local.UpdatedAt.UTC().After(ts.DeletedAt) {
+					continue
+				}
+				summary.BudgetsDeleted++
+			}
+			if err := s.sync.ApplyTombstone(ctx, ts); err != nil {
+				return summary, err
+			}
+		}
+	}
+
 	// 5. Import tasks (LWW by updated_at, tombstones, deterministic code collision resolution).
+	var activeTaskID int64
+	if s.timers != nil {
+		if active, err := s.timers.GetActiveTimer(ctx); err == nil {
+			activeTaskID = active.Task.ID
+		} else if !errors.Is(err, domain.ErrNoActiveTimer) {
+			return summary, err
+		}
+	}
+
 	taskFiles, err := listJSONFiles(filepath.Join(dir, "tasks"))
 	if err != nil {
 		return summary, err
@@ -961,6 +1172,27 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 			taskBySyncID[t.SyncID] = t
 		}
 		taskByCode[t.Code] = t
+	}
+
+	// Apply task tombstones before incomingTasks so a remote delete+code reuse does not trigger a false collision.
+	for k, ts := range tombMap {
+		if k.entityType != domain.SyncEntityTask {
+			continue
+		}
+		local, exists := taskBySyncID[k.syncID]
+		if !exists || local.UpdatedAt.After(ts.DeletedAt) {
+			continue
+		}
+		if activeTaskID != 0 && local.ID == activeTaskID {
+			summary.Warnings = append(summary.Warnings, fmt.Sprintf("skipped deleting task %s with active timer", local.Code))
+			continue
+		}
+		delete(taskBySyncID, k.syncID)
+		delete(taskByCode, local.Code)
+		summary.TasksDeleted++
+		if err := s.sync.ApplyTombstone(ctx, ts); err != nil {
+			return summary, err
+		}
 	}
 
 	nowUTC := s.now().UTC()
@@ -1003,11 +1235,15 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 		if ts, tombstoned := tombMap[tombKey{domain.SyncEntityTask, syncID}]; tombstoned {
 			if !updatedAt.After(ts.DeletedAt) {
 				if local, exists := taskBySyncID[syncID]; exists && !local.UpdatedAt.After(ts.DeletedAt) {
-					delete(taskBySyncID, syncID)
-					delete(taskByCode, local.Code)
-					summary.TasksDeleted++
-					if err := s.sync.ApplyTombstone(ctx, ts); err != nil {
-						return summary, err
+					if activeTaskID != 0 && local.ID == activeTaskID {
+						summary.Warnings = append(summary.Warnings, fmt.Sprintf("skipped deleting task %s with active timer", local.Code))
+					} else {
+						delete(taskBySyncID, syncID)
+						delete(taskByCode, local.Code)
+						summary.TasksDeleted++
+						if err := s.sync.ApplyTombstone(ctx, ts); err != nil {
+							return summary, err
+						}
 					}
 				} else if !exists {
 					if err := s.sync.ApplyTombstone(ctx, ts); err != nil {
@@ -1118,7 +1354,14 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 		}
 		needReload := false
 		if s.labels != nil {
-			if err := s.labels.SetTaskLabels(ctx, upserted.ID, incoming.Labels); err != nil {
+			type taskLabelReplacer interface {
+				ReplaceTaskLabels(ctx context.Context, taskID int64, names []string) error
+			}
+			if rep, ok := s.labels.(taskLabelReplacer); ok {
+				if err := rep.ReplaceTaskLabels(ctx, upserted.ID, incoming.Labels); err != nil {
+					return summary, err
+				}
+			} else if err := s.labels.SetTaskLabels(ctx, upserted.ID, incoming.Labels); err != nil {
 				return summary, err
 			}
 			needReload = true
@@ -1186,6 +1429,9 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 		}
 		if local, exists := taskBySyncID[k.syncID]; exists {
 			if !local.UpdatedAt.After(ts.DeletedAt) {
+				if activeTaskID != 0 && local.ID == activeTaskID {
+					continue
+				}
 				delete(taskBySyncID, k.syncID)
 				delete(taskByCode, local.Code)
 				summary.TasksDeleted++
@@ -1325,8 +1571,34 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 		}
 	}
 
-	// 6.55. Import relations.json (idempotent union; skip cycles).
+	// 6.55. Import relations.json (idempotent union; skip tombstoned & cycles) and apply relation tombstones.
 	if s.relations != nil {
+		existingRels, err := s.relations.ListAllRelations(ctx)
+		if err != nil {
+			return summary, err
+		}
+		relBySyncID := make(map[string]domain.TaskRelation, len(existingRels))
+		for _, r := range existingRels {
+			if r.SyncID != "" {
+				relBySyncID[r.SyncID] = r
+			}
+		}
+		for k, ts := range tombMap {
+			if k.entityType != domain.SyncEntityRelation {
+				continue
+			}
+			if local, exists := relBySyncID[k.syncID]; exists {
+				if local.CreatedAt.UTC().After(ts.DeletedAt) {
+					continue
+				}
+				delete(relBySyncID, k.syncID)
+				summary.RelationsDeleted++
+			}
+			if err := s.sync.ApplyTombstone(ctx, ts); err != nil {
+				return summary, err
+			}
+		}
+
 		relPath := filepath.Join(dir, "relations.json")
 		var remoteRels []syncRelationFile
 		if err := readJSONFile(relPath, &remoteRels); err == nil {
@@ -1340,11 +1612,14 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 					taskIDBySyncID[t.SyncID] = t.ID
 				}
 			}
-			existingRels, err := s.relations.ListAllRelations(ctx)
+			existingRels, err = s.relations.ListAllRelations(ctx)
 			if err != nil {
 				return summary, err
 			}
 			for _, rr := range remoteRels {
+				if ts, tombstoned := tombMap[tombKey{domain.SyncEntityRelation, strings.TrimSpace(rr.SyncID)}]; tombstoned && !rr.CreatedAt.UTC().After(ts.DeletedAt) {
+					continue
+				}
 				srcID, okSrc := taskIDBySyncID[rr.SourceSyncID]
 				tgtID, okTgt := taskIDBySyncID[rr.TargetSyncID]
 				if !okSrc || !okTgt || srcID == tgtID || !rr.Kind.Valid() {
@@ -1368,6 +1643,7 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 					return summary, err
 				}
 				existingRels = append(existingRels, added)
+				summary.RelationsAdded++
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return summary, err
@@ -1580,14 +1856,31 @@ func writeJSONAtomic(path string, v any) error {
 		return fmt.Errorf("encode %s: %w", path, err)
 	}
 	encoded = append(encoded, '\n')
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, encoded, 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", tmp, err)
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), ".t3-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp file for %s: %w", path, err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmpFile.Write(encoded); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("write %s: %w", tmpPath, err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", tmpPath, err)
+	}
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		return fmt.Errorf("chmod %s: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
+	cleanup = false
 	return nil
 }
 

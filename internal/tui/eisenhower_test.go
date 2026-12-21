@@ -128,4 +128,15 @@ func TestTUIEisenhowerViewFilterNavigationAndNarrowLayout(t *testing.T) {
 	if m.mode != modeNormal || !m.detailOpen || m.detailTaskID != q1Task.ID {
 		t.Fatalf("expected detail opened for Q1 task %d, mode=%v open=%v id=%d", q1Task.ID, m.mode, m.detailOpen, m.detailTaskID)
 	}
+
+	// Pressing 'q' in Eisenhower closes the matrix without quitting the app.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	m, _ = sendKey(t, m, tea.KeyRunes, 'E')
+	if m.mode != modeEisenhower {
+		t.Fatalf("expected modeEisenhower, got %v", m.mode)
+	}
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'q')
+	if m.mode != modeNormal || cmd != nil {
+		t.Fatalf("expected 'q' to close Eisenhower matrix without quitting, mode=%v cmd=%v", m.mode, cmd)
+	}
 }

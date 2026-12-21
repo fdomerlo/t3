@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -265,13 +266,26 @@ func (s *AgendaService) BuildAgenda(ctx context.Context, input AgendaInput) (Dai
 		calErr    string
 	)
 	if s.calendar != nil {
+		if err := ctx.Err(); err != nil {
+			return DailyAgenda{}, err
+		}
 		evs, err := s.calendar.ListCalendarEvents(ctx, fromUTC, toUTC)
 		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return DailyAgenda{}, err
+			}
 			calErr = err.Error()
 		} else {
+			targetStr := targetDate.Format(time.DateOnly)
 			calEvents = make([]CalendarEvent, 0, len(evs))
 			for _, ev := range evs {
 				if ev.AllDay {
+					startDay := ev.StartLocal.UTC().Format(time.DateOnly)
+					endDay := ev.EndLocal.UTC().Format(time.DateOnly)
+					// Skip all-day events belonging solely to adjacent UTC days in non-UTC timezones.
+					if targetStr < startDay || targetStr >= endDay {
+						continue
+					}
 					calEvents = append(calEvents, ev)
 					continue
 				}

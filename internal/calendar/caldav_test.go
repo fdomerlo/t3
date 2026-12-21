@@ -92,3 +92,71 @@ func TestClientEventsServerErrorAndConfig(t *testing.T) {
 		t.Fatalf("URL credentials leaked: %s", cfg.RedactedURL())
 	}
 }
+
+func TestClientEventsRedactsCredentialsOnRequestError(t *testing.T) {
+	// Start and immediately close a server to obtain an unreachable local port deterministically.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	addr := srv.Listener.Addr().String()
+	srv.Close()
+
+	secret := "s3cret_caldav_pw"
+	c := NewClient(Config{URL: "http://user:" + secret + "@" + addr + "/dav"}, nil)
+	_, err := c.Events(context.Background(), time.Now(), time.Now().Add(time.Hour))
+	if err == nil {
+		t.Fatalf("expected request error against closed port")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("caldav error leaked credentials: %v", err)
+	}
+}
+
+func TestParseICSVALARMQuotedParamsDurationAndExpand(t *testing.T) {
+	ics := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"BEGIN:VEVENT",
+		"UID:alarm-test",
+		`SUMMARY;ALTREP="https://example.com/a;b:c":Team Sync`,
+		"DTSTART:20261221T140000Z",
+		"DURATION:PT1H",
+		"BEGIN:VALARM",
+		"ACTION:DISPLAY",
+		"SUMMARY:Alarm override MUST be ignored",
+		"DURATION:PT15M",
+		"END:VALARM",
+		"END:VEVENT",
+		"END:VCALENDAR",
+	}, "\r\n")
+	evs, err := ParseICS(ics)
+	if err != nil {
+		t.Fatalf("ParseICS: %v", err)
+	}
+	if len(evs) != 1 || evs[0].Summary != "Team Sync" || evs[0].End.Sub(evs[0].Start) != time.Hour {
+		t.Fatalf("VALARM or quoted param corrupted event: %+v", evs)
+	}
+	for _, bad := range []string{"P", "PT", "PT15", "P1H", "P1M", "P1S", "PT1D"} {
+		if _, ok := parseICSDuration(bad); ok {
+			t.Fatalf("expected parseICSDuration(%q) to fail", bad)
+		}
+	}
+	if d, ok := parseICSDuration("PT1H30M"); !ok || d != 90*time.Minute {
+		t.Fatalf("expected 90m for PT1H30M, got %v ok=%v", d, ok)
+	}
+
+	var gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf := make([]byte, 4096)
+		n, _ := r.Body.Read(buf)
+		gotBody = string(buf[:n])
+		w.WriteHeader(http.StatusMultiStatus)
+		_, _ = fmt.Fprint(w, `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"/>`)
+	}))
+	defer srv.Close()
+	c := NewClient(Config{URL: srv.URL}, nil)
+	from := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	if _, err := c.Events(context.Background(), from, from.Add(24*time.Hour)); err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if !strings.Contains(gotBody, `<C:expand start="20261221T000000Z" end="20261222T000000Z"/>`) {
+		t.Fatalf("expected <C:expand> in REPORT body, got:\n%s", gotBody)
+	}
+}

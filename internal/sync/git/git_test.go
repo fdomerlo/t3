@@ -142,3 +142,53 @@ func TestClientInitCommitPullConflictAndPush(t *testing.T) {
 		t.Fatalf("expected merged content in A, got %q err=%v", string(gotA), err)
 	}
 }
+
+func TestHasRemoteBranchExactMatchAndInitOrClone(t *testing.T) {
+	heads := "abc123\trefs/heads/main-v2\ndef456\trefs/heads/maintenance\n"
+	if hasRemoteBranch(heads, "main") {
+		t.Fatalf("expected main not to match main-v2 or maintenance")
+	}
+	if !hasRemoteBranch(heads, "main-v2") {
+		t.Fatalf("expected exact match for main-v2")
+	}
+
+	// Verify InitOrClone succeeds when remote only has main-v2 and caller requests main.
+	ctx := context.Background()
+	remoteDir := filepath.Join(t.TempDir(), "remote-prefix.git")
+	cmd := exec.Command("git", "init", "--bare", "-b", "main-v2", remoteDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v\n%s", err, string(out))
+	}
+	client := isolatedClient(t)
+	seedDir := filepath.Join(t.TempDir(), "seed")
+	if _, err := client.InitOrClone(ctx, remoteDir, seedDir, "main-v2"); err != nil {
+		t.Fatalf("InitOrClone seed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(seedDir, "a.txt"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatalf("write a.txt: %v", err)
+	}
+	if _, _, err := client.CommitAll(ctx, seedDir, "seed"); err != nil {
+		t.Fatalf("CommitAll seed: %v", err)
+	}
+	if err := client.Push(ctx, seedDir, "main-v2"); err != nil {
+		t.Fatalf("Push seed: %v", err)
+	}
+
+	cloneDir := filepath.Join(t.TempDir(), "clone-main")
+	cloned, err := client.InitOrClone(ctx, remoteDir, cloneDir, "main")
+	if err != nil || !cloned {
+		t.Fatalf("expected InitOrClone(main) to fall back cleanly when only main-v2 exists, cloned=%v err=%v", cloned, err)
+	}
+}
+
+func TestVerifyRemoteRedactsCredentialsInError(t *testing.T) {
+	client := isolatedClient(t)
+	secret := "s3cret_git_tok"
+	err := client.VerifyRemote(context.Background(), "https://user:"+secret+"@127.0.0.1:1/org/repo.git")
+	if err == nil {
+		t.Fatalf("expected VerifyRemote error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("VerifyRemote leaked secret: %v", err)
+	}
+}

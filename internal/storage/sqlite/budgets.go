@@ -44,7 +44,8 @@ func (s *Store) UpsertBudget(ctx context.Context, budget domain.TimeBudget) (dom
 	if err := budget.Validate(); err != nil {
 		return domain.TimeBudget{}, err
 	}
-	budget.SyncID = strings.TrimSpace(budget.SyncID)
+	explicitSyncID := strings.TrimSpace(budget.SyncID)
+	budget.SyncID = explicitSyncID
 	if budget.SyncID == "" {
 		budget.SyncID = domain.NewSyncID()
 	}
@@ -93,14 +94,27 @@ func (s *Store) UpsertBudget(ctx context.Context, budget domain.TimeBudget) (dom
 	}
 
 	if existingID > 0 {
-		if _, err := tx.ExecContext(
-			ctx,
-			`UPDATE time_budgets SET target_minutes = ?, updated_at = ? WHERE id = ?`,
-			budget.TargetMinutes,
-			formatTime(updatedAt),
-			existingID,
-		); err != nil {
-			return domain.TimeBudget{}, fmt.Errorf("update budget: %w", err)
+		if explicitSyncID != "" {
+			if _, err := tx.ExecContext(
+				ctx,
+				`UPDATE time_budgets SET sync_id = ?, target_minutes = ?, updated_at = ? WHERE id = ?`,
+				explicitSyncID,
+				budget.TargetMinutes,
+				formatTime(updatedAt),
+				existingID,
+			); err != nil {
+				return domain.TimeBudget{}, fmt.Errorf("update budget: %w", err)
+			}
+		} else {
+			if _, err := tx.ExecContext(
+				ctx,
+				`UPDATE time_budgets SET target_minutes = ?, updated_at = ? WHERE id = ?`,
+				budget.TargetMinutes,
+				formatTime(updatedAt),
+				existingID,
+			); err != nil {
+				return domain.TimeBudget{}, fmt.Errorf("update budget: %w", err)
+			}
 		}
 		budget.ID = existingID
 	} else {
@@ -184,21 +198,45 @@ func (s *Store) DeleteBudgetByScope(ctx context.Context, projectID, cycleID *int
 	if err := validateBudgetScope(projectID, cycleID); err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete budget tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var syncID string
+	err = tx.QueryRowContext(
+		ctx,
+		`SELECT sync_id FROM time_budgets WHERE COALESCE(project_id, 0) = ? AND COALESCE(cycle_id, 0) = ?`,
+		idOrZero(projectID),
+		idOrZero(cycleID),
+	).Scan(&syncID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ErrBudgetNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lookup budget for delete: %w", err)
+	}
+
+	if _, err := tx.ExecContext(
 		ctx,
 		`DELETE FROM time_budgets WHERE COALESCE(project_id, 0) = ? AND COALESCE(cycle_id, 0) = ?`,
 		idOrZero(projectID),
 		idOrZero(cycleID),
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("delete budget: %w", err)
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read deleted budget rows: %w", err)
+	if strings.TrimSpace(syncID) != "" {
+		if err := recordTombstoneTx(ctx, tx, domain.Tombstone{
+			EntityType: domain.SyncEntityBudget,
+			SyncID:     syncID,
+			DeletedAt:  time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
 	}
-	if affected == 0 {
-		return domain.ErrBudgetNotFound
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete budget: %w", err)
 	}
 	return nil
 }

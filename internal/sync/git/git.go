@@ -134,7 +134,7 @@ func (c *Client) VerifyRemote(ctx context.Context, remoteURL string) error {
 	if remoteURL == "" {
 		return fmt.Errorf("%w: remote URL cannot be empty", ErrRemoteUnreachable)
 	}
-	if _, _, err := c.run(ctx, "", "ls-remote", "--heads", remoteURL); err != nil {
+	if _, _, err := c.run(ctx, "", "ls-remote", "--heads", "--", remoteURL); err != nil {
 		return fmt.Errorf("%w: %v", ErrRemoteUnreachable, err)
 	}
 	return nil
@@ -156,15 +156,15 @@ func (c *Client) InitOrClone(ctx context.Context, remoteURL, localDir, branch st
 		return false, fmt.Errorf("local sync directory cannot be empty")
 	}
 
-	headsOut, _, err := c.run(ctx, "", "ls-remote", "--heads", remoteURL)
+	headsOut, _, err := c.run(ctx, "", "ls-remote", "--heads", "--", remoteURL)
 	if err != nil {
 		return false, fmt.Errorf("%w: %v", ErrRemoteUnreachable, err)
 	}
 	hasRemoteHeads := strings.TrimSpace(headsOut) != ""
 
 	if IsRepo(localDir) {
-		if _, _, err := c.run(ctx, localDir, "remote", "set-url", "origin", remoteURL); err != nil {
-			if _, _, addErr := c.run(ctx, localDir, "remote", "add", "origin", remoteURL); addErr != nil {
+		if _, _, err := c.run(ctx, localDir, "remote", "set-url", "--", "origin", remoteURL); err != nil {
+			if _, _, addErr := c.run(ctx, localDir, "remote", "add", "--", "origin", remoteURL); addErr != nil {
 				return false, fmt.Errorf("configure git origin: %w", err)
 			}
 		}
@@ -192,13 +192,12 @@ func (c *Client) InitOrClone(ctx context.Context, remoteURL, localDir, branch st
 	}
 
 	if hasRemoteHeads {
-		targetRef := "refs/heads/" + branch
-		if strings.Contains(headsOut, targetRef) {
-			if _, _, err := c.run(ctx, "", "clone", "--branch", branch, "--single-branch", remoteURL, localDir); err != nil {
+		if hasRemoteBranch(headsOut, branch) {
+			if _, _, err := c.run(ctx, "", "clone", "--branch", branch, "--single-branch", "--", remoteURL, localDir); err != nil {
 				return false, fmt.Errorf("clone sync repository: %w", err)
 			}
 		} else {
-			if _, _, err := c.run(ctx, "", "clone", remoteURL, localDir); err != nil {
+			if _, _, err := c.run(ctx, "", "clone", "--", remoteURL, localDir); err != nil {
 				return false, fmt.Errorf("clone sync repository: %w", err)
 			}
 			if _, _, err := c.run(ctx, localDir, "checkout", "-B", branch); err != nil {
@@ -217,7 +216,7 @@ func (c *Client) InitOrClone(ctx context.Context, remoteURL, localDir, branch st
 	if _, _, err := c.run(ctx, localDir, "init", "-b", branch); err != nil {
 		return false, fmt.Errorf("init git repository: %w", err)
 	}
-	if _, _, err := c.run(ctx, localDir, "remote", "add", "origin", remoteURL); err != nil {
+	if _, _, err := c.run(ctx, localDir, "remote", "add", "--", "origin", remoteURL); err != nil {
 		return false, fmt.Errorf("add origin remote: %w", err)
 	}
 	if err := c.ensureIdentity(ctx, localDir); err != nil {
@@ -565,12 +564,49 @@ func (c *Client) runWithEnv(ctx context.Context, dir string, extraEnv []string, 
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		combined := strings.TrimSpace(stdout.String() + "\n" + stderr.String())
+		safeArgs := redactGitText(strings.Join(args, " "))
 		if combined != "" {
-			return stdout.String(), combined, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, combined)
+			return stdout.String(), redactGitText(combined), fmt.Errorf("git %s: %w: %s", safeArgs, err, redactGitText(combined))
 		}
-		return stdout.String(), combined, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		return stdout.String(), combined, fmt.Errorf("git %s: %w", safeArgs, err)
 	}
 	return stdout.String(), strings.TrimSpace(stdout.String() + "\n" + stderr.String()), nil
+}
+
+func hasRemoteBranch(headsOut, branch string) bool {
+	want := "\trefs/heads/" + strings.TrimSpace(branch)
+	for _, line := range strings.Split(headsOut, "\n") {
+		if strings.HasSuffix(strings.TrimSpace(line), want) {
+			return true
+		}
+	}
+	return false
+}
+
+func redactGitText(s string) string {
+	out := s
+	offset := 0
+	for {
+		rel := strings.Index(out[offset:], "://")
+		if rel < 0 {
+			break
+		}
+		schemeEnd := offset + rel + 3
+		rest := out[schemeEnd:]
+		authEnd := strings.IndexAny(rest, "/?# \t\r\n\"'<>")
+		if authEnd < 0 {
+			authEnd = len(rest)
+		}
+		authority := rest[:authEnd]
+		atIdx := strings.LastIndex(authority, "@")
+		if atIdx < 0 {
+			offset = schemeEnd + authEnd
+			continue
+		}
+		out = out[:schemeEnd] + "***" + rest[atIdx:]
+		offset = schemeEnd + len("***") + (authEnd - atIdx)
+	}
+	return out
 }
 
 func (c *Client) subprocessEnv(extra []string) []string {

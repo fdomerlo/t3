@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -28,8 +30,14 @@ func (e *invalidToolArgsError) Error() string {
 }
 
 func decodeToolArgs(raw json.RawMessage, dst any) error {
-	if err := json.Unmarshal(raw, dst); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
 		return &invalidToolArgsError{msg: fmt.Sprintf("invalid tool arguments: %v", err)}
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return &invalidToolArgsError{msg: "invalid tool arguments: unexpected trailing data"}
 	}
 	return nil
 }
@@ -1465,9 +1473,10 @@ func (s *Server) handleAgenda(ctx context.Context, rawArgs json.RawMessage) (any
 			if err != nil {
 				return nil, err
 			}
-			if !onlyNone {
-				cycleID = id
+			if onlyNone {
+				return nil, fmt.Errorf("%w: cycle 'none' is not supported for agenda view", domain.ErrInvalidInput)
 			}
+			cycleID = id
 		}
 		agenda, err := s.agenda.BuildAgenda(ctx, service.AgendaInput{
 			Date:       args.Date,
@@ -1508,7 +1517,18 @@ func (s *Server) handleAgenda(ctx context.Context, rawArgs json.RawMessage) (any
 				"active":           b.Active,
 			})
 		}
-		return map[string]any{
+		calEvents := make([]map[string]any, 0, len(agenda.CalendarEvents))
+		for _, ev := range agenda.CalendarEvents {
+			calEvents = append(calEvents, map[string]any{
+				"uid":      ev.UID,
+				"summary":  ev.Summary,
+				"location": ev.Location,
+				"start":    ev.StartLocal.Format(time.RFC3339),
+				"end":      ev.EndLocal.Format(time.RFC3339),
+				"all_day":  ev.AllDay,
+			})
+		}
+		payload := map[string]any{
 			"date":                  agenda.Date.Format(time.DateOnly),
 			"is_today":              agenda.IsToday,
 			"planned_minutes":       agenda.PlannedMinutes,
@@ -1518,7 +1538,12 @@ func (s *Server) handleAgenda(ctx context.Context, rawArgs json.RawMessage) (any
 			"overdue_tasks":         toItems(agenda.OverdueTasks),
 			"planned_tasks":         toItems(agenda.PlannedTasks),
 			"timeline":              timeline,
-		}, nil
+			"calendar_events":       calEvents,
+		}
+		if agenda.CalendarError != "" {
+			payload["calendar_error"] = agenda.CalendarError
+		}
+		return payload, nil
 
 	default:
 		return nil, fmt.Errorf("%w: invalid agenda action %q (must be view or plan)", domain.ErrInvalidInput, args.Action)

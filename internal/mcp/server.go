@@ -21,10 +21,12 @@ const (
 	defaultProtocolVersion = "2024-11-05"
 	maxScannerTokenSize    = 10 * 1024 * 1024
 
-	errCodeParse          = -32700
-	errCodeInvalidRequest = -32600
-	errCodeMethodNotFound = -32601
-	errCodeInvalidParams  = -32602
+	errCodeParse            = -32700
+	errCodeInvalidRequest   = -32600
+	errCodeMethodNotFound   = -32601
+	errCodeInvalidParams    = -32602
+	errCodeInternal         = -32603
+	errCodeResourceNotFound = -32002
 )
 
 // Dependencies wires the domain services and I/O streams used by the MCP server.
@@ -308,7 +310,11 @@ func (s *Server) handleRawMessage(ctx context.Context, raw []byte) {
 		}
 		res, err := s.handleResourcesRead(ctx, params.URI)
 		if err != nil {
-			s.writeError(id, errCodeInvalidParams, err.Error(), nil)
+			code := errCodeInternal
+			if errors.Is(err, errResourceNotFound) {
+				code = errCodeResourceNotFound
+			}
+			s.writeError(id, code, err.Error(), nil)
 			return
 		}
 		s.writeResult(id, res)

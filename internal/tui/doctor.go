@@ -58,7 +58,7 @@ func (m *Model) syncDoctorViewport() {
 
 func (m Model) updateDoctorMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case key.Matches(msg, m.keys.Quit):
+	case msg.Type == tea.KeyCtrlC:
 		return m, tea.Quit
 	case msg.Type == tea.KeyEsc || msg.Type == tea.KeyEnter:
 		m.mode = modeNormal

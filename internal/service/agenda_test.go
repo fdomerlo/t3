@@ -174,4 +174,43 @@ func TestAgendaServiceCalendarEventsAndGracefulError(t *testing.T) {
 	if agErr.CalendarError != "caldav timeout" {
 		t.Fatalf("expected CalendarError='caldav timeout', got %q", agErr.CalendarError)
 	}
+
+	// 3. Tomorrow's UTC all-day event must not bleed into today's agenda in UTC-3.
+	svcAllDay := service.NewAgendaService(
+		store, store, store, store,
+		service.WithAgendaClock(clock),
+		service.WithAgendaLocation(loc),
+		service.WithAgendaCalendarProvider(fakeCalendarProvider{
+			events: []service.CalendarEvent{
+				{
+					UID:        "today",
+					Summary:    "Today All Day",
+					StartLocal: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC),
+					EndLocal:   time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC),
+					AllDay:     true,
+				},
+				{
+					UID:        "tomorrow",
+					Summary:    "Tomorrow All Day",
+					StartLocal: time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC),
+					EndLocal:   time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC),
+					AllDay:     true,
+				},
+			},
+		}),
+	)
+	agAllDay, err := svcAllDay.BuildAgenda(ctx, service.AgendaInput{Date: "today"})
+	if err != nil {
+		t.Fatalf("BuildAgenda all-day: %v", err)
+	}
+	if len(agAllDay.CalendarEvents) != 1 || agAllDay.CalendarEvents[0].UID != "today" {
+		t.Fatalf("expected only today's all-day event, got %+v", agAllDay.CalendarEvents)
+	}
+
+	// 4. Context cancellation propagates instead of being swallowed into CalendarError.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := svcAllDay.BuildAgenda(canceledCtx, service.AgendaInput{Date: "today"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled propagated, got %v", err)
+	}
 }

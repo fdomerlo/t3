@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fdomerlo/t3/internal/doctor"
 	"github.com/fdomerlo/t3/internal/domain"
 	"github.com/fdomerlo/t3/internal/service"
 )
@@ -170,7 +171,7 @@ func (s *Server) handleBudget(ctx context.Context, rawArgs json.RawMessage) (any
 
 	case "set":
 		if args.TargetMinutes == nil {
-			return nil, &invalidToolArgsError{msg: "target_minutes is required for action 'set'"}
+			return nil, fmt.Errorf("%w: target_minutes is required for action 'set'", domain.ErrInvalidInput)
 		}
 		cycleID, err := s.resolveOptionalCycleID(ctx, args.Cycle)
 		if err != nil {
@@ -462,13 +463,36 @@ func (s *Server) handleSync(ctx context.Context, rawArgs json.RawMessage) (any, 
 
 	switch action {
 	case "status":
-		return s.syncSvc.Status(ctx, service.SyncOptions{}.Overrides, args.Fetch)
+		st, err := s.syncSvc.Status(ctx, service.SyncOptions{}.Overrides, args.Fetch)
+		if err != nil {
+			return nil, err
+		}
+		st.Remote = doctor.RedactURLCredentials(st.Remote)
+		return st, nil
 	case "pull":
-		return s.syncSvc.Pull(ctx, service.SyncOptions{})
+		res, err := s.syncSvc.Pull(ctx, service.SyncOptions{})
+		if err != nil {
+			return nil, err
+		}
+		res.Remote = doctor.RedactURLCredentials(res.Remote)
+		res.Message = doctor.RedactSecrets(res.Message)
+		return res, nil
 	case "push":
-		return s.syncSvc.Push(ctx, service.SyncOptions{})
+		res, err := s.syncSvc.Push(ctx, service.SyncOptions{})
+		if err != nil {
+			return nil, err
+		}
+		res.Remote = doctor.RedactURLCredentials(res.Remote)
+		res.Message = doctor.RedactSecrets(res.Message)
+		return res, nil
 	case "sync":
-		return s.syncSvc.Sync(ctx, service.SyncOptions{})
+		res, err := s.syncSvc.Sync(ctx, service.SyncOptions{})
+		if err != nil {
+			return nil, err
+		}
+		res.Remote = doctor.RedactURLCredentials(res.Remote)
+		res.Message = doctor.RedactSecrets(res.Message)
+		return res, nil
 	default:
 		return nil, fmt.Errorf("%w: invalid sync action %q (must be status, pull, push, or sync)", domain.ErrInvalidInput, args.Action)
 	}

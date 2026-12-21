@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/fdomerlo/t3/internal/domain"
-	"github.com/fdomerlo/t3/internal/service"
 )
+
+var errResourceNotFound = errors.New("resource not found")
 
 const activeContextResourceURI = "t3://context/active"
 
@@ -55,7 +55,7 @@ func (s *Server) handleResourcesList() resourcesListResult {
 
 func (s *Server) handleResourcesRead(ctx context.Context, uri string) (resourceReadResult, error) {
 	if strings.TrimSpace(uri) != activeContextResourceURI {
-		return resourceReadResult{}, fmt.Errorf("unknown resource URI %q", uri)
+		return resourceReadResult{}, fmt.Errorf("%w: unknown resource URI %q", errResourceNotFound, uri)
 	}
 
 	payload, err := s.buildActiveContextPayload(ctx)
@@ -112,13 +112,13 @@ func (s *Server) buildActiveContextPayload(ctx context.Context) (map[string]any,
 		return nil, err
 	}
 
-	var focusProgress *service.FocusProgress
+	var focusProgress map[string]any
 	if s.goals != nil {
-		prog, err := s.goals.Progress(ctx, s.location)
+		prog, err := s.goalProgressPayload(ctx)
 		if err != nil {
 			return nil, err
 		}
-		focusProgress = &prog
+		focusProgress = prog
 	}
 
 	type handoffItem struct {
@@ -126,40 +126,20 @@ func (s *Server) buildActiveContextPayload(ctx context.Context) (map[string]any,
 		Author    string `json:"author"`
 		Body      string `json:"body"`
 		CreatedAt string `json:"created_at"`
-		ts        time.Time
 	}
 	recentHandoffs := make([]handoffItem, 0)
 	if s.notes != nil {
-		allTasks, err := s.tasks.ListTasks(ctx, domain.TaskFilter{})
+		items, err := s.notes.ListRecentByKind(ctx, domain.NoteKindHandoff, 5)
 		if err != nil {
 			return nil, err
 		}
-		sort.Slice(allTasks, func(i, j int) bool {
-			return allTasks[i].UpdatedAt.After(allTasks[j].UpdatedAt)
-		})
-		scanLimit := min(len(allTasks), 20)
-		for _, t := range allTasks[:scanLimit] {
-			_, notes, err := s.notes.List(ctx, t.Code)
-			if err != nil {
-				return nil, err
-			}
-			for _, n := range notes {
-				if n.Kind == domain.NoteKindHandoff {
-					recentHandoffs = append(recentHandoffs, handoffItem{
-						TaskCode:  t.Code,
-						Author:    n.Author,
-						Body:      n.Body,
-						CreatedAt: n.CreatedAt.UTC().Format(time.RFC3339),
-						ts:        n.CreatedAt,
-					})
-				}
-			}
-		}
-		sort.Slice(recentHandoffs, func(i, j int) bool {
-			return recentHandoffs[i].ts.After(recentHandoffs[j].ts)
-		})
-		if len(recentHandoffs) > 5 {
-			recentHandoffs = recentHandoffs[:5]
+		for _, it := range items {
+			recentHandoffs = append(recentHandoffs, handoffItem{
+				TaskCode:  it.TaskCode,
+				Author:    it.Note.Author,
+				Body:      it.Note.Body,
+				CreatedAt: it.Note.CreatedAt.UTC().Format(time.RFC3339),
+			})
 		}
 	}
 

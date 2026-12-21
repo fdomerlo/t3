@@ -68,8 +68,10 @@ func setupFakeRclone(t *testing.T) (remoteStoreDir string) {
 	script := `#!/usr/bin/env bash
 set -euo pipefail
 cmd="${1:-}"
-src="${2:-}"
-dst="${3:-}"
+shift || true
+if [[ "${1:-}" == "--" ]]; then shift; fi
+src="${1:-}"
+dst="${2:-}"
 if [[ "$cmd" != "copyto" ]]; then
   echo "unsupported rclone subcommand: $cmd" >&2
   exit 2
@@ -216,5 +218,47 @@ func TestPushAndPullWithFakeRclone(t *testing.T) {
 	}
 	if _, err := Pull(ctx, dbPath, ""); err == nil || !strings.Contains(err.Error(), "integrity check failed") {
 		t.Fatalf("expected integrity check failure on corrupt remote pull, got %v", err)
+	}
+}
+
+func TestPushDoesNotMutateOrMigrateOlderDB(t *testing.T) {
+	ctx := context.Background()
+	setupFakeRclone(t)
+
+	customTmp := t.TempDir()
+	t.Setenv("TMPDIR", customTmp)
+
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "older.db")
+	st, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = '013_indexes.sql'`); err != nil {
+		t.Fatalf("simulate pending migration: %v", err)
+	}
+	_ = st.Close()
+
+	var buf bytes.Buffer
+	if err := PushWithOutput(ctx, dbPath, "gdrive:apps/t3/older.db", &buf); err != nil {
+		t.Fatalf("PushWithOutput: %v", err)
+	}
+
+	// Must not have created any .pre-migration backup files.
+	matches, _ := filepath.Glob(dbPath + ".pre-migration.*.bak")
+	if len(matches) != 0 {
+		t.Fatalf("expected no pre-migration backups from push, got %v", matches)
+	}
+	// Must still show 013_indexes.sql as pending.
+	migStatus, err := sqlite.InspectMigrations(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("InspectMigrations: %v", err)
+	}
+	if len(migStatus.Pending) != 1 || migStatus.Pending[0] != "013_indexes.sql" {
+		t.Fatalf("expected 013_indexes.sql to remain pending after push, got %+v", migStatus.Pending)
+	}
+	entries, err := os.ReadDir(customTmp)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("expected TMPDIR cleaned up after push, entries=%d err=%v", len(entries), err)
 	}
 }

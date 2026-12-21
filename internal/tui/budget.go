@@ -237,6 +237,9 @@ func (m Model) updateBudgetMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.syncWidgets()
 			return m, nil
 		}
+		if m.budgetScopeIdx < 0 || m.budgetScopeIdx >= len(m.budgetScopes) {
+			m.budgetScopeIdx = 0
+		}
 		scope := m.budgetScopes[m.budgetScopeIdx]
 		reloadReports := m.reportOpen || m.budgetReturnToReports
 		period := m.reportPeriod

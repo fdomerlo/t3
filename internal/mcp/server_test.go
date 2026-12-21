@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -338,7 +339,7 @@ func TestMCPDueDatesLabelsAndTimerResume(t *testing.T) {
 	}
 
 	resumeText := text(4)
-	if !strings.Contains(resumeText, `"action":"resume"`) || !strings.Contains(resumeText, `"task_code":"INBOX-1"`) || !strings.Contains(resumeText, `"previous_timer_closed":true`) {
+	if !strings.Contains(resumeText, `"action":"resume"`) || !strings.Contains(resumeText, `"task_code":"INBOX-1"`) || !strings.Contains(resumeText, `"entry_id":1`) || strings.Contains(resumeText, `"previous_timer_closed":true`) {
 		t.Fatalf("unexpected resume output: %s", resumeText)
 	}
 
@@ -793,15 +794,18 @@ func TestMCPReportReviewSyncAndResources(t *testing.T) {
 		t.Fatalf("unmarshal resources/read: %v (%s)", err, string(resps[2].Result))
 	}
 	ctxText := readRes.Contents[0].Text
-	for _, want := range []string{`"Sprint 26"`, `"active":true`, `"Sprint work"`, `"Fase 3 MCP ready"`} {
+	for _, want := range []string{`"Sprint 26"`, `"active":true`, `"Sprint work"`, `"Fase 3 MCP ready"`, `"daily_tracked_sec"`, `"daily_goal_minutes"`} {
 		if !strings.Contains(ctxText, want) {
 			t.Fatalf("expected %s in active context resource:\n%s", want, ctxText)
 		}
 	}
+	if strings.Contains(ctxText, "TodayTracked") {
+		t.Fatalf("expected snake_case focus_progress in active context resource, got:\n%s", ctxText)
+	}
 
-	// 4. resources/read unknown URI returns -32602.
-	if resps[3].Error == nil || resps[3].Error.Code != -32602 {
-		t.Fatalf("expected -32602 error for unknown resource URI, got %+v", resps[3])
+	// 4. resources/read unknown URI returns -32002 (resource not found).
+	if resps[3].Error == nil || resps[3].Error.Code != -32002 {
+		t.Fatalf("expected -32002 error for unknown resource URI, got %+v", resps[3])
 	}
 
 	unwrap := func(r rpcWireResponse) (string, bool) {
@@ -843,5 +847,95 @@ func TestMCPReportReviewSyncAndResources(t *testing.T) {
 	// 9. t3_sync pull fails cleanly with isError=true when sync is not configured.
 	if txt, isErr := unwrap(resps[8]); !isErr || !strings.Contains(strings.ToLower(txt), "not configured") {
 		t.Fatalf("expected not-configured error on t3_sync pull, isErr=%v txt=%s", isErr, txt)
+	}
+}
+
+func TestMCPSyncStatusRedactsCredentials(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+	dir := t.TempDir()
+	syncCfgPath := filepath.Join(dir, "sync.json")
+	secret := "ghp_mcp_sync_secret_54321"
+	cfgJSON := `{"backend":"git","remote":"https://alice:` + secret + `@github.com/example/t3-sync.git","branch":"main","local_dir":"` + filepath.Join(dir, "repo") + `"}`
+	if err := os.WriteFile(syncCfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatalf("write sync.json: %v", err)
+	}
+	store, err := sqlite.Open(context.Background(), filepath.Join(dir, "data.db"))
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	clock := func() time.Time { return now }
+	snapStore := service.NewSyncSnapshotStore(store, store, store, store, store, store, clock,
+		service.WithSyncSnapshotChecklists(store),
+		service.WithSyncSnapshotNotes(store),
+		service.WithSyncSnapshotGoals(store),
+	)
+	deps.Sync = service.NewSyncService(
+		snapStore,
+		service.WithSyncConfigPath(syncCfgPath),
+	)
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_sync","arguments":{"action":"status"}}}`,
+	)
+	if errOut != "" || len(resps) != 2 {
+		t.Fatalf("unexpected batch result: len=%d errOut=%q", len(resps), errOut)
+	}
+	out := string(resps[1].Result)
+	if strings.Contains(out, secret) {
+		t.Fatalf("t3_sync status leaked secret: %s", out)
+	}
+	if !strings.Contains(out, "***@github.com") {
+		t.Fatalf("expected redacted remote in t3_sync status: %s", out)
+	}
+}
+
+func TestMCPAuditFixesUnknownFieldsAgendaAndResolvedCodes(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	deps := newTestMCPServices(t, &now)
+	ctx := context.Background()
+
+	task, err := deps.Tasks.CreateTask(ctx, service.CreateTaskInput{Title: "Audit task"})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	if _, err := deps.Timers.CreateManualTimeEntry(ctx, task.Code, 15*time.Minute, "log"); err != nil {
+		t.Fatalf("create entry: %v", err)
+	}
+
+	resps, errOut := runMCPBatch(t, deps,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t3_list_tasks","arguments":{"bogus_field":true}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3_agenda","arguments":{"action":"view","cycle":"none"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t3_get_task","arguments":{"code":"`+task.Code+`"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3_log","arguments":{"action":"list","code":"1"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t3_relation","arguments":{"action":"list","code":"1"}}}`,
+	)
+	if errOut != "" || len(resps) != 5 {
+		t.Fatalf("unexpected batch result: len=%d errOut=%q", len(resps), errOut)
+	}
+
+	// 1. Unknown field rejected with -32602.
+	if resps[0].Error == nil || resps[0].Error.Code != -32602 {
+		t.Fatalf("expected -32602 for unknown tool argument, got %+v", resps[0])
+	}
+	// 2. t3_agenda rejects cycle:"none" with isError=true.
+	var agRes struct {
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(resps[1].Result, &agRes); err != nil || !agRes.IsError {
+		t.Fatalf("expected isError=true for t3_agenda cycle=none, got %+v err=%v", resps[1], err)
+	}
+	// 3. t3_get_task emits "labels":[] instead of null.
+	if !strings.Contains(string(resps[2].Result), `\"labels\":[]`) {
+		t.Fatalf("expected empty labels array in t3_get_task, got %s", string(resps[2].Result))
+	}
+	// 4. t3_log list and t3_relation list emit resolved task.Code when queried by numeric ID.
+	if !strings.Contains(string(resps[3].Result), `\"task_code\":\"`+task.Code+`\"`) {
+		t.Fatalf("expected resolved task_code %s in t3_log list, got %s", task.Code, string(resps[3].Result))
+	}
+	if !strings.Contains(string(resps[4].Result), `\"code\":\"`+task.Code+`\"`) {
+		t.Fatalf("expected resolved code %s in t3_relation list, got %s", task.Code, string(resps[4].Result))
 	}
 }

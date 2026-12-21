@@ -134,3 +134,30 @@ func TestRelationsRoundTripThroughExportImport(t *testing.T) {
 		t.Fatalf("expected 1 imported relation, got %+v err=%v", rels, err)
 	}
 }
+
+func TestRelationRelatedCanonicalOrderAndRemove(t *testing.T) {
+	ctx := context.Background()
+	s, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "rel.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+
+	taskSvc := NewTaskService(s, s, s)
+	t1, _ := taskSvc.CreateTask(ctx, CreateTaskInput{Title: "First"})
+	t2, _ := taskSvc.CreateTask(ctx, CreateTaskInput{Title: "Second"})
+	relSvc := NewRelationService(s, s)
+
+	// Add with higher ID first (t2 -> t1): returned SourceCode/TargetCode must match canonical DB order (t1 -> t2).
+	added, err := relSvc.Add(ctx, t2.Code, "related", t1.Code)
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if added.SourceCode != t1.Code || added.TargetCode != t2.Code {
+		t.Fatalf("expected canonical order %s -> %s, got %s -> %s", t1.Code, t2.Code, added.SourceCode, added.TargetCode)
+	}
+	// Remove with reversed order also succeeds.
+	if err := relSvc.Remove(ctx, t2.Code, "related", t1.Code); err != nil {
+		t.Fatalf("Remove reversed: %v", err)
+	}
+}

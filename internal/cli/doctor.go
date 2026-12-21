@@ -23,10 +23,11 @@ func newDoctorCmd(rt *appRuntime) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rep := doctor.Run(cmd.Context(), doctor.Options{
-				DBFlag:         rt.dbFlag,
-				SyncConfigPath: rt.syncConfigPath,
-				Version:        rt.version,
-				Commit:         rt.commit,
+				DBFlag:           rt.dbFlag,
+				SyncConfigPath:   rt.syncConfigPath,
+				CalDAVConfigPath: rt.caldavConfigPath,
+				Version:          rt.version,
+				Commit:           rt.commit,
 			})
 			var err error
 			if asJSON {

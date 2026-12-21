@@ -541,3 +541,78 @@ VALUES (1, 2, 'OPS-1', 'Existing synced task', 'todo', '2026-12-15T00:00:00Z', '
 		t.Fatalf("expected 008_sync_identity.sql recorded in schema_migrations, count=%d err=%v", mig008Count, err)
 	}
 }
+
+func TestSetTaskLabelsBumpsUpdatedAtAndActiveTimerTombstoneProtection(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	inbox, err := store.GetProjectByKey(ctx, "INBOX")
+	if err != nil {
+		t.Fatalf("get INBOX: %v", err)
+	}
+	oldTime := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	task, err := store.CreateTask(ctx, domain.Task{
+		ProjectID: inbox.ID,
+		Title:     "Label bump task",
+		Status:    domain.StatusTodo,
+		CreatedAt: oldTime,
+		UpdatedAt: oldTime,
+	})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	// ReplaceTaskLabels preserves updated_at.
+	if err := store.ReplaceTaskLabels(ctx, task.ID, []string{"sync"}); err != nil {
+		t.Fatalf("ReplaceTaskLabels: %v", err)
+	}
+	afterReplace, err := store.GetTaskByID(ctx, task.ID)
+	if err != nil || !afterReplace.UpdatedAt.Equal(oldTime) {
+		t.Fatalf("expected ReplaceTaskLabels to preserve updated_at %v, got %v err=%v", oldTime, afterReplace.UpdatedAt, err)
+	}
+
+	// SetTaskLabels bumps updated_at.
+	if err := store.SetTaskLabels(ctx, task.ID, []string{"sync", "urgent"}); err != nil {
+		t.Fatalf("SetTaskLabels: %v", err)
+	}
+	afterSet, err := store.GetTaskByID(ctx, task.ID)
+	if err != nil || !afterSet.UpdatedAt.After(oldTime) {
+		t.Fatalf("expected SetTaskLabels to bump updated_at past %v, got %v err=%v", oldTime, afterSet.UpdatedAt, err)
+	}
+
+	// ApplyTombstone on task with active local timer must preserve task and timer.
+	if _, err := store.StartTimer(ctx, task.ID, "active", time.Now().UTC()); err != nil {
+		t.Fatalf("StartTimer: %v", err)
+	}
+	if err := store.ApplyTombstone(ctx, domain.Tombstone{
+		EntityType: domain.SyncEntityTask,
+		SyncID:     task.SyncID,
+		DeletedAt:  time.Now().UTC().Add(time.Minute),
+	}); err != nil {
+		t.Fatalf("ApplyTombstone task: %v", err)
+	}
+	if _, err := store.GetTaskByID(ctx, task.ID); err != nil {
+		t.Fatalf("expected task with active timer preserved: %v", err)
+	}
+	if active, err := store.GetActiveTimer(ctx); err != nil || active.Task.ID != task.ID {
+		t.Fatalf("expected active timer preserved: %+v err=%v", active, err)
+	}
+
+	// ApplyTombstone for default project INBOX must not persist a tombstone.
+	if err := store.ApplyTombstone(ctx, domain.Tombstone{
+		EntityType: domain.SyncEntityProject,
+		SyncID:     domain.DefaultProjectKey,
+		DeletedAt:  time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("ApplyTombstone INBOX: %v", err)
+	}
+	tombs, err := store.ListTombstones(ctx)
+	if err != nil {
+		t.Fatalf("ListTombstones: %v", err)
+	}
+	for _, tb := range tombs {
+		if tb.EntityType == domain.SyncEntityProject && tb.SyncID == domain.DefaultProjectKey {
+			t.Fatalf("unexpected tombstone recorded for default project INBOX: %+v", tb)
+		}
+	}
+}

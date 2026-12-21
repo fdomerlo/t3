@@ -275,9 +275,21 @@ func (s *TaskService) spawnNextRecurrence(ctx context.Context, completed domain.
 	if err != nil || nextDue == nil {
 		return domain.Task{}, err
 	}
+	var nextCycleID *int64
+	if completed.CycleID != nil {
+		if s.cycles != nil {
+			if c, err := s.cycles.GetCycleByID(ctx, *completed.CycleID); err == nil && c.Status != domain.CycleStatusClosed {
+				id := c.ID
+				nextCycleID = &id
+			}
+		} else {
+			id := *completed.CycleID
+			nextCycleID = &id
+		}
+	}
 	nextTask := domain.Task{
 		ProjectID:       completed.ProjectID,
-		CycleID:         completed.CycleID,
+		CycleID:         nextCycleID,
 		Title:           completed.Title,
 		Description:     completed.Description,
 		Status:          domain.StatusTodo,

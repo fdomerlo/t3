@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -157,7 +156,7 @@ func (m *Model) applyMatrixFilter(q EisenhowerQuadrant) {
 func (m Model) updateEisenhowerMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	buckets := m.buildEisenhowerBuckets()
 	switch {
-	case key.Matches(msg, m.keys.Quit):
+	case msg.Type == tea.KeyCtrlC:
 		return m, tea.Quit
 	case msg.Type == tea.KeyEsc:
 		m.mode = modeNormal

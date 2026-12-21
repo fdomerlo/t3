@@ -268,10 +268,6 @@ func (s *SyncService) Init(ctx context.Context, input InitSyncInput) (SyncResult
 		return SyncResult{}, err
 	}
 
-	if err := config.Save(res.ConfigPath, cfg); err != nil {
-		return SyncResult{}, err
-	}
-
 	result := SyncResult{
 		Action:  "init",
 		Backend: cfg.Backend,
@@ -299,21 +295,25 @@ func (s *SyncService) Init(ctx context.Context, input InitSyncInput) (SyncResult
 		IncludeViews: cfg.IncludeViews,
 	})
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{BackupPath: result.BackupPath}, err
 	}
 	result.Warnings = append(result.Warnings, exportWarnings...)
 
-	committed, sha, err := s.git.CommitAll(ctx, cfg.LocalDir, formatSyncCommitMsg(cfg.DeviceID, "init"))
+	committed, sha, err := s.git.CommitAll(ctx, cfg.LocalDir, formatSyncCommitMsg(cfg.DeviceID, "init", s.now()))
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{BackupPath: result.BackupPath}, err
 	}
 	if committed {
 		if err := s.git.Push(ctx, cfg.LocalDir, cfg.Branch); err != nil {
-			return SyncResult{}, err
+			return SyncResult{BackupPath: result.BackupPath}, err
 		}
 		result.Committed = true
 		result.CommitSHA = sha
 		result.Pushed = true
+	}
+
+	if err := config.Save(res.ConfigPath, cfg); err != nil {
+		return SyncResult{BackupPath: result.BackupPath}, err
 	}
 
 	return result, nil
@@ -388,7 +388,10 @@ func (s *SyncService) Pull(ctx context.Context, opts SyncOptions) (SyncResult, e
 		}
 	}
 
-	deviceID := ensureDeviceID(res)
+	deviceID, err := ensureDeviceID(res)
+	if err != nil {
+		return SyncResult{}, err
+	}
 	exportWarnings, err := s.snapshot.ExportToDir(ctx, ExportDirOptions{
 		Dir:          res.LocalDir,
 		DeviceID:     deviceID,
@@ -398,7 +401,7 @@ func (s *SyncService) Pull(ctx context.Context, opts SyncOptions) (SyncResult, e
 	if err != nil {
 		return SyncResult{}, err
 	}
-	if _, _, err := s.git.CommitAll(ctx, res.LocalDir, formatSyncCommitMsg(deviceID, "local snapshot")); err != nil {
+	if _, _, err := s.git.CommitAll(ctx, res.LocalDir, formatSyncCommitMsg(deviceID, "local snapshot", s.now())); err != nil {
 		return SyncResult{}, err
 	}
 
@@ -467,7 +470,10 @@ func (s *SyncService) Push(ctx context.Context, opts SyncOptions) (SyncResult, e
 		}
 	}
 
-	deviceID := ensureDeviceID(res)
+	deviceID, err := ensureDeviceID(res)
+	if err != nil {
+		return SyncResult{}, err
+	}
 	warnings, err := s.snapshot.ExportToDir(ctx, ExportDirOptions{
 		Dir:          res.LocalDir,
 		DeviceID:     deviceID,
@@ -478,7 +484,7 @@ func (s *SyncService) Push(ctx context.Context, opts SyncOptions) (SyncResult, e
 		return SyncResult{}, err
 	}
 
-	committed, sha, err := s.git.CommitAll(ctx, res.LocalDir, formatSyncCommitMsg(deviceID, "push"))
+	committed, sha, err := s.git.CommitAll(ctx, res.LocalDir, formatSyncCommitMsg(deviceID, "push", s.now()))
 	if err != nil {
 		return SyncResult{}, err
 	}
@@ -520,7 +526,10 @@ func (s *SyncService) Sync(ctx context.Context, opts SyncOptions) (SyncResult, e
 		}
 	}
 
-	deviceID := ensureDeviceID(res)
+	deviceID, err := ensureDeviceID(res)
+	if err != nil {
+		return SyncResult{}, err
+	}
 
 	exportWarnings, err := s.snapshot.ExportToDir(ctx, ExportDirOptions{
 		Dir:          res.LocalDir,
@@ -531,7 +540,7 @@ func (s *SyncService) Sync(ctx context.Context, opts SyncOptions) (SyncResult, e
 	if err != nil {
 		return SyncResult{}, err
 	}
-	committed1, sha1, err := s.git.CommitAll(ctx, res.LocalDir, formatSyncCommitMsg(deviceID, "snapshot"))
+	committed1, sha1, err := s.git.CommitAll(ctx, res.LocalDir, formatSyncCommitMsg(deviceID, "snapshot", s.now()))
 	if err != nil {
 		return SyncResult{}, err
 	}
@@ -559,7 +568,7 @@ func (s *SyncService) Sync(ctx context.Context, opts SyncOptions) (SyncResult, e
 	if err != nil {
 		return SyncResult{BackupPath: backupPath}, err
 	}
-	committed2, sha2, err := s.git.CommitAll(ctx, res.LocalDir, formatSyncCommitMsg(deviceID, "merge"))
+	committed2, sha2, err := s.git.CommitAll(ctx, res.LocalDir, formatSyncCommitMsg(deviceID, "merge", s.now()))
 	if err != nil {
 		return SyncResult{BackupPath: backupPath}, err
 	}
@@ -597,22 +606,24 @@ func (s *SyncService) Sync(ctx context.Context, opts SyncOptions) (SyncResult, e
 	}, nil
 }
 
-func ensureDeviceID(res config.Resolved) string {
+func ensureDeviceID(res config.Resolved) (string, error) {
 	if id := strings.TrimSpace(res.DeviceID); id != "" {
-		return id
+		return id, nil
 	}
 	id := config.GenerateDeviceID()
 	if res.Configured && res.ConfigPath != "" {
 		cfg := res.Config
 		cfg.DeviceID = id
-		_ = config.Save(res.ConfigPath, cfg)
+		if err := config.Save(res.ConfigPath, cfg); err != nil {
+			return "", fmt.Errorf("persist generated device_id: %w", err)
+		}
 	}
-	return id
+	return id, nil
 }
 
-func formatSyncCommitMsg(deviceID, stage string) string {
+func formatSyncCommitMsg(deviceID, stage string, now time.Time) string {
 	if strings.TrimSpace(deviceID) == "" {
-		return fmt.Sprintf("sync: %s (%s)", stage, time.Now().UTC().Format("2006-01-02T15:04Z"))
+		return fmt.Sprintf("sync: %s (%s)", stage, now.UTC().Format("2006-01-02T15:04Z"))
 	}
 	return fmt.Sprintf("sync(%s): %s", deviceID, stage)
 }

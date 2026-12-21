@@ -99,3 +99,26 @@ func TestCLIDoctorHealthyCorruptPendingAndRedaction(t *testing.T) {
 		t.Fatalf("expected pending migration warning, got:\n%s", pendingOut)
 	}
 }
+
+func TestCLISyncStatusRedactsCredentials(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "sync.db")
+	syncCfgPath := filepath.Join(dir, "sync.json")
+	secret := "ghp_cli_sync_secret_98765"
+	cfgJSON := `{"backend":"git","remote":"https://alice:` + secret + `@github.com/example/t3-sync.git","branch":"main","local_dir":"` + filepath.Join(dir, "repo") + `"}`
+	if err := os.WriteFile(syncCfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatalf("write sync.json: %v", err)
+	}
+
+	opts := cli.Options{SyncConfigPath: syncCfgPath}
+	out, err := execCLI(t, opts, "--db", dbPath, "sync", "status", "--json")
+	if err != nil {
+		t.Fatalf("sync status --json failed: %v\n%s", err, out)
+	}
+	if strings.Contains(out, secret) {
+		t.Fatalf("sync status leaked secret:\n%s", out)
+	}
+	if !strings.Contains(out, "***@github.com") {
+		t.Fatalf("expected redacted remote in sync status output:\n%s", out)
+	}
+}

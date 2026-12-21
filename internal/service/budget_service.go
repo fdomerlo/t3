@@ -353,8 +353,10 @@ func (s *BudgetService) computeSummary(
 		return BudgetSummary{}, err
 	}
 
+	canceledIDs := make(map[int64]bool)
 	for _, t := range tasks {
 		if t.Status == domain.StatusCanceled {
+			canceledIDs[t.ID] = true
 			continue
 		}
 		sum.TaskCount++
@@ -370,7 +372,7 @@ func (s *BudgetService) computeSummary(
 	}
 	sum.Estimated = time.Duration(sum.EstimatedMinutes) * time.Minute
 
-	rows, err := s.reports.ListTimeEntriesInRange(ctx, domain.ReportFilter{
+	allRows, err := s.reports.ListTimeEntriesInRange(ctx, domain.ReportFilter{
 		ProjectKey: filterProjKey,
 		CycleID:    filterCycleID,
 	})
@@ -378,8 +380,13 @@ func (s *BudgetService) computeSummary(
 		return BudgetSummary{}, err
 	}
 
+	rows := make([]domain.ReportTimeRow, 0, len(allRows))
 	var totalTracked time.Duration
-	for _, row := range rows {
+	for _, row := range allRows {
+		if canceledIDs[row.Task.ID] || row.Task.Status == domain.StatusCanceled {
+			continue
+		}
+		rows = append(rows, row)
 		totalTracked += row.Entry.Duration(nowUTC)
 	}
 	sum.Tracked = totalTracked
@@ -427,7 +434,9 @@ func computeCycleBurnDown(
 	localNow := nowUTC.In(loc)
 	today := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
 
-	totalDays := int(endDay.Sub(startDay).Hours()/24) + 1
+	startCal := time.Date(startDay.Year(), startDay.Month(), startDay.Day(), 0, 0, 0, 0, time.UTC)
+	endCal := time.Date(endDay.Year(), endDay.Month(), endDay.Day(), 0, 0, 0, 0, time.UTC)
+	totalDays := int(endCal.Sub(startCal).Hours()/24) + 1
 	if totalDays <= 0 {
 		return nil
 	}
@@ -504,7 +513,7 @@ func computeCycleBurnDown(
 			ideal = baseline * float64(totalDays-1-i) / float64(totalDays-1)
 		}
 
-		isFuture := day.After(today)
+		isFuture := cycle.Status != domain.CycleStatusClosed && day.After(today)
 		pt := BurnDownPoint{
 			Date:             day.Format(time.DateOnly),
 			DayIndex:         i + 1,

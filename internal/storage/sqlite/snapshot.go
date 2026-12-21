@@ -62,20 +62,76 @@ func (s *Store) CreateSnapshotWithOptions(ctx context.Context, destPath string, 
 		if !opts.Overwrite {
 			return fmt.Errorf("%w: snapshot destination %q already exists", domain.ErrInvalidInput, destPath)
 		}
-		if err := os.Remove(absDest); err != nil {
-			return fmt.Errorf("remove existing snapshot %q: %w", absDest, err)
-		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("stat snapshot destination %q: %w", absDest, err)
 	}
 
-	escaped := strings.ReplaceAll(absDest, "'", "''")
+	return vacuumIntoAtomic(ctx, s.db, absDest)
+}
+
+func vacuumIntoAtomic(ctx context.Context, db *sql.DB, absDest string) error {
+	destDir := filepath.Dir(absDest)
+	tmpDir, err := os.MkdirTemp(destDir, ".t3-snap-*")
+	if err != nil {
+		return fmt.Errorf("create temp snapshot directory in %q: %w", destDir, err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	tmpSnap := filepath.Join(tmpDir, "snapshot.db")
+	escaped := strings.ReplaceAll(tmpSnap, "'", "''")
 	query := fmt.Sprintf("VACUUM INTO '%s'", escaped)
-	if _, err := s.db.ExecContext(ctx, query); err != nil {
+	if _, err := db.ExecContext(ctx, query); err != nil {
 		return fmt.Errorf("vacuum into snapshot %q: %w", absDest, err)
 	}
-
+	if err := os.Chmod(tmpSnap, 0o600); err != nil {
+		return fmt.Errorf("set snapshot permissions %q: %w", absDest, err)
+	}
+	if err := os.Rename(tmpSnap, absDest); err != nil {
+		return fmt.Errorf("atomically move snapshot to %q: %w", absDest, err)
+	}
 	return nil
+}
+
+// SnapshotFile writes a consistent, 0600 SQLite snapshot of srcDBPath to destPath
+// without running migrations or modifying srcDBPath.
+func SnapshotFile(ctx context.Context, srcDBPath, destPath string) error {
+	srcDBPath = strings.TrimSpace(srcDBPath)
+	destPath = strings.TrimSpace(destPath)
+	if srcDBPath == "" || destPath == "" || isInMemoryDSN(srcDBPath) || isInMemoryDSN(destPath) {
+		return fmt.Errorf("%w: invalid source or destination snapshot path", domain.ErrInvalidInput)
+	}
+
+	absSrc, err := filepath.Abs(srcDBPath)
+	if err != nil {
+		return fmt.Errorf("resolve source database path %q: %w", srcDBPath, err)
+	}
+	srcInfo, err := os.Stat(absSrc)
+	if err != nil {
+		return fmt.Errorf("stat source database %q: %w", absSrc, err)
+	}
+	if srcInfo.IsDir() {
+		return fmt.Errorf("%w: source path %q is a directory", domain.ErrInvalidInput, absSrc)
+	}
+
+	absDest, err := filepath.Abs(destPath)
+	if err != nil {
+		return fmt.Errorf("resolve snapshot destination path: %w", err)
+	}
+	if dir := filepath.Dir(absDest); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create snapshot directory %q: %w", dir, err)
+		}
+	}
+
+	db, err := sql.Open("sqlite", appendDSNParam(absSrc, "_busy_timeout", "5000"))
+	if err != nil {
+		return fmt.Errorf("open source database for snapshot: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	return vacuumIntoAtomic(ctx, db, absDest)
 }
 
 // VerifyDatabaseIntegrity opens dbPath in read-only mode, verifies PRAGMA integrity_check == "ok",
@@ -105,7 +161,7 @@ func VerifyDatabaseIntegrity(ctx context.Context, dbPath string) error {
 	roURI := (&url.URL{
 		Scheme:   "file",
 		Path:     filepath.ToSlash(absPath),
-		RawQuery: "mode=ro",
+		RawQuery: "mode=ro&_busy_timeout=5000",
 	}).String()
 
 	db, err := sql.Open("sqlite", roURI)
@@ -204,8 +260,10 @@ func RestoreSnapshot(ctx context.Context, srcPath string, targetDBPath string) (
 			return "", fmt.Errorf("%w: target path %q is a directory", domain.ErrInvalidInput, absTarget)
 		}
 		backupPath = nextBackupPath(absTarget, time.Now().UTC())
-		if err := copyFileSync(absTarget, backupPath, 0o600); err != nil {
-			return "", fmt.Errorf("create backup %q: %w", backupPath, err)
+		if err := SnapshotFile(ctx, absTarget, backupPath); err != nil {
+			if copyErr := copyFileSync(absTarget, backupPath, 0o600); copyErr != nil {
+				return "", fmt.Errorf("create backup %q: %w", backupPath, copyErr)
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("stat target database %q: %w", absTarget, err)

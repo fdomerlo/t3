@@ -410,6 +410,15 @@ func (m Model) updateBatchProjectMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.batchProjectIdx = (m.batchProjectIdx + 1) % len(m.projects)
 		return m, nil
 	case tea.KeyEnter:
+		if len(m.projects) == 0 {
+			m.mode = modeNormal
+			m.moveProjectRefs = nil
+			m.syncWidgets()
+			return m, nil
+		}
+		if m.batchProjectIdx < 0 || m.batchProjectIdx >= len(m.projects) {
+			m.batchProjectIdx = 0
+		}
 		return m.applyMoveProject(m.projects[m.batchProjectIdx])
 	}
 	switch s := msg.String(); {

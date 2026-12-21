@@ -261,6 +261,11 @@ func NewTransferService(
 			svc.budgets = br
 		}
 	}
+	if svc.relations == nil {
+		if rr, ok := tasks.(domain.TaskRelationRepository); ok {
+			svc.relations = rr
+		}
+	}
 	return svc
 }
 
@@ -317,9 +322,11 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 		}
 	}
 	if filter.ProjectKey != "" {
-		if p, err := s.projects.GetProjectByKey(ctx, filter.ProjectKey); err == nil {
-			usedProjIDs[p.ID] = true
+		p, err := s.projects.GetProjectByKey(ctx, filter.ProjectKey)
+		if err != nil {
+			return ExportBundle{}, nil, err
 		}
+		usedProjIDs[p.ID] = true
 	}
 	if filter.CycleID != nil {
 		usedCycleIDs[*filter.CycleID] = true
@@ -821,6 +828,29 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 						return outcome, err
 					}
 				}
+				if s.checklists != nil && len(et.Checklist) > 0 {
+					clItems := make([]domain.ChecklistItem, 0, len(et.Checklist))
+					for idx, ci := range et.Checklist {
+						title := strings.TrimSpace(ci.Title)
+						if title == "" {
+							continue
+						}
+						clItems = append(clItems, domain.ChecklistItem{
+							TaskID:    updated.ID,
+							Title:     title,
+							Done:      ci.Done,
+							Position:  idx + 1,
+							CreatedAt: now,
+						})
+					}
+					if err := s.checklists.ReplaceTaskChecklist(ctx, updated.ID, clItems); err != nil {
+						return outcome, err
+					}
+					updated, err = s.tasks.GetTaskByID(ctx, updated.ID)
+					if err != nil {
+						return outcome, err
+					}
+				}
 				if s.notes != nil && len(et.Notes) > 0 {
 					if err := replaceImportedTaskNotes(ctx, s.notes, updated.ID, et.Notes, now); err != nil {
 						return outcome, err
@@ -989,8 +1019,8 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 	// 5. Import TimeBudgets idempotently.
 	if s.budgets != nil && len(bundle.Budgets) > 0 {
 		for _, eb := range bundle.Budgets {
-			if eb.TargetMinutes < 0 {
-				outcome.Warnings = append(outcome.Warnings, "skipped budget with negative target_minutes")
+			if eb.TargetMinutes <= 0 {
+				outcome.Warnings = append(outcome.Warnings, "skipped budget with non-positive target_minutes")
 				continue
 			}
 			var projID *int64
@@ -1045,14 +1075,22 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 		if err != nil {
 			return outcome, err
 		}
+		resolveRelTaskID := func(code string) (int64, bool) {
+			norm := strings.ToUpper(strings.TrimSpace(code))
+			if t, ok := importedTasksByCode[norm]; ok {
+				return t.ID, true
+			}
+			id, ok := taskIDByCode[norm]
+			return id, ok
+		}
 		for _, er := range bundle.Relations {
 			kind, err := domain.ParseRelationKind(string(er.Kind))
 			if err != nil {
 				outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("skipped invalid relation kind %q", er.Kind))
 				continue
 			}
-			srcID, okSrc := taskIDByCode[strings.ToUpper(strings.TrimSpace(er.SourceCode))]
-			tgtID, okTgt := taskIDByCode[strings.ToUpper(strings.TrimSpace(er.TargetCode))]
+			srcID, okSrc := resolveRelTaskID(er.SourceCode)
+			tgtID, okTgt := resolveRelTaskID(er.TargetCode)
 			if !okSrc || !okTgt || srcID == tgtID {
 				continue
 			}
@@ -1249,7 +1287,7 @@ var (
 	mdCycleHeaderRe   = regexp.MustCompile(`^###\s+Cycle:\s+(.+?)(?:\s+\((\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})(?:,\s*(upcoming|active|closed))?\))?$`)
 	mdTaskLineRe      = regexp.MustCompile(`^\s*[-*]\s+\[([ xX])\]\s+(.+)$`)
 	mdCodePrefixRe    = regexp.MustCompile(`^\*\*([A-Za-z0-9]{2,8}-\d+)\*\*\s+(.+)$`)
-	mdTagRe           = regexp.MustCompile("`?\\[(status|priority|estimate|due|labels):([^\\]]+)\\]`?")
+	mdTagRe           = regexp.MustCompile("`?\\[(status|priority|estimate|due|labels|recur|recurrence):([^\\]]+)\\]`?")
 	mdChecklistLineRe = regexp.MustCompile(`^\s+[-*]\s+\[([ xX])\]\s+(.+)$`)
 	mdNoteLineRe      = regexp.MustCompile(`^\s+-\s+note:\s+(\S+)\s+\[([a-zA-Z]+)\]\s+\(([^)]+)\)\s+[—-]\s+(.+)$`)
 	mdLogLineRe       = regexp.MustCompile(`^\s+-\s+log:\s+(\S+)\s+\.\.\s+(\S+)(?:\s+\([^)]*\))?(?:\s+[—-]\s+(.+))?$`)

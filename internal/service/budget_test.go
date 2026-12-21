@@ -196,3 +196,67 @@ func TestBudgetServiceSummaryAndBurnDown(t *testing.T) {
 		t.Fatalf("expected 1 imported budget of 60m, got %+v", importedBudgets)
 	}
 }
+
+func TestBudgetBurnDownDSTClosedCycleAndCanceledTasks(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skipf("timezone America/New_York unavailable: %v", err)
+	}
+	// Cycle crosses spring-forward DST (2026-03-08 in America/New_York): 2026-03-07..2026-03-10 = 4 calendar days.
+	cycle, err := store.CreateCycle(ctx, domain.Cycle{
+		Name:      "DST Sprint",
+		StartDate: time.Date(2026, 3, 7, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC),
+		Status:    domain.CycleStatusClosed,
+	})
+	if err != nil {
+		t.Fatalf("CreateCycle: %v", err)
+	}
+	inbox, _ := store.GetProjectByKey(ctx, "INBOX")
+	canceled, err := store.CreateTask(ctx, domain.Task{
+		ProjectID:       inbox.ID,
+		CycleID:         &cycle.ID,
+		Title:           "Canceled work",
+		Status:          domain.StatusCanceled,
+		EstimateMinutes: 60,
+	})
+	if err != nil {
+		t.Fatalf("create canceled task: %v", err)
+	}
+	end := time.Date(2026, 3, 7, 15, 0, 0, 0, time.UTC)
+	if _, err := store.CreateManualTimeEntry(ctx, domain.TimeEntry{
+		TaskID:    canceled.ID,
+		StartedAt: end.Add(-30 * time.Minute),
+		EndedAt:   &end,
+	}); err != nil {
+		t.Fatalf("log canceled entry: %v", err)
+	}
+
+	now := time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC)
+	svc := NewBudgetService(store, store, store, store, store, WithBudgetClock(func() time.Time { return now }), WithBudgetLocation(ny))
+	if _, err := svc.Set(ctx, SetBudgetInput{CycleID: &cycle.ID, TargetMinutes: 120}); err != nil {
+		t.Fatalf("Set budget: %v", err)
+	}
+	sum, err := svc.Summary(ctx, BudgetScopeInput{CycleID: &cycle.ID}, ny)
+	if err != nil {
+		t.Fatalf("Summary: %v", err)
+	}
+	if len(sum.BurnDown) != 4 {
+		t.Fatalf("expected 4 calendar days across DST, got %d: %+v", len(sum.BurnDown), sum.BurnDown)
+	}
+	for _, pt := range sum.BurnDown {
+		if pt.IsFuture || pt.RemainingMinutes == nil {
+			t.Fatalf("closed cycle should have no future points, got %+v", pt)
+		}
+	}
+	if sum.Tracked != 0 {
+		t.Fatalf("expected canceled task time excluded from budget tracked, got %v", sum.Tracked)
+	}
+}
