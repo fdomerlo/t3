@@ -66,7 +66,9 @@ func OpenWithOptions(ctx context.Context, dbPath string, opts OpenOptions) (*Sto
 		}
 	}
 
-	db, err := sql.Open("sqlite", appendDSNParam(dbPath, "_txlock", "immediate"))
+	dsn := appendDSNParam(dbPath, "_txlock", "immediate")
+	dsn = appendDSNParam(dsn, "_pragma", "busy_timeout(5000)")
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite database: %w", err)
 	}
@@ -75,7 +77,9 @@ func OpenWithOptions(ctx context.Context, dbPath string, opts OpenOptions) (*Sto
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
-	if err := db.PingContext(ctx); err != nil {
+	if err := retrySQLiteBusy(ctx, func() error {
+		return db.PingContext(ctx)
+	}); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping sqlite database: %w", err)
 	}
@@ -91,33 +95,13 @@ func OpenWithOptions(ctx context.Context, dbPath string, opts OpenOptions) (*Sto
 		}
 	}
 	if !isMemory {
-		const (
-			walPragma  = "PRAGMA journal_mode = WAL;"
-			maxRetries = 40
-			backoff    = 25 * time.Millisecond
-		)
-		var lastErr error
-		for attempt := 0; attempt < maxRetries; attempt++ {
-			if _, err := db.ExecContext(ctx, walPragma); err == nil {
-				lastErr = nil
-				break
-			} else {
-				lastErr = err
-				low := strings.ToLower(err.Error())
-				if !strings.Contains(low, "database is locked") && !strings.Contains(err.Error(), "SQLITE_BUSY") {
-					break
-				}
-			}
-			select {
-			case <-ctx.Done():
-				_ = db.Close()
-				return nil, fmt.Errorf("execute %q: %w", walPragma, ctx.Err())
-			case <-time.After(backoff):
-			}
-		}
-		if lastErr != nil {
+		const walPragma = "PRAGMA journal_mode = WAL;"
+		if err := retrySQLiteBusy(ctx, func() error {
+			_, err := db.ExecContext(ctx, walPragma)
+			return err
+		}); err != nil {
 			_ = db.Close()
-			return nil, fmt.Errorf("execute %q: %w", walPragma, lastErr)
+			return nil, fmt.Errorf("execute %q: %w", walPragma, err)
 		}
 	}
 
@@ -205,6 +189,31 @@ func (s *Store) DataVersion(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("read sqlite data_version: %w", err)
 	}
 	return ver, nil
+}
+
+func retrySQLiteBusy(ctx context.Context, fn func() error) error {
+	const (
+		maxRetries = 40
+		backoff    = 25 * time.Millisecond
+	)
+	var lastErr error
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		err := fn()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		low := strings.ToLower(err.Error())
+		if !strings.Contains(low, "database is locked") && !strings.Contains(err.Error(), "SQLITE_BUSY") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+	}
+	return lastErr
 }
 
 func appendDSNParam(dsn, key, val string) string {

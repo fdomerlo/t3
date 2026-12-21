@@ -123,7 +123,7 @@ func SnapshotFile(ctx context.Context, srcDBPath, destPath string) error {
 		}
 	}
 
-	db, err := sql.Open("sqlite", appendDSNParam(absSrc, "_busy_timeout", "5000"))
+	db, err := sql.Open("sqlite", appendDSNParam(absSrc, "_pragma", "busy_timeout(5000)"))
 	if err != nil {
 		return fmt.Errorf("open source database for snapshot: %w", err)
 	}
@@ -161,7 +161,7 @@ func VerifyDatabaseIntegrity(ctx context.Context, dbPath string) error {
 	roURI := (&url.URL{
 		Scheme:   "file",
 		Path:     filepath.ToSlash(absPath),
-		RawQuery: "mode=ro&_busy_timeout=5000",
+		RawQuery: "mode=ro&_pragma=busy_timeout(5000)",
 	}).String()
 
 	db, err := sql.Open("sqlite", roURI)

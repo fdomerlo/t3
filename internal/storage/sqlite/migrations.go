@@ -121,7 +121,7 @@ func InspectMigrations(ctx context.Context, dbPath string) (MigrationStatus, err
 	roURI := (&url.URL{
 		Scheme:   "file",
 		Path:     filepath.ToSlash(absPath),
-		RawQuery: "mode=ro&_busy_timeout=5000",
+		RawQuery: "mode=ro&_pragma=busy_timeout(5000)",
 	}).String()
 
 	db, err := sql.Open("sqlite", roURI)
