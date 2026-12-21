@@ -631,6 +631,38 @@ func (s *Server) registerTools() {
 		})
 		s.toolHandlers["t3_budget"] = s.handleBudget
 	}
+	if s.relations != nil {
+		s.toolDefs = append(s.toolDefs, toolDefinition{
+			Name:        "t3_relation",
+			Description: "Manage typed relations between tasks (blocked_by / related): list, add, or delete.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"list", "add", "delete"},
+						"description": "Relation action (defaults to list)",
+					},
+					"code": map[string]any{
+						"type":        "string",
+						"description": "Source task code or ID",
+					},
+					"kind": map[string]any{
+						"type":        "string",
+						"enum":        []string{"blocked_by", "related"},
+						"description": "Relation kind (required for add and delete)",
+					},
+					"target_code": map[string]any{
+						"type":        "string",
+						"description": "Target task code or ID (required for add and delete)",
+					},
+				},
+				"required":             []string{"code"},
+				"additionalProperties": false,
+			},
+		})
+		s.toolHandlers["t3_relation"] = s.handleRelation
+	}
 	if s.reports != nil {
 		s.toolDefs = append(s.toolDefs, toolDefinition{
 			Name:        "t3_report",
@@ -1537,15 +1569,15 @@ func (s *Server) goalProgressPayload(ctx context.Context) (map[string]any, error
 		return nil, err
 	}
 	return map[string]any{
-		"daily_goal_minutes":   prog.Settings.DailyGoalMinutes,
-		"daily_tracked_sec":    int64(prog.TodayTracked / time.Second),
-		"daily_percent":        prog.DailyPercent,
-		"daily_met":            prog.DailyMet,
-		"weekly_goal_minutes":  prog.Settings.WeeklyGoalMinutes,
-		"weekly_tracked_sec":   int64(prog.WeekTracked / time.Second),
-		"weekly_percent":       prog.WeeklyPercent,
-		"weekly_met":           prog.WeeklyMet,
-		"break_every_minutes":  prog.Settings.BreakEveryMinutes,
+		"daily_goal_minutes":  prog.Settings.DailyGoalMinutes,
+		"daily_tracked_sec":   int64(prog.TodayTracked / time.Second),
+		"daily_percent":       prog.DailyPercent,
+		"daily_met":           prog.DailyMet,
+		"weekly_goal_minutes": prog.Settings.WeeklyGoalMinutes,
+		"weekly_tracked_sec":  int64(prog.WeekTracked / time.Second),
+		"weekly_percent":      prog.WeeklyPercent,
+		"weekly_met":          prog.WeeklyMet,
+		"break_every_minutes": prog.Settings.BreakEveryMinutes,
 	}, nil
 }
 

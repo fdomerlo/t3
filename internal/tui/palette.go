@@ -35,6 +35,8 @@ const (
 	paletteActionBudget        = "budget"
 	paletteActionDoctor        = "doctor"
 	paletteActionSnapshot      = "snapshot-create"
+	paletteActionRelAdd        = "relation-add"
+	paletteActionRelDel        = "relation-delete"
 	paletteActionExport        = "export-tasks"
 	paletteActionImport        = "import-tasks"
 	paletteActionPomodoro      = "pomodoro"
@@ -113,6 +115,8 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Presupuestos de tiempo", Hint: "b", Action: paletteActionBudget},
 		{Title: "Diagnóstico de salud (doctor)", Hint: "diag", Action: paletteActionDoctor},
 		{Title: "Snapshot: Crear copia local", Hint: "snap", Action: paletteActionSnapshot},
+		{Title: "Relación: vincular tarea (blocked_by / related)", Hint: "rel", Action: paletteActionRelAdd},
+		{Title: "Relación: quitar vínculo", Hint: "unlink", Action: paletteActionRelDel},
 		{Title: "Exportar tareas (JSON / MD)", Hint: "export", Action: paletteActionExport},
 		{Title: "Importar tareas (JSON / MD)", Hint: "import", Action: paletteActionImport},
 		{Title: "Pomodoro", Hint: "o", Action: paletteActionPomodoro},
@@ -257,6 +261,10 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		return m, cmd
 	case paletteActionDoctor:
 		cmd := m.openDoctorModal()
+		m.syncWidgets()
+		return m, cmd
+	case paletteActionRelAdd, paletteActionRelDel:
+		cmd := m.startRelationForm(item.Action == paletteActionRelDel)
 		m.syncWidgets()
 		return m, cmd
 	case paletteActionSnapshot:

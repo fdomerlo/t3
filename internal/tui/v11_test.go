@@ -306,3 +306,57 @@ func TestTUISnapshotCreateModalAndErrors(t *testing.T) {
 		t.Fatalf("expected snapshot error feedback, got err=%v msg=%q", m.feedbackIsErr, m.feedback)
 	}
 }
+
+func TestTUIRelationsBadgeDetailAndModal(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+
+	a, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Deploy app", ProjectKey: "INBOX", Status: domain.StatusTodo})
+	b, _ := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Write migration", ProjectKey: "INBOX", Status: domain.StatusTodo})
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	// Select task A and link it blocked_by B through the modal.
+	for i, task := range m.filteredTasks {
+		if task.ID == a.ID {
+			m.cursor = i
+		}
+	}
+	m.startRelationForm(false)
+	m.relationTargetInput.SetValue(b.Code)
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if m.feedbackIsErr || !strings.Contains(m.feedback, "Relación creada") {
+		t.Fatalf("expected relation created feedback, got err=%v %q", m.feedbackIsErr, m.feedback)
+	}
+	if got := m.relationSummary[a.ID].OpenBlockedBy; got != 1 {
+		t.Fatalf("expected 1 open blocker on %s, got %d", a.Code, got)
+	}
+	if view := m.View(); !strings.Contains(view, "⛔1") {
+		t.Fatalf("expected blocked badge in list:\n%s", view)
+	}
+
+	// Detail shows relations section.
+	cmd = m.openDetail(*selectedPtr(t, m, a.ID))
+	m = runModelCmd(t, m, cmd)
+	m.syncWidgets()
+	if view := m.View(); !strings.Contains(view, "bloqueada por "+b.Code) {
+		t.Fatalf("expected relation in detail panel:\n%s", view)
+	}
+}
+
+func selectedPtr(t *testing.T, m Model, id int64) *domain.Task {
+	t.Helper()
+	for i := range m.allTasks {
+		if m.allTasks[i].ID == id {
+			return &m.allTasks[i]
+		}
+	}
+	t.Fatalf("task %d not found", id)
+	return nil
+}

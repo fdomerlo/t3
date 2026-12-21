@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/fdomerlo/t3/internal/domain"
@@ -29,6 +30,8 @@ func resolveSyncConflict(_ context.Context, in git.ConflictInput) (git.ConflictR
 		return resolveFocusSettingsConflict(in)
 	case path == "views.json":
 		return resolveViewsConflict(in)
+	case path == "relations.json":
+		return resolveRelationsConflict(in)
 	case path == "meta.json":
 		return resolveMetaConflict(in)
 	case path == ".gitattributes":
@@ -164,6 +167,36 @@ func resolveLabelsConflict(in git.ConflictInput) (git.ConflictResolution, error)
 	if merged == nil {
 		merged = []string{}
 	}
+	encoded, err := encodeDeterministicJSON(merged)
+	if err != nil {
+		return git.ConflictResolution{}, err
+	}
+	return git.ConflictResolution{Content: encoded}, nil
+}
+
+func resolveRelationsConflict(in git.ConflictInput) (git.ConflictResolution, error) {
+	var a, b []syncRelationFile
+	if in.HasOurs {
+		if err := json.Unmarshal(in.Ours, &a); err != nil {
+			return git.ConflictResolution{}, fmt.Errorf("%w: parse ours relations.json: %v", git.ErrConflict, err)
+		}
+	}
+	if in.HasTheirs {
+		if err := json.Unmarshal(in.Theirs, &b); err != nil {
+			return git.ConflictResolution{}, fmt.Errorf("%w: parse theirs relations.json: %v", git.ErrConflict, err)
+		}
+	}
+	seen := make(map[string]bool, len(a)+len(b))
+	merged := make([]syncRelationFile, 0, len(a)+len(b))
+	for _, r := range append(a, b...) {
+		k := r.SourceSyncID + "|" + r.TargetSyncID + "|" + string(r.Kind)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		merged = append(merged, r)
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].SyncID < merged[j].SyncID })
 	encoded, err := encodeDeterministicJSON(merged)
 	if err != nil {
 		return git.ConflictResolution{}, err

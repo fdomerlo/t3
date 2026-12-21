@@ -15,7 +15,7 @@ description: >-
 - **Prefer MCP tools** (`t3_*` and `t3://context/active`) when connected to `t3 mcp`.
 - **Use CLI (`t3 ... --json`)** as fallback or in shell scripts/automation (pass `--json` to read commands for clean, ANSI-free JSON).
 
-For the full parameter reference of all 21 MCP tools and CLI equivalents, see [references/tools.md](./references/tools.md).
+For the full parameter reference of all 22 MCP tools and CLI equivalents, see [references/tools.md](./references/tools.md).
 
 ---
 

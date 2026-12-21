@@ -45,19 +45,20 @@ type appRuntime struct {
 }
 
 type runtimeServices struct {
-	task        *service.TaskService
-	timer       *service.TimerService
-	project     *service.ProjectService
-	cycle       *service.CycleService
-	report      *service.ReportService
-	review      *service.ReviewService
-	agenda      *service.AgendaService
-	goal        *service.GoalService
-	budget      *service.BudgetService
-	transfer    *service.TransferService
-	label       *service.LabelService
-	checklist   *service.ChecklistService
-	note        *service.NoteService
+	task                *service.TaskService
+	timer               *service.TimerService
+	project             *service.ProjectService
+	cycle               *service.CycleService
+	report              *service.ReportService
+	review              *service.ReviewService
+	agenda              *service.AgendaService
+	goal                *service.GoalService
+	budget              *service.BudgetService
+	transfer            *service.TransferService
+	label               *service.LabelService
+	checklist           *service.ChecklistService
+	note                *service.NoteService
+	relation            *service.RelationService
 	sync                *service.SyncService
 	syncBackup          service.SyncBackupFunc
 	snapshotFn          func(ctx context.Context, destPath string, overwrite bool) (int64, error)
@@ -135,6 +136,7 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		service.WithSyncSnapshotChecklists(store),
 		service.WithSyncSnapshotNotes(store),
 		service.WithSyncSnapshotGoals(store),
+		service.WithSyncSnapshotRelations(store),
 	)
 	syncOpts := []service.SyncOption{
 		service.WithSyncDBPath(dbPath),
@@ -160,18 +162,19 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 			service.WithTaskChecklistRepository(store),
 			service.WithTaskLocation(r.location),
 		),
-		timer:     service.NewTimerService(store, store, service.WithTimerClock(r.clock)),
-		project:   service.NewProjectService(store, service.WithProjectClock(r.clock)),
-		cycle:     service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
-		report:    reportSvc,
-		review:    reviewSvc,
-		agenda:    agendaSvc,
-		goal:      goalSvc,
-		budget:    budgetSvc,
-		transfer:  service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store), service.WithTransferNoteRepository(store), service.WithTransferBudgetRepository(store)),
-		label:       service.NewLabelService(store),
-		checklist:   service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
-		note:        service.NewNoteService(store, store, service.WithNoteClock(r.clock)),
+		timer:               service.NewTimerService(store, store, service.WithTimerClock(r.clock)),
+		project:             service.NewProjectService(store, service.WithProjectClock(r.clock)),
+		cycle:               service.NewCycleService(store, store, service.WithCycleClock(r.clock)),
+		report:              reportSvc,
+		review:              reviewSvc,
+		agenda:              agendaSvc,
+		goal:                goalSvc,
+		budget:              budgetSvc,
+		transfer:            service.NewTransferService(store, store, store, store, service.WithTransferClock(r.clock), service.WithTransferLabelRepository(store), service.WithTransferChecklistRepository(store), service.WithTransferNoteRepository(store), service.WithTransferBudgetRepository(store), service.WithTransferRelationRepository(store)),
+		label:               service.NewLabelService(store),
+		checklist:           service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
+		note:                service.NewNoteService(store, store, service.WithNoteClock(r.clock)),
+		relation:            service.NewRelationService(store, store, service.WithRelationClock(r.clock)),
 		sync:                service.NewSyncService(snapStore, syncOpts...),
 		syncBackup:          makeSyncBackupFunc(store),
 		migrationBackupPath: migrationBackupPath,
@@ -265,21 +268,22 @@ func NewRootCmd(opts Options) *cobra.Command {
 			}
 
 			cfg := tui.Config{
-				TaskSvc:          svcs.task,
-				TimerSvc:         svcs.timer,
-				ProjectSvc:       svcs.project,
-				CycleSvc:         svcs.cycle,
-				ReportSvc:        svcs.report,
-				ReviewSvc:        svcs.review,
-				AgendaSvc:        svcs.agenda,
-				GoalSvc:          svcs.goal,
-				BudgetSvc:        svcs.budget,
-				LabelSvc:         svcs.label,
-				ChecklistSvc:     svcs.checklist,
-				NoteSvc:          svcs.note,
-				TransferSvc:      svcs.transfer,
-				SyncSvc:          service.NewSyncService(svcs.sync.Snapshot(), tuiSyncOpts...),
-				SnapshotFunc:     svcs.snapshotFn,
+				TaskSvc:      svcs.task,
+				TimerSvc:     svcs.timer,
+				ProjectSvc:   svcs.project,
+				CycleSvc:     svcs.cycle,
+				ReportSvc:    svcs.report,
+				ReviewSvc:    svcs.review,
+				AgendaSvc:    svcs.agenda,
+				GoalSvc:      svcs.goal,
+				BudgetSvc:    svcs.budget,
+				LabelSvc:     svcs.label,
+				ChecklistSvc: svcs.checklist,
+				NoteSvc:      svcs.note,
+				TransferSvc:  svcs.transfer,
+				SyncSvc:      service.NewSyncService(svcs.sync.Snapshot(), tuiSyncOpts...),
+				RelationSvc:  svcs.relation,
+				SnapshotFunc: svcs.snapshotFn,
 				DoctorRunner: func(diagCtx context.Context) doctor.Report {
 					return doctor.Run(diagCtx, doctor.Options{
 						DBFlag:         rt.dbFlag,
@@ -348,6 +352,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 		newExportCmd(rt),
 		newImportCmd(rt),
 		newSnapshotCmd(rt),
+		newRelationCmd(rt),
 		newSyncCmd(rt),
 		newDoctorCmd(rt),
 		newMCPCmd(rt),

@@ -55,8 +55,8 @@ func TestMCPToolSchemaAndErrorContracts(t *testing.T) {
 	if err := json.Unmarshal(resps[4].Result, &listRes); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listRes.Tools) != 21 {
-		t.Fatalf("expected 21 MCP tools, got %d", len(listRes.Tools))
+	if len(listRes.Tools) != 22 {
+		t.Fatalf("expected 22 MCP tools, got %d", len(listRes.Tools))
 	}
 	seen := make(map[string]bool, len(listRes.Tools))
 	for _, tool := range listRes.Tools {

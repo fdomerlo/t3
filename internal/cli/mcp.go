@@ -29,13 +29,14 @@ func newMCPCmd(rt *appRuntime) *cobra.Command {
 				Agenda:     svcs.agenda,
 				Goals:      svcs.goal,
 				Budgets:    svcs.budget,
+				Relations:  svcs.relation,
 				Reports:    svcs.report,
 				Reviews:    svcs.review,
 				Sync:       svcs.sync,
 				Version:    rt.version,
-				In:       cmd.InOrStdin(),
-				Out:      cmd.OutOrStdout(),
-				Err:      cmd.ErrOrStderr(),
+				In:         cmd.InOrStdin(),
+				Out:        cmd.OutOrStdout(),
+				Err:        cmd.ErrOrStderr(),
 			})
 			if err != nil {
 				return err

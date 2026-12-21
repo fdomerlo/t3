@@ -42,6 +42,7 @@ type Config struct {
 	NoteSvc          *service.NoteService
 	TransferSvc      *service.TransferService
 	SyncSvc          *service.SyncService
+	RelationSvc      *service.RelationService
 	DoctorRunner     func(context.Context) doctor.Report
 	SnapshotFunc     func(ctx context.Context, destPath string, overwrite bool) (int64, error)
 	DataVersion      func(context.Context) (int64, error)

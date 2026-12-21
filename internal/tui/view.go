@@ -105,6 +105,9 @@ func (m Model) renderTopChrome(w int) []string {
 	if m.mode == modeSnapshotCreate {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderSnapshotCreateForm(maxInt(w-6, 16))))
 	}
+	if m.mode == modeRelation {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderRelationForm(maxInt(w-6, 16))))
+	}
 	if m.mode == modeSyncMenu {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderSyncMenu(maxInt(w-6, 16))))
 	}
@@ -694,6 +697,7 @@ func (m Model) renderTable(w int) string {
 		if t.Checklist.Total > 0 {
 			titleDisplay = fmt.Sprintf("%s [%d/%d]", titleDisplay, t.Checklist.Done, t.Checklist.Total)
 		}
+		titleDisplay += relationBadge(m.relationSummary[t.ID])
 		titleText := padRight(truncateText(titleDisplay, layout.titleWidth), layout.titleWidth)
 		titleStyle := baseStyle
 		if !isSelected && !isActive {
@@ -860,6 +864,7 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 	if len(task.Labels) > 0 {
 		lines = append(lines, m.styles.Muted.Render(truncateText("Labels: "+strings.Join(task.Labels, ", "), innerW)))
 	}
+	lines = append(lines, m.renderDetailRelations(innerW)...)
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 
 	switch m.mode {

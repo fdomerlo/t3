@@ -3,11 +3,12 @@
 ## MCP Resource
 - **`t3://context/active`** (`resources/list`, `resources/read`): lightweight JSON snapshot containing `generated_at`, `active_cycle`, `active_timer`, `in_progress_tasks`, `focus_progress`, and up to 5 recent `handoff` notes.
 
-## MCP Tools (21)
+## MCP Tools (22)
 
 | Tool | Purpose | Key Parameters |
 | :--- | :--- | :--- |
 | `t3_list_projects` | List projects (`key`, `name`) | *(none)* |
+| `t3_relation` | List, add, or delete task relations (`blocked_by` / `related`) | `action` (`list\|add\|delete`), `code`, `kind`, `target_code` |
 | `t3_project` | Create, rename, or delete empty projects | `action` (`list\|create\|rename\|delete`), `key`, `name` |
 | `t3_cycle` | Manage sprints/cycles (`close` migrates open tasks) | `action` (`list\|active\|create\|update\|activate\|close\|delete`), `id`, `name`, `start_date`, `end_date`, `active`, `next_cycle_id` |
 | `t3_list_tasks` | Query tasks with filters & search | `project`, `status`, `cycle` (`active\|none\|<id>`), `due` (`today\|upcoming\|overdue\|YYYY-MM-DD`), `label`, `search`, `limit` |

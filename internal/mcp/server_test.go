@@ -53,6 +53,7 @@ func newTestMCPServices(t *testing.T, now *time.Time) mcp.Dependencies {
 		Agenda:     service.NewAgendaService(store, store, store, store, service.WithAgendaClock(clock), service.WithAgendaLocation(time.UTC)),
 		Goals:      service.NewGoalService(store, reportSvc, service.WithGoalClock(clock), service.WithGoalLocation(time.UTC)),
 		Budgets:    service.NewBudgetService(store, store, store, store, store, service.WithBudgetClock(clock), service.WithBudgetLocation(time.UTC)),
+		Relations:  service.NewRelationService(store, store, service.WithRelationClock(clock)),
 		Reports:    reportSvc,
 		Reviews:    service.NewReviewService(reportSvc, store, store, store, service.WithReviewClock(clock), service.WithReviewLocation(time.UTC)),
 		Sync:       service.NewSyncService(snapStore, service.WithSyncClock(clock), service.WithSyncConfigPath(syncCfgPath)),
@@ -153,8 +154,8 @@ func TestMCPLifecycleToolsAndErrors(t *testing.T) {
 	if err := json.Unmarshal(resps[1].Result, &listToolsRes); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listToolsRes.Tools) != 21 {
-		t.Fatalf("got %d tools, want 21", len(listToolsRes.Tools))
+	if len(listToolsRes.Tools) != 22 {
+		t.Fatalf("got %d tools, want 22", len(listToolsRes.Tools))
 	}
 
 	// Helper to unwrap tools/call text content.

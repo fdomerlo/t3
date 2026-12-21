@@ -29,9 +29,9 @@ const (
 
 // Dependencies wires the domain services and I/O streams used by the MCP server.
 type Dependencies struct {
-	Projects *service.ProjectService
-	Cycles   *service.CycleService
-	Tasks    *service.TaskService
+	Projects   *service.ProjectService
+	Cycles     *service.CycleService
+	Tasks      *service.TaskService
 	Timers     *service.TimerService
 	Labels     *service.LabelService
 	Checklists *service.ChecklistService
@@ -39,6 +39,7 @@ type Dependencies struct {
 	Agenda     *service.AgendaService
 	Goals      *service.GoalService
 	Budgets    *service.BudgetService
+	Relations  *service.RelationService
 	Reports    *service.ReportService
 	Reviews    *service.ReviewService
 	Sync       *service.SyncService
@@ -53,9 +54,9 @@ type Dependencies struct {
 
 // Server implements a Model Context Protocol (JSON-RPC 2.0) server over stdio.
 type Server struct {
-	projects *service.ProjectService
-	cycles   *service.CycleService
-	tasks    *service.TaskService
+	projects   *service.ProjectService
+	cycles     *service.CycleService
+	tasks      *service.TaskService
 	timers     *service.TimerService
 	labels     *service.LabelService
 	checklists *service.ChecklistService
@@ -63,12 +64,13 @@ type Server struct {
 	agenda     *service.AgendaService
 	goals      *service.GoalService
 	budgets    *service.BudgetService
+	relations  *service.RelationService
 	reports    *service.ReportService
 	reviews    *service.ReviewService
 	syncSvc    *service.SyncService
 	version    string
-	clock    func() time.Time
-	location *time.Location
+	clock      func() time.Time
+	location   *time.Location
 
 	in          io.Reader
 	out         io.Writer
@@ -113,9 +115,9 @@ func NewServer(deps Dependencies) (*Server, error) {
 	}
 
 	s := &Server{
-		projects: deps.Projects,
-		cycles:   deps.Cycles,
-		tasks:    deps.Tasks,
+		projects:   deps.Projects,
+		cycles:     deps.Cycles,
+		tasks:      deps.Tasks,
 		timers:     deps.Timers,
 		labels:     deps.Labels,
 		checklists: deps.Checklists,
@@ -123,15 +125,16 @@ func NewServer(deps Dependencies) (*Server, error) {
 		agenda:     deps.Agenda,
 		goals:      deps.Goals,
 		budgets:    deps.Budgets,
+		relations:  deps.Relations,
 		reports:    deps.Reports,
 		reviews:    deps.Reviews,
 		syncSvc:    deps.Sync,
 		version:    ver,
-		clock:    clock,
-		location: location,
-		in:       in,
-		out:      out,
-		err:      errOut,
+		clock:      clock,
+		location:   location,
+		in:         in,
+		out:        out,
+		err:        errOut,
 	}
 	s.registerTools()
 	return s, nil

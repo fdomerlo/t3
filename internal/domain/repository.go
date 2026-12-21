@@ -99,6 +99,14 @@ type TimeBudgetRepository interface {
 	DeleteBudgetByScope(ctx context.Context, projectID, cycleID *int64) error
 }
 
+type TaskRelationRepository interface {
+	AddRelation(ctx context.Context, rel TaskRelation) (TaskRelation, error)
+	DeleteRelation(ctx context.Context, sourceTaskID, targetTaskID int64, kind RelationKind) error
+	ListRelationsForTask(ctx context.Context, taskID int64) ([]TaskRelation, error)
+	ListAllRelations(ctx context.Context) ([]TaskRelation, error)
+	GetRelationBySyncID(ctx context.Context, syncID string) (TaskRelation, error)
+}
+
 type SyncRepository interface {
 	GetTaskBySyncID(ctx context.Context, syncID string) (Task, error)
 	GetCycleBySyncID(ctx context.Context, syncID string) (Cycle, error)

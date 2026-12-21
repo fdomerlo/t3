@@ -112,6 +112,14 @@ type ExportBudget struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
+type ExportRelation struct {
+	SyncID     string              `json:"sync_id,omitempty"`
+	SourceCode string              `json:"source_code"`
+	TargetCode string              `json:"target_code"`
+	Kind       domain.RelationKind `json:"kind"`
+	CreatedAt  time.Time           `json:"created_at,omitempty"`
+}
+
 type ExportBundle struct {
 	Version     int               `json:"version"`
 	ExportedAt  time.Time         `json:"exported_at"`
@@ -119,6 +127,7 @@ type ExportBundle struct {
 	Cycles      []ExportCycle     `json:"cycles"`
 	Labels      []string          `json:"labels,omitempty"`
 	Budgets     []ExportBudget    `json:"budgets,omitempty"`
+	Relations   []ExportRelation  `json:"relations,omitempty"`
 	Tasks       []ExportTask      `json:"tasks"`
 	TimeEntries []ExportTimeEntry `json:"time_entries"`
 }
@@ -132,10 +141,10 @@ type ExportInput struct {
 }
 
 type ImportInput struct {
-	Format             TransferFormat
-	Data               []byte
-	DefaultProjectKey  string
-	OnConflict         ConflictStrategy
+	Format            TransferFormat
+	Data              []byte
+	DefaultProjectKey string
+	OnConflict        ConflictStrategy
 }
 
 type ImportOutcome struct {
@@ -159,6 +168,7 @@ type TransferService struct {
 	checklists domain.ChecklistRepository
 	notes      domain.NoteRepository
 	budgets    domain.TimeBudgetRepository
+	relations  domain.TaskRelationRepository
 	now        Clock
 }
 
@@ -200,6 +210,14 @@ func WithTransferBudgetRepository(budgets domain.TimeBudgetRepository) TransferO
 	return func(s *TransferService) {
 		if budgets != nil {
 			s.budgets = budgets
+		}
+	}
+}
+
+func WithTransferRelationRepository(relations domain.TaskRelationRepository) TransferOption {
+	return func(s *TransferService) {
+		if relations != nil {
+			s.relations = relations
 		}
 	}
 }
@@ -481,6 +499,31 @@ func (s *TransferService) Export(ctx context.Context, input ExportInput) (Export
 				continue
 			}
 			bundle.Budgets = append(bundle.Budgets, eb)
+		}
+	}
+
+	if s.relations != nil {
+		rels, err := s.relations.ListAllRelations(ctx)
+		if err != nil {
+			return ExportBundle{}, nil, err
+		}
+		taskCodeByID := make(map[int64]string, len(tasks))
+		for _, t := range tasks {
+			taskCodeByID[t.ID] = t.Code
+		}
+		for _, r := range rels {
+			srcCode, okSrc := taskCodeByID[r.SourceTaskID]
+			tgtCode, okTgt := taskCodeByID[r.TargetTaskID]
+			if !okSrc || !okTgt {
+				continue
+			}
+			bundle.Relations = append(bundle.Relations, ExportRelation{
+				SyncID:     r.SyncID,
+				SourceCode: srcCode,
+				TargetCode: tgtCode,
+				Kind:       r.Kind,
+				CreatedAt:  r.CreatedAt.UTC(),
+			})
 		}
 	}
 
@@ -985,6 +1028,56 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 			}); err != nil {
 				return outcome, err
 			}
+		}
+	}
+
+	// 6. Import TaskRelations idempotently (skip duplicates/cycles with warnings).
+	if s.relations != nil && len(bundle.Relations) > 0 {
+		allTasksAfter, err := s.tasks.ListTasks(ctx, domain.TaskFilter{})
+		if err != nil {
+			return outcome, err
+		}
+		taskIDByCode := make(map[string]int64, len(allTasksAfter))
+		for _, t := range allTasksAfter {
+			taskIDByCode[strings.ToUpper(strings.TrimSpace(t.Code))] = t.ID
+		}
+		existingRels, err := s.relations.ListAllRelations(ctx)
+		if err != nil {
+			return outcome, err
+		}
+		for _, er := range bundle.Relations {
+			kind, err := domain.ParseRelationKind(string(er.Kind))
+			if err != nil {
+				outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("skipped invalid relation kind %q", er.Kind))
+				continue
+			}
+			srcID, okSrc := taskIDByCode[strings.ToUpper(strings.TrimSpace(er.SourceCode))]
+			tgtID, okTgt := taskIDByCode[strings.ToUpper(strings.TrimSpace(er.TargetCode))]
+			if !okSrc || !okTgt || srcID == tgtID {
+				continue
+			}
+			if kind == domain.RelationBlockedBy && createsBlockedByCycle(existingRels, srcID, tgtID) {
+				outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("skipped cyclic relation %s blocked_by %s", er.SourceCode, er.TargetCode))
+				continue
+			}
+			createdAt := er.CreatedAt
+			if createdAt.IsZero() {
+				createdAt = now
+			}
+			added, err := s.relations.AddRelation(ctx, domain.TaskRelation{
+				SyncID:       er.SyncID,
+				SourceTaskID: srcID,
+				TargetTaskID: tgtID,
+				Kind:         kind,
+				CreatedAt:    createdAt.UTC(),
+			})
+			if errors.Is(err, domain.ErrRelationExists) {
+				continue
+			}
+			if err != nil {
+				return outcome, err
+			}
+			existingRels = append(existingRels, added)
 		}
 	}
 

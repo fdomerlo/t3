@@ -377,6 +377,14 @@ func (s *Server) handleGetTask(ctx context.Context, rawArgs json.RawMessage) (an
 			notesOut = append(notesOut, toTaskNotePayload(n))
 		}
 	}
+	relationsOut := make([]service.TaskRelationItem, 0)
+	if s.relations != nil {
+		rels, err := s.relations.ListByTaskID(ctx, task.ID)
+		if err != nil {
+			return nil, err
+		}
+		relationsOut = append(relationsOut, rels...)
+	}
 
 	resp := map[string]any{
 		"id":               item.ID,
@@ -397,6 +405,7 @@ func (s *Server) handleGetTask(ctx context.Context, rawArgs json.RawMessage) (an
 		"updated_at":       task.UpdatedAt.UTC().Format(time.RFC3339),
 		"checklist_items":  checklistOut,
 		"notes":            notesOut,
+		"relations":        relationsOut,
 		"time_entries":     toTimeEntryPayloads(entries, s.now()),
 	}
 	if task.CompletedAt != nil {

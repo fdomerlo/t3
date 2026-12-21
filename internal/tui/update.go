@@ -36,6 +36,8 @@ type dataLoadedMsg struct {
 	detailEntries   []domain.TimeEntry
 	detailChecklist []domain.ChecklistItem
 	detailNotes     []domain.TaskNote
+	relationSummary map[int64]service.TaskRelationSummary
+	detailRelations []service.TaskRelationItem
 	loadedAt        time.Time
 	selectTaskID    int64
 	loadSeq         uint64
@@ -57,6 +59,7 @@ type detailLoadedMsg struct {
 	entries   []domain.TimeEntry
 	checklist []domain.ChecklistItem
 	notes     []domain.TaskNote
+	relations []service.TaskRelationItem
 	err       error
 }
 
@@ -291,12 +294,19 @@ func (m Model) loadDetailCmd(taskID int64) tea.Cmd {
 				return detailLoadedMsg{seq: seq, taskID: taskID, err: err}
 			}
 		}
+		var rels []service.TaskRelationItem
+		if m.relationSvc != nil {
+			if r, rerr := m.relationSvc.ListByTaskID(m.ctx, taskID); rerr == nil {
+				rels = r
+			}
+		}
 		return detailLoadedMsg{
 			seq:       seq,
 			taskID:    taskID,
 			entries:   entries,
 			checklist: checklist,
 			notes:     notes,
+			relations: rels,
 		}
 	}
 }
@@ -405,6 +415,18 @@ func (m Model) loadDataWithOptsCmd(selectTaskID int64, feedback string, navSeq u
 		}
 
 		var dataVer int64
+		var relSummary map[int64]service.TaskRelationSummary
+		var detailRels []service.TaskRelationItem
+		if m.relationSvc != nil {
+			if rs, rerr := m.relationSvc.SummaryByTask(m.ctx); rerr == nil {
+				relSummary = rs
+			}
+			if detailID > 0 {
+				if dr, rerr := m.relationSvc.ListByTaskID(m.ctx, detailID); rerr == nil {
+					detailRels = dr
+				}
+			}
+		}
 		if m.dataVersion != nil {
 			if v, err := m.dataVersion(m.ctx); err == nil {
 				dataVer = v
@@ -424,6 +446,8 @@ func (m Model) loadDataWithOptsCmd(selectTaskID int64, feedback string, navSeq u
 			detailEntries:   entries,
 			detailChecklist: checklist,
 			detailNotes:     notes,
+			relationSummary: relSummary,
+			detailRelations: detailRels,
 			loadedAt:        m.currentTime(),
 			selectTaskID:    selectTaskID,
 			loadSeq:         loadSeq,
@@ -774,6 +798,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case relationDoneMsg:
+		if msg.err != nil {
+			m.setFeedback("Relación: "+msg.err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		m.setFeedback(msg.feedback, false)
+		m.syncWidgets()
+		return m, m.loadDataCmd(0, msg.feedback)
+
 	case budgetListLoadedMsg:
 		if msg.err == nil && m.mode == modeBudget {
 			m.applyBudgetTargetsToScopes(msg.budgets)
@@ -864,6 +898,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.applyDetailLists(msg.entries, msg.checklist, msg.notes)
+		m.detailRelations = msg.relations
 		m.syncDetailViewport(false)
 		return m, nil
 
@@ -900,6 +935,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.activeCycle = msg.activeCycle
 		m.allTasks = msg.tasks
 		m.activeTimer = msg.active
+		m.relationSummary = msg.relationSummary
+		if !m.detailOpen || msg.detailTaskID == m.detailTaskID {
+			m.detailRelations = msg.detailRelations
+		}
 		m.focusProgress = msg.focusProgress
 		m.now = msg.loadedAt
 		if !msg.externalSync {
@@ -1006,6 +1045,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == modeDoctor {
 			return m.updateDoctorMode(msg)
+		}
+		if m.mode == modeRelation {
+			return m.updateRelationMode(msg)
 		}
 		if m.mode == modeSnapshotCreate {
 			return m.updateSnapshotCreateMode(msg)

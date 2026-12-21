@@ -106,6 +106,7 @@ const (
 	modeBudget
 	modeDoctor
 	modeSnapshotCreate
+	modeRelation
 	modeSyncMenu
 	modeSyncInit
 	modeProjectMenu
@@ -201,6 +202,7 @@ type Model struct {
 	noteSvc      *service.NoteService
 	transferSvc  *service.TransferService
 	syncSvc      *service.SyncService
+	relationSvc  *service.RelationService
 	doctorRunner func(context.Context) doctor.Report
 	snapshotFn   func(ctx context.Context, destPath string, overwrite bool) (int64, error)
 	dataVersion  func(context.Context) (int64, error)
@@ -293,6 +295,13 @@ type Model struct {
 	snapshotPathInput textinput.Model
 	snapshotOverwrite bool
 	snapshotFieldIdx  int
+
+	relationSummary     map[int64]service.TaskRelationSummary
+	detailRelations     []service.TaskRelationItem
+	relationTargetInput textinput.Model
+	relationKindIdx     int
+	relationFieldIdx    int
+	relationRemove      bool
 
 	detailViewport viewport.Model
 	reviewViewport viewport.Model
@@ -574,6 +583,12 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	snapshotPathIn.CharLimit = 240
 	snapshotPathIn.Width = 48
 
+	relationTargetIn := textinput.New()
+	relationTargetIn.Placeholder = "T3-12"
+	relationTargetIn.Prompt = ""
+	relationTargetIn.CharLimit = 40
+	relationTargetIn.Width = 24
+
 	syncRemoteIn := textinput.New()
 	syncRemoteIn.Placeholder = "git@github.com:usuario/t3-data.git"
 	syncRemoteIn.Prompt = ""
@@ -634,94 +649,96 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	}
 
 	m := Model{
-		ctx:               ctx,
-		taskSvc:           cfg.TaskSvc,
-		timerSvc:          cfg.TimerSvc,
-		projectSvc:        cfg.ProjectSvc,
-		cycleSvc:          cfg.CycleSvc,
-		reportSvc:         cfg.ReportSvc,
-		reviewSvc:         cfg.ReviewSvc,
-		agendaSvc:         cfg.AgendaSvc,
-		goalSvc:           cfg.GoalSvc,
-		budgetSvc:         cfg.BudgetSvc,
-		labelSvc:          cfg.LabelSvc,
-		checklistSvc:      cfg.ChecklistSvc,
-		noteSvc:           cfg.NoteSvc,
-		transferSvc:       cfg.TransferSvc,
-		syncSvc:           cfg.SyncSvc,
-		doctorRunner:      cfg.DoctorRunner,
-		snapshotFn:        cfg.SnapshotFunc,
-		dataVersion:       cfg.DataVersion,
-		clock:             cfg.Clock,
-		location:          loc,
-		notifier:          cfg.Notifier,
-		bell:              cfg.Bell,
-		baseDurations:     make(map[int64]time.Duration),
-		selectedTaskIDs:   make(map[int64]bool),
-		reviewActions:     make(map[int64]service.CarryOverAction),
-		reviewSelectedIDs: make(map[int64]bool),
-		agendaSelectedIDs: make(map[int64]bool),
-		now:               time.Now().UTC(),
-		filterMode:        FilterActive,
-		mode:              modeNormal,
-		detailSection:     detailSecEntries,
-		checklistInput:    checklistIn,
-		noteInput:         noteIn,
-		pomodoroPhase:     pomodoroFocus,
-		pomodoroDur:       pomoDur,
-		breakDur:          brkDur,
-		pomodoroRemaining: pomoDur,
-		lastActivity:      time.Now().UTC(),
-		idleThreshold:     DefaultIdleThreshold,
-		tickSeq:           new(atomic.Uint64),
-		loadSeq:           new(atomic.Uint64),
-		detailSeq:         new(atomic.Uint64),
-		navSeq:            new(atomic.Uint64),
-		detailViewport:    detailVP,
-		reviewViewport:    reviewVP,
-		reportViewport:    reportVP,
-		reportPeriod:      service.PeriodToday,
-		agendaViewport:    agendaVP,
-		doctorViewport:    doctorVP,
-		agendaDate:        "today",
-		exportFormat:      service.FormatJSON,
-		importConflict:    service.ConflictSkip,
-		newTaskInput:      newTaskIn,
-		searchInput:       searchIn,
-		editTitleInput:    editTitleIn,
-		editDescInput:     editDescIn,
-		editEstInput:      editEstIn,
-		editDueInput:      editDueIn,
-		editRecurInput:    editRecurIn,
-		editLabelsInput:   editLabelsIn,
-		entryDurInput:     entryDurIn,
-		entryNoteInput:    entryNoteIn,
-		cycleNameInput:    cycleNameIn,
-		cycleStartInput:   cycleStartIn,
-		cycleEndInput:     cycleEndIn,
-		projectKeyInput:   projectKeyIn,
-		projectNameInput:  projectNameIn,
-		syncRemoteInput:   syncRemoteIn,
-		syncBranchInput:   syncBranchIn,
-		syncIncludeViews:  true,
-		paletteInput:      paletteIn,
-		saveViewInput:     saveViewIn,
-		exportPathInput:   exportPathIn,
-		importPathInput:   importPathIn,
-		batchLabelInput:   batchLabelIn,
-		goalDailyInput:    goalDailyIn,
-		goalWeeklyInput:   goalWeeklyIn,
-		goalBreakInput:    goalBreakIn,
-		budgetTargetInput: budgetTargetIn,
-		snapshotPathInput: snapshotPathIn,
-		help:              h,
-		keys:              DefaultKeyMap(),
-		styles:            styles,
-		version:           ver,
-		commit:            strings.TrimSpace(cfg.Commit),
-		startupNotice:     strings.TrimSpace(cfg.StartupNotice),
-		width:             100,
-		height:            30,
+		ctx:                 ctx,
+		taskSvc:             cfg.TaskSvc,
+		timerSvc:            cfg.TimerSvc,
+		projectSvc:          cfg.ProjectSvc,
+		cycleSvc:            cfg.CycleSvc,
+		reportSvc:           cfg.ReportSvc,
+		reviewSvc:           cfg.ReviewSvc,
+		agendaSvc:           cfg.AgendaSvc,
+		goalSvc:             cfg.GoalSvc,
+		budgetSvc:           cfg.BudgetSvc,
+		labelSvc:            cfg.LabelSvc,
+		checklistSvc:        cfg.ChecklistSvc,
+		noteSvc:             cfg.NoteSvc,
+		transferSvc:         cfg.TransferSvc,
+		syncSvc:             cfg.SyncSvc,
+		relationSvc:         cfg.RelationSvc,
+		doctorRunner:        cfg.DoctorRunner,
+		snapshotFn:          cfg.SnapshotFunc,
+		dataVersion:         cfg.DataVersion,
+		clock:               cfg.Clock,
+		location:            loc,
+		notifier:            cfg.Notifier,
+		bell:                cfg.Bell,
+		baseDurations:       make(map[int64]time.Duration),
+		selectedTaskIDs:     make(map[int64]bool),
+		reviewActions:       make(map[int64]service.CarryOverAction),
+		reviewSelectedIDs:   make(map[int64]bool),
+		agendaSelectedIDs:   make(map[int64]bool),
+		now:                 time.Now().UTC(),
+		filterMode:          FilterActive,
+		mode:                modeNormal,
+		detailSection:       detailSecEntries,
+		checklistInput:      checklistIn,
+		noteInput:           noteIn,
+		pomodoroPhase:       pomodoroFocus,
+		pomodoroDur:         pomoDur,
+		breakDur:            brkDur,
+		pomodoroRemaining:   pomoDur,
+		lastActivity:        time.Now().UTC(),
+		idleThreshold:       DefaultIdleThreshold,
+		tickSeq:             new(atomic.Uint64),
+		loadSeq:             new(atomic.Uint64),
+		detailSeq:           new(atomic.Uint64),
+		navSeq:              new(atomic.Uint64),
+		detailViewport:      detailVP,
+		reviewViewport:      reviewVP,
+		reportViewport:      reportVP,
+		reportPeriod:        service.PeriodToday,
+		agendaViewport:      agendaVP,
+		doctorViewport:      doctorVP,
+		agendaDate:          "today",
+		exportFormat:        service.FormatJSON,
+		importConflict:      service.ConflictSkip,
+		newTaskInput:        newTaskIn,
+		searchInput:         searchIn,
+		editTitleInput:      editTitleIn,
+		editDescInput:       editDescIn,
+		editEstInput:        editEstIn,
+		editDueInput:        editDueIn,
+		editRecurInput:      editRecurIn,
+		editLabelsInput:     editLabelsIn,
+		entryDurInput:       entryDurIn,
+		entryNoteInput:      entryNoteIn,
+		cycleNameInput:      cycleNameIn,
+		cycleStartInput:     cycleStartIn,
+		cycleEndInput:       cycleEndIn,
+		projectKeyInput:     projectKeyIn,
+		projectNameInput:    projectNameIn,
+		syncRemoteInput:     syncRemoteIn,
+		syncBranchInput:     syncBranchIn,
+		syncIncludeViews:    true,
+		paletteInput:        paletteIn,
+		saveViewInput:       saveViewIn,
+		exportPathInput:     exportPathIn,
+		importPathInput:     importPathIn,
+		batchLabelInput:     batchLabelIn,
+		goalDailyInput:      goalDailyIn,
+		goalWeeklyInput:     goalWeeklyIn,
+		goalBreakInput:      goalBreakIn,
+		budgetTargetInput:   budgetTargetIn,
+		snapshotPathInput:   snapshotPathIn,
+		relationTargetInput: relationTargetIn,
+		help:                h,
+		keys:                DefaultKeyMap(),
+		styles:              styles,
+		version:             ver,
+		commit:              strings.TrimSpace(cfg.Commit),
+		startupNotice:       strings.TrimSpace(cfg.StartupNotice),
+		width:               100,
+		height:              30,
 	}
 
 	if cfg.ViewStore != nil {

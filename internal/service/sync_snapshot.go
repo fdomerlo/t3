@@ -45,13 +45,13 @@ type SyncApplySummary struct {
 	ProjectsCreated      int      `json:"projects_created"`
 	ProjectsDeleted      int      `json:"projects_deleted,omitempty"`
 	CyclesUpserted       int      `json:"cycles_upserted"`
-	CyclesDeleted      int      `json:"cycles_deleted"`
-	LabelsCreated      int      `json:"labels_created"`
-	LabelsDeleted      int      `json:"labels_deleted"`
-	TasksCreated       int      `json:"tasks_created"`
-	TasksUpdated       int      `json:"tasks_updated"`
-	TasksDeleted       int      `json:"tasks_deleted"`
-	TasksRenumbered    int      `json:"tasks_renumbered"`
+	CyclesDeleted        int      `json:"cycles_deleted"`
+	LabelsCreated        int      `json:"labels_created"`
+	LabelsDeleted        int      `json:"labels_deleted"`
+	TasksCreated         int      `json:"tasks_created"`
+	TasksUpdated         int      `json:"tasks_updated"`
+	TasksDeleted         int      `json:"tasks_deleted"`
+	TasksRenumbered      int      `json:"tasks_renumbered"`
 	TimeEntriesCreated   int      `json:"time_entries_created"`
 	TimeEntriesUpdated   int      `json:"time_entries_updated"`
 	TimeEntriesDeleted   int      `json:"time_entries_deleted"`
@@ -117,6 +117,14 @@ func ValidateSyncSnapshotMeta(dir string) (bool, error) {
 		)
 	}
 	return true, nil
+}
+
+type syncRelationFile struct {
+	SyncID       string              `json:"sync_id"`
+	SourceSyncID string              `json:"source_sync_id"`
+	TargetSyncID string              `json:"target_sync_id"`
+	Kind         domain.RelationKind `json:"kind"`
+	CreatedAt    time.Time           `json:"created_at"`
 }
 
 type syncProjectFile struct {
@@ -202,6 +210,7 @@ type SyncSnapshotStore struct {
 	checklists domain.ChecklistRepository
 	notes      domain.NoteRepository
 	goals      domain.FocusGoalRepository
+	relations  domain.TaskRelationRepository
 	sync       domain.SyncRepository
 	now        Clock
 }
@@ -228,6 +237,14 @@ func WithSyncSnapshotGoals(repo domain.FocusGoalRepository) SyncSnapshotOption {
 	return func(s *SyncSnapshotStore) {
 		if repo != nil {
 			s.goals = repo
+		}
+	}
+}
+
+func WithSyncSnapshotRelations(repo domain.TaskRelationRepository) SyncSnapshotOption {
+	return func(s *SyncSnapshotStore) {
+		if repo != nil {
+			s.relations = repo
 		}
 	}
 }
@@ -262,6 +279,11 @@ func NewSyncSnapshotStore(
 	if store.notes == nil {
 		if nr, ok := tasks.(domain.NoteRepository); ok {
 			store.notes = nr
+		}
+	}
+	if store.relations == nil {
+		if rr, ok := tasks.(domain.TaskRelationRepository); ok {
+			store.relations = rr
 		}
 	}
 	return store
@@ -583,6 +605,45 @@ func (s *SyncSnapshotStore) ExportToDir(ctx context.Context, opts ExportDirOptio
 				BreakEveryMinutes: settings.BreakEveryMinutes,
 				UpdatedAt:         settings.UpdatedAt.UTC(),
 			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	if s.relations != nil {
+		rels, err := s.relations.ListAllRelations(ctx)
+		if err != nil {
+			return nil, err
+		}
+		syncIDByTaskID := make(map[int64]string, len(tasks))
+		for _, t := range tasks {
+			syncIDByTaskID[t.ID] = t.SyncID
+		}
+		var outRels []syncRelationFile
+		for _, r := range rels {
+			srcSID, okSrc := syncIDByTaskID[r.SourceTaskID]
+			tgtSID, okTgt := syncIDByTaskID[r.TargetTaskID]
+			if !okSrc || !okTgt || srcSID == "" || tgtSID == "" {
+				continue
+			}
+			outRels = append(outRels, syncRelationFile{
+				SyncID:       r.SyncID,
+				SourceSyncID: srcSID,
+				TargetSyncID: tgtSID,
+				Kind:         r.Kind,
+				CreatedAt:    r.CreatedAt.UTC(),
+			})
+		}
+		sort.Slice(outRels, func(i, j int) bool {
+			return outRels[i].SyncID < outRels[j].SyncID
+		})
+		if len(outRels) > 0 {
+			if err := writeJSONIfChanged(filepath.Join(dir, "relations.json"), outRels); err != nil {
+				return nil, err
+			}
+		} else {
+			relPath := filepath.Join(dir, "relations.json")
+			if err := os.Remove(relPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
 		}
@@ -1258,6 +1319,55 @@ func (s *SyncSnapshotStore) ImportFromDir(ctx context.Context, opts ImportDirOpt
 					}
 					summary.FocusSettingsUpdated = true
 				}
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return summary, err
+		}
+	}
+
+	// 6.55. Import relations.json (idempotent union; skip cycles).
+	if s.relations != nil {
+		relPath := filepath.Join(dir, "relations.json")
+		var remoteRels []syncRelationFile
+		if err := readJSONFile(relPath, &remoteRels); err == nil {
+			allTasksNow, err := s.tasks.ListTasks(ctx, domain.TaskFilter{})
+			if err != nil {
+				return summary, err
+			}
+			taskIDBySyncID := make(map[string]int64, len(allTasksNow))
+			for _, t := range allTasksNow {
+				if t.SyncID != "" {
+					taskIDBySyncID[t.SyncID] = t.ID
+				}
+			}
+			existingRels, err := s.relations.ListAllRelations(ctx)
+			if err != nil {
+				return summary, err
+			}
+			for _, rr := range remoteRels {
+				srcID, okSrc := taskIDBySyncID[rr.SourceSyncID]
+				tgtID, okTgt := taskIDBySyncID[rr.TargetSyncID]
+				if !okSrc || !okTgt || srcID == tgtID || !rr.Kind.Valid() {
+					continue
+				}
+				if rr.Kind == domain.RelationBlockedBy && createsBlockedByCycle(existingRels, srcID, tgtID) {
+					summary.Warnings = append(summary.Warnings, fmt.Sprintf("skipped cyclic synced relation %s", rr.SyncID))
+					continue
+				}
+				added, err := s.relations.AddRelation(ctx, domain.TaskRelation{
+					SyncID:       rr.SyncID,
+					SourceTaskID: srcID,
+					TargetTaskID: tgtID,
+					Kind:         rr.Kind,
+					CreatedAt:    rr.CreatedAt.UTC(),
+				})
+				if errors.Is(err, domain.ErrRelationExists) {
+					continue
+				}
+				if err != nil {
+					return summary, err
+				}
+				existingRels = append(existingRels, added)
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return summary, err
