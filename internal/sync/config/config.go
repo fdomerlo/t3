@@ -26,23 +26,10 @@ const (
 	EnvXDGConfig = "XDG_CONFIG_HOME"
 	EnvXDGData   = "XDG_DATA_HOME"
 
-	appDirName       = "t3"
-	legacyAppDirName = "tui-task-traker"
-	configFileName   = "sync.json"
-	defaultRepoName  = "sync-repo"
+	appDirName      = "t3"
+	configFileName  = "sync.json"
+	defaultRepoName = "sync-repo"
 )
-
-func resolveWithLegacyFallback(base, name string) string {
-	newPath := filepath.Join(base, appDirName, name)
-	if _, err := os.Stat(newPath); err == nil {
-		return newPath
-	}
-	legacyPath := filepath.Join(base, legacyAppDirName, name)
-	if _, err := os.Stat(legacyPath); err == nil {
-		return legacyPath
-	}
-	return newPath
-}
 
 var ErrNotConfigured = errors.New("sync is not configured")
 
@@ -73,8 +60,7 @@ type Resolved struct {
 	Configured bool
 }
 
-// DefaultConfigPath returns $XDG_CONFIG_HOME/t3/sync.json (falling back to
-// legacy tui-task-traker/sync.json if only the legacy file exists).
+// DefaultConfigPath returns $XDG_CONFIG_HOME/t3/sync.json.
 func DefaultConfigPath() (string, error) {
 	return defaultConfigPath(os.Getenv, os.UserHomeDir)
 }
@@ -96,11 +82,10 @@ func defaultConfigPath(getenv func(string) string, homeDir func() (string, error
 		}
 		base = filepath.Join(home, ".config")
 	}
-	return resolveWithLegacyFallback(base, configFileName), nil
+	return filepath.Join(base, appDirName, configFileName), nil
 }
 
-// DefaultRepoDir returns $XDG_DATA_HOME/t3/sync-repo (falling back to legacy
-// tui-task-traker/sync-repo if only the legacy directory exists).
+// DefaultRepoDir returns $XDG_DATA_HOME/t3/sync-repo.
 func DefaultRepoDir() (string, error) {
 	return defaultRepoDir(os.Getenv, os.UserHomeDir)
 }
@@ -122,11 +107,10 @@ func defaultRepoDir(getenv func(string) string, homeDir func() (string, error)) 
 		}
 		base = filepath.Join(home, ".local", "share")
 	}
-	return resolveWithLegacyFallback(base, defaultRepoName), nil
+	return filepath.Join(base, appDirName, defaultRepoName), nil
 }
 
-// DefaultViewsPath returns $XDG_CONFIG_HOME/t3/views.json (falling back to
-// legacy tui-task-traker/views.json if only the legacy file exists).
+// DefaultViewsPath returns $XDG_CONFIG_HOME/t3/views.json.
 func DefaultViewsPath() (string, error) {
 	return defaultViewsPath(os.Getenv, os.UserHomeDir)
 }
@@ -148,7 +132,7 @@ func defaultViewsPath(getenv func(string) string, homeDir func() (string, error)
 		}
 		base = filepath.Join(home, ".config")
 	}
-	return resolveWithLegacyFallback(base, "views.json"), nil
+	return filepath.Join(base, appDirName, "views.json"), nil
 }
 
 // Load reads sync.json from path. When the file does not exist, configured is false and err is nil.

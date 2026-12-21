@@ -90,7 +90,7 @@ Because WAL-mode SQLite databases span multiple files (`data.db`, `data.db-wal`,
 
 ### 4. Multi-Device Git Sync (`internal/sync/git` & `SyncService`)
 
-To synchronize multiple workstations safely without overwriting binary SQLite files, `t3 sync` exports local state into a deterministic, partitioned Git working tree (`$XDG_DATA_HOME/t3/sync-repo`, falling back to legacy `tui-task-traker/sync-repo`) while keeping SQLite as the single source of truth:
+To synchronize multiple workstations safely without overwriting binary SQLite files, `t3 sync` exports local state into a deterministic, partitioned Git working tree (`$XDG_DATA_HOME/t3/sync-repo`) while keeping SQLite as the single source of truth:
 
 - **Stable identity & tombstones (`008_sync_identity.sql`)**: `cycles`, `tasks`, and `time_entries` carry a unique immutable `sync_id` (UUIDv4, backfilled automatically on existing DBs). Deletes record rows in `sync_tombstones` so removals propagate deterministically across devices. Checklist mutations strictly bump the parent task's `tasks.updated_at` so task-level LWW preserves checklist changes.
 - **Partitioned deterministic layout**: `projects.json`, `labels.json`, `cycles.json`, `focus_settings.json`, `views.json` (optional), `tombstones.json`, one JSON file per task (`tasks/<sync_id>.json`, embedding `labels`, `recurrence`, and `checklist`), and append-friendly monthly JSONL logs for closed time entries (`time_entries/YYYY-MM.jsonl`). Running timers (`ended_at == NULL`) remain strictly local until stopped.
@@ -116,7 +116,7 @@ To synchronize multiple workstations safely without overwriting binary SQLite fi
 - **Recovery runbook**:
   1. Run `t3 doctor` (or `t3 doctor --json`) to inspect DB integrity, migrations, and sync configuration.
   2. If a remote snapshot reports an incompatible `schema_version`, **upgrade `t3`** on this workstation before retrying `t3 sync`.
-  3. If a rebase stalls or a manual conflict occurs in the sync repo (`$XDG_DATA_HOME/t3/sync-repo` or legacy `tui-task-traker/sync-repo`), inspect with `git status` inside that directory, resolve or `git rebase --abort`, then re-run `t3 sync`.
+  3. If a rebase stalls or a manual conflict occurs in the sync repo (`$XDG_DATA_HOME/t3/sync-repo`), inspect with `git status` inside that directory, resolve or `git rebase --abort`, then re-run `t3 sync`.
   4. To roll back local state after an unwanted sync merge, close `t3` and restore the `.pre-sync.<timestamp>.bak` backup:
      ```bash
      t3 snapshot restore /path/to/data.db.pre-sync.<timestamp>.bak

@@ -1,11 +1,11 @@
 # Project Foundation — `t3` (Time & Task Tracker)
 
 ## 1. Visión y Propósito
-`t3` (*Time & Task Tracker*, antes `tui-task-traker`) es una herramienta de gestión de proyectos ágil y seguimiento de tiempo (*time tracking*) diseñada para terminal, orientada a ofrecer la velocidad de teclado y claridad estructural de **Linear** combinadas con el enfoque diario y control de tiempo de **SuperProductivity**.
+`t3` (*Time & Task Tracker*) es una herramienta de gestión de proyectos ágil y seguimiento de tiempo (*time tracking*) diseñada para terminal, orientada a ofrecer la velocidad de teclado y claridad estructural de **Linear** combinadas con el enfoque diario y control de tiempo de **SuperProductivity**.
 
 ## 2. Principios de Arquitectura
 - **Binario único y portable (`t3`):** compilado en Go sin dependencias externas en tiempo de ejecución (driver SQLite en Go puro para evitar CGO y facilitar compilación cruzada).
-- **Local-First:** toda operación de lectura/escritura ocurre contra una base de datos SQLite local (`$XDG_DATA_HOME/t3/data.db`, con fallback legacy a `tui-task-traker/data.db`, o ruta configurable vía `--db` / `T3_DB_PATH`), con snapshots consistentes y sincronización multi-dispositivo vía Git (`t3 sync`) o `rclone` (`--backend rclone`).
+- **Local-First:** toda operación de lectura/escritura ocurre contra una base de datos SQLite local (`$XDG_DATA_HOME/t3/data.db`, o ruta configurable vía `--db` / `T3_DB_PATH`), con snapshots consistentes y sincronización multi-dispositivo vía Git (`t3 sync`) o `rclone` (`--backend rclone`).
 - **Dualidad TUI + CLI + MCP:**
   - Ejecutar `t3` sin argumentos abre la interfaz interactiva (**TUI**).
   - Los subcomandos (`t3 add`, `t3 list`, `t3 move`, `t3 edit`, `t3 start`, `t3 stop`, `t3 status`, `t3 done`, `t3 checklist`, `t3 agenda`, `t3 goal`, `t3 report`, `t3 review`, `t3 cycle`, `t3 project`, `t3 label`, `t3 export`, `t3 import`, `t3 snapshot`, `t3 sync [init|status|pull|push]`) permiten automatización desde scripts, hooks o barras de estado (Waybar, tmux, etc.).

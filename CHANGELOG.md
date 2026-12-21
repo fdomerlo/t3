@@ -17,7 +17,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - **Automatic pre-migration backups & diagnostics (`T3-22`–`T3-25`):** `VACUUM INTO` safety backups (`<data.db>.pre-migration.<timestamp>.bak`, `0600`) before pending schema migrations, upgrade tests from `v0.8`/`v0.10`/`v0.13` fixtures, and read-only `t3 doctor` (`--json` + URL credential redaction).
 - **Sync hardening (`T3-26`–`T3-28`):** Versioned `meta.json` (`format`, `schema_version: 2`, `min_compatible_version: 1`), `ValidateSyncSnapshotMeta` with pre-sync backups (`<data.db>.pre-sync.<timestamp>.bak`), multi-device tests for skewed clocks/active timers/partial failures, and recovery runbook in `docs/ARCHITECTURE.md`.
 - **CLI/MCP contracts & UX (`T3-29`–`T3-32`):** `--json` added to `t3 project list`, `t3 cycle list`, `t3 label list`, and new `t3 log list <code|id> [--json]`; TUI/CLI/MCP parity matrix documented; typed contract tests for JSON and MCP error codes; polished empty states and contextual Reports help.
-- **Upgrade guide & versioning policy (`T3-37`):** Added [`docs/UPGRADE_v1.md`](docs/UPGRADE_v1.md) and documented SemVer/DB/sync compatibility policy.
+- **Upgrade guide & versioning policy (`T3-37`):** Added `docs/UPGRADE_v1.md` and documented SemVer/DB/sync compatibility policy.
 
 ### Earlier Releases
 

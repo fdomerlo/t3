@@ -3,14 +3,14 @@ name: t3-manager
 description: >-
   Manage projects, cycles, tasks, checklists, structured work-log notes (`t3_note`
   / `t3 note`), timers, reports, daily reviews, and on-demand Git sync in `t3`
-  (Time & Task Tracker, legacy `tui-task-traker`) via MCP or CLI. Use when starting a work session, tracking
+  (Time & Task Tracker) via MCP or CLI. Use when starting a work session, tracking
   progress, recording architectural decisions, blockers, or handoffs, or
   closing tasks and workdays tracked in `t3`.
 ---
 
 # `t3-manager` — Operational Protocol for `t3`
 
-`t3` follows one core split: **TUI for the human, MCP and CLI for the agent**, sharing the same local SQLite database (`$XDG_DATA_HOME/t3/data.db`, with automatic fallback to legacy `tui-task-traker/data.db`, overridden by `--db` or `T3_DB_PATH`). The TUI automatically reloads external MCP/CLI commits via `PRAGMA data_version`.
+`t3` follows one core split: **TUI for the human, MCP and CLI for the agent**, sharing the same local SQLite database (`$XDG_DATA_HOME/t3/data.db`, overridden by `--db` or `T3_DB_PATH`). The TUI automatically reloads external MCP/CLI commits via `PRAGMA data_version`.
 
 - **Prefer MCP tools** (`t3_*` and `t3://context/active`) when connected to `t3 mcp`.
 - **Use CLI (`t3 ... --json`)** as fallback or in shell scripts/automation (pass `--json` to read commands for clean, ANSI-free JSON).

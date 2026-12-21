@@ -3,7 +3,7 @@
 ## MCP Resource
 - **`t3://context/active`** (`resources/list`, `resources/read`): lightweight JSON snapshot containing `generated_at`, `active_cycle`, `active_timer`, `in_progress_tasks`, `focus_progress`, and up to 5 recent `handoff` notes.
 
-## MCP Tools (20)
+## MCP Tools (21)
 
 | Tool | Purpose | Key Parameters |
 | :--- | :--- | :--- |

@@ -193,7 +193,7 @@ t3 sync pull --backend rclone --remote gdrive:apps/t3/data.db
      ```
   5. Volvé a correr `t3 doctor` para confirmar cero fallas.
 - **Garantías y runbook de sync:** Ver [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (`Sync Format Versioning, Guarantees, Limits & Recovery Runbook`) para compatibilidad de `meta.json`, límites por reloj desfasado y pasos de recuperación/rollback.
-- **Guía de upgrade y changelog:** Ver [`docs/UPGRADE_v1.md`](docs/UPGRADE_v1.md) (incluye migración segura desde rutas XDG legacy `tui-task-traker` y rollback) y [`CHANGELOG.md`](CHANGELOG.md).
+- **Changelog:** Ver [`CHANGELOG.md`](CHANGELOG.md) para notas de versión y cambios incompatibles.
 
 ### Integración con barras de estado (`t3 status --json`)
 
@@ -330,14 +330,14 @@ Si quieres aislar la base de datos usada por un agente, agrega `"--db", "/ruta/a
 
 | Opción / Variable | Prioridad | Valor por defecto | Uso |
 | :--- | :--- | :--- | :--- |
-| `--db <ruta>` / `T3_DB_PATH` | 1. `--db`, 2. `T3_DB_PATH`, 3. `$XDG_DATA_HOME` | `~/.local/share/t3/data.db` *(fallback legacy: `tui-task-traker/`)* | Ruta al archivo SQLite local |
+| `--db <ruta>` / `T3_DB_PATH` | 1. `--db`, 2. `T3_DB_PATH`, 3. `$XDG_DATA_HOME` | `~/.local/share/t3/data.db` | Ruta al archivo SQLite local |
 | `XDG_DATA_HOME` | Usada si `--db` y `T3_DB_PATH` están vacías | `~/.local/share` | Directorio base XDG (`$XDG_DATA_HOME/t3/data.db`) |
-| `$XDG_CONFIG_HOME/t3/views.json` | Se crea on demand *(fallback legacy)* | `~/.config/t3/views.json` | Vistas guardadas usadas por la paleta de comandos |
-| `$XDG_CONFIG_HOME/t3/sync.json` | Creado por `t3 sync init` *(fallback legacy)* | `~/.config/t3/sync.json` | Configuración persistente de sync (`backend`, `remote`, `branch`, `local_dir`, `device_id`, `include_views`) |
+| `$XDG_CONFIG_HOME/t3/views.json` | Se crea on demand | `~/.config/t3/views.json` | Vistas guardadas usadas por la paleta de comandos |
+| `$XDG_CONFIG_HOME/t3/sync.json` | Creado por `t3 sync init` | `~/.config/t3/sync.json` | Configuración persistente de sync (`backend`, `remote`, `branch`, `local_dir`, `device_id`, `include_views`) |
 | `--backend` / `T3_SYNC_BACKEND` | 1. `--backend`, 2. `T3_SYNC_BACKEND`, 3. `sync.json` | `git` (o `rclone` si se usa `T3_RCLONE_REMOTE`) | Backend de sincronización (`git` o `rclone`) |
 | `--remote` / `T3_SYNC_REMOTE` | 1. `--remote`, 2. `T3_SYNC_REMOTE`, 3. `sync.json` | *(ninguno)* | URL o ruta de repositorio Git para `t3 sync` |
 | `--branch` / `T3_SYNC_BRANCH` | 1. `--branch`, 2. `T3_SYNC_BRANCH`, 3. `sync.json` | `main` | Rama Git utilizada por `t3 sync` |
-| `--repo-dir` / `T3_SYNC_DIR` | 1. `--repo-dir`, 2. `T3_SYNC_DIR`, 3. `sync.json` | `~/.local/share/t3/sync-repo` *(fallback legacy)* | Working tree local de Git para snapshots particionados |
+| `--repo-dir` / `T3_SYNC_DIR` | 1. `--repo-dir`, 2. `T3_SYNC_DIR`, 3. `sync.json` | `~/.local/share/t3/sync-repo` | Working tree local de Git para snapshots particionados |
 | `--remote <destino>` / `T3_RCLONE_REMOTE` | 1. `--remote`, 2. `T3_RCLONE_REMOTE` | `gdrive:apps/t3/data.db` | Destino remoto para el backend `rclone` (`t3 sync push\|pull --backend rclone`) |
 
 ---
