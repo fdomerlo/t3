@@ -890,9 +890,7 @@ func (m Model) buildDetailContent(innerW int) detailContentLayout {
 		if len(descLines) == 0 {
 			lines = append(lines, m.styles.EmptyState.Render(truncateText("(Sin descripción)", innerW)))
 		} else {
-			for _, dl := range descLines {
-				lines = append(lines, dl)
-			}
+			lines = append(lines, descLines...)
 		}
 	}
 

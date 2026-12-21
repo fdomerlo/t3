@@ -390,9 +390,9 @@ func (m Model) handleMouseWheel(msg tea.MouseMsg, up bool) (tea.Model, tea.Cmd) 
 	}
 	if m.mode == modeDoctor {
 		if up {
-			m.doctorViewport.LineUp(3)
+			m.doctorViewport.ScrollUp(3)
 		} else {
-			m.doctorViewport.LineDown(3)
+			m.doctorViewport.ScrollDown(3)
 		}
 		return m, nil
 	}
@@ -414,39 +414,39 @@ func (m Model) handleMouseWheel(msg tea.MouseMsg, up bool) (tea.Model, tea.Cmd) 
 	switch {
 	case m.reviewOpen:
 		if up {
-			m.reviewViewport.LineUp(3)
+			m.reviewViewport.ScrollUp(3)
 		} else {
-			m.reviewViewport.LineDown(3)
+			m.reviewViewport.ScrollDown(3)
 		}
 		return m, nil
 	case m.reportOpen:
 		if up {
-			m.reportViewport.LineUp(3)
+			m.reportViewport.ScrollUp(3)
 		} else {
-			m.reportViewport.LineDown(3)
+			m.reportViewport.ScrollDown(3)
 		}
 		return m, nil
 	case m.agendaOpen:
 		if up {
-			m.agendaViewport.LineUp(3)
+			m.agendaViewport.ScrollUp(3)
 		} else {
-			m.agendaViewport.LineDown(3)
+			m.agendaViewport.ScrollDown(3)
 		}
 		return m, nil
 	case m.detailOpen && !m.isSplitView():
 		if up {
-			m.detailViewport.LineUp(3)
+			m.detailViewport.ScrollUp(3)
 		} else {
-			m.detailViewport.LineDown(3)
+			m.detailViewport.ScrollDown(3)
 		}
 		return m, nil
 	case m.isSplitView():
 		leftW, _ := m.splitWidths()
 		if msg.X >= leftW {
 			if up {
-				m.detailViewport.LineUp(3)
+				m.detailViewport.ScrollUp(3)
 			} else {
-				m.detailViewport.LineDown(3)
+				m.detailViewport.ScrollDown(3)
 			}
 			return m, nil
 		}

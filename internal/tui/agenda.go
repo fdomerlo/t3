@@ -252,7 +252,7 @@ func (m Model) updateAgendaMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.agendaCursor++
 			m.syncAgendaViewport()
 		} else {
-			m.agendaViewport.LineDown(1)
+			m.agendaViewport.ScrollDown(1)
 		}
 		return m, nil
 	case key.Matches(msg, m.keys.Up):
@@ -261,14 +261,14 @@ func (m Model) updateAgendaMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.agendaCursor--
 			m.syncAgendaViewport()
 		} else {
-			m.agendaViewport.LineUp(1)
+			m.agendaViewport.ScrollUp(1)
 		}
 		return m, nil
 	case key.Matches(msg, m.keys.PageDown):
-		m.agendaViewport.HalfViewDown()
+		m.agendaViewport.HalfPageDown()
 		return m, nil
 	case key.Matches(msg, m.keys.PageUp):
-		m.agendaViewport.HalfViewUp()
+		m.agendaViewport.HalfPageUp()
 		return m, nil
 	case key.Matches(msg, m.keys.Top):
 		m.agendaCursor = 0

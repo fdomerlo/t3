@@ -76,16 +76,16 @@ func (m Model) updateDoctorMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 	case key.Matches(msg, m.keys.Down):
-		m.doctorViewport.LineDown(1)
+		m.doctorViewport.ScrollDown(1)
 		return m, nil
 	case key.Matches(msg, m.keys.Up):
-		m.doctorViewport.LineUp(1)
+		m.doctorViewport.ScrollUp(1)
 		return m, nil
 	case key.Matches(msg, m.keys.PageDown):
-		m.doctorViewport.HalfViewDown()
+		m.doctorViewport.HalfPageDown()
 		return m, nil
 	case key.Matches(msg, m.keys.PageUp):
-		m.doctorViewport.HalfViewUp()
+		m.doctorViewport.HalfPageUp()
 		return m, nil
 	}
 

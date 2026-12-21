@@ -116,16 +116,16 @@ func (m Model) updateReportsMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 	case key.Matches(msg, m.keys.Down):
-		m.reportViewport.LineDown(1)
+		m.reportViewport.ScrollDown(1)
 		return m, nil
 	case key.Matches(msg, m.keys.Up):
-		m.reportViewport.LineUp(1)
+		m.reportViewport.ScrollUp(1)
 		return m, nil
 	case key.Matches(msg, m.keys.PageDown):
-		m.reportViewport.HalfViewDown()
+		m.reportViewport.HalfPageDown()
 		return m, nil
 	case key.Matches(msg, m.keys.PageUp):
-		m.reportViewport.HalfViewUp()
+		m.reportViewport.HalfPageUp()
 		return m, nil
 	case key.Matches(msg, m.keys.Top):
 		m.reportViewport.GotoTop()

@@ -1289,7 +1289,7 @@ func (m Model) updateDailyReviewMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.syncReviewViewport(true)
 		} else {
-			m.reviewViewport.LineDown(1)
+			m.reviewViewport.ScrollDown(1)
 		}
 		return m, nil
 	case key.Matches(msg, m.keys.Up):
@@ -1299,14 +1299,14 @@ func (m Model) updateDailyReviewMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.syncReviewViewport(true)
 		} else {
-			m.reviewViewport.LineUp(1)
+			m.reviewViewport.ScrollUp(1)
 		}
 		return m, nil
 	case key.Matches(msg, m.keys.PageDown):
-		m.reviewViewport.HalfViewDown()
+		m.reviewViewport.HalfPageDown()
 		return m, nil
 	case key.Matches(msg, m.keys.PageUp):
-		m.reviewViewport.HalfViewUp()
+		m.reviewViewport.HalfPageUp()
 		return m, nil
 	case key.Matches(msg, m.keys.Top):
 		m.reviewViewport.GotoTop()
@@ -2463,7 +2463,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.detailChecklistCursor++
 				m.syncDetailViewport(true)
 			} else {
-				m.detailViewport.LineDown(1)
+				m.detailViewport.ScrollDown(1)
 			}
 			return m, nil
 		}
@@ -2472,7 +2472,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.detailNoteCursor++
 				m.syncDetailViewport(true)
 			} else {
-				m.detailViewport.LineDown(1)
+				m.detailViewport.ScrollDown(1)
 			}
 			return m, nil
 		}
@@ -2480,7 +2480,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.detailEntryCursor++
 			m.syncDetailViewport(true)
 		} else {
-			m.detailViewport.LineDown(1)
+			m.detailViewport.ScrollDown(1)
 		}
 		return m, nil
 
@@ -2490,7 +2490,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.detailChecklistCursor--
 				m.syncDetailViewport(true)
 			} else {
-				m.detailViewport.LineUp(1)
+				m.detailViewport.ScrollUp(1)
 			}
 			return m, nil
 		}
@@ -2499,7 +2499,7 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.detailNoteCursor--
 				m.syncDetailViewport(true)
 			} else {
-				m.detailViewport.LineUp(1)
+				m.detailViewport.ScrollUp(1)
 			}
 			return m, nil
 		}
@@ -2507,16 +2507,16 @@ func (m Model) updateDetailBrowseMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.detailEntryCursor--
 			m.syncDetailViewport(true)
 		} else {
-			m.detailViewport.LineUp(1)
+			m.detailViewport.ScrollUp(1)
 		}
 		return m, nil
 
 	case key.Matches(msg, m.keys.PageDown):
-		m.detailViewport.HalfViewDown()
+		m.detailViewport.HalfPageDown()
 		return m, nil
 
 	case key.Matches(msg, m.keys.PageUp):
-		m.detailViewport.HalfViewUp()
+		m.detailViewport.HalfPageUp()
 		return m, nil
 
 	case key.Matches(msg, m.keys.Top):

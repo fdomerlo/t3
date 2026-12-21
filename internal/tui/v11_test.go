@@ -224,8 +224,7 @@ func TestTUIDoctorModalAndSecretRedaction(t *testing.T) {
 	m = runModelCmd(t, m, m.Init())
 
 	// Open via palette action.
-	var cmd tea.Cmd
-	cmd = m.openDoctorModal()
+	cmd := m.openDoctorModal()
 	m = runModelCmd(t, m, cmd)
 	if m.mode != modeDoctor {
 		t.Fatalf("expected modeDoctor, got %v", m.mode)
