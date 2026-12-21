@@ -12,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/fdomerlo/t3/internal/doctor"
 	"github.com/fdomerlo/t3/internal/service"
 )
 
@@ -41,6 +42,8 @@ type Config struct {
 	NoteSvc          *service.NoteService
 	TransferSvc      *service.TransferService
 	SyncSvc          *service.SyncService
+	DoctorRunner     func(context.Context) doctor.Report
+	SnapshotFunc     func(ctx context.Context, destPath string, overwrite bool) (int64, error)
 	DataVersion      func(context.Context) (int64, error)
 	PomodoroDuration time.Duration
 	BreakDuration    time.Duration
@@ -51,6 +54,8 @@ type Config struct {
 	ViewStore        ViewStore
 	IdleThreshold    time.Duration
 	Version          string
+	Commit           string
+	StartupNotice    string
 }
 
 // Run launches the interactive Bubble Tea TUI.

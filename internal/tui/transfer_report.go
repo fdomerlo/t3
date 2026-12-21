@@ -146,6 +146,10 @@ func (m Model) updateReportsMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.openReports(stepReportPeriod(m.reportPeriod, -1))
 	case "right", "l", "tab":
 		return m, m.openReports(stepReportPeriod(m.reportPeriod, 1))
+	case "b":
+		cmd := m.startBudgetForm(true)
+		m.syncWidgets()
+		return m, cmd
 	}
 	return m, nil
 }
@@ -167,7 +171,7 @@ func (m Model) renderReportsView(w int) string {
 	boxW := maxInt(w-2, 24)
 	innerW := maxInt(boxW-2, 20)
 
-	hint := "1 Hoy · 2 Ayer · 3 Semana · ←/→ cambiar período · ↑↓ scroll · Esc volver"
+	hint := "1 Hoy · 2 Ayer · 3 Semana · ←/→ período · b presupuesto · ↑↓ scroll · Esc volver"
 	if m.reportViewport.TotalLineCount() > m.reportViewport.VisibleLineCount() {
 		hint = fmt.Sprintf("%3.0f%% · %s", m.reportViewport.ScrollPercent()*100, hint)
 	}
@@ -312,7 +316,7 @@ func (m Model) renderBudgetSection(innerW int) []string {
 	if m.reportBudget != nil {
 		b := m.reportBudget
 		if !b.HasTarget && b.EstimatedMinutes == 0 && b.Tracked == 0 {
-			lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin presupuesto ni estimaciones. Usá: t3 budget set <dur> -p <PROY> | --cycle active", innerW)))
+			lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin presupuesto ni estimaciones. Pulsa 'b' (o Ctrl+K → Presupuestos) para configurar.", innerW)))
 			return lines
 		}
 
@@ -343,7 +347,7 @@ func (m Model) renderBudgetSection(innerW int) []string {
 				fmt.Sprintf("  Sin objetivo fijado · Estimado: %s (%d/%d tareas) · Real: %s", formatEstimate(b.EstimatedMinutes), b.EstimatedTaskCount, b.TaskCount, formatHMS(b.Tracked)),
 				innerW,
 			)))
-			lines = append(lines, m.styles.Muted.Render(truncateText("  Fijá uno con: t3 budget set <dur> -p <PROY> | --cycle active", innerW)))
+			lines = append(lines, m.styles.Muted.Render(truncateText("  Fijá uno con 'b' (o Ctrl+K → Presupuestos).", innerW)))
 		}
 
 		if len(b.BurnDown) > 0 && b.BurnDownBaselineMin > 0 {
@@ -399,7 +403,7 @@ func (m Model) renderBudgetSection(innerW int) []string {
 		return lines
 	}
 
-	lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin presupuestos configurados. Usá: t3 budget set <dur> -p <PROY> | --cycle active", innerW)))
+	lines = append(lines, m.styles.EmptyState.Render(truncateText("Sin presupuestos configurados. Pulsa 'b' (o Ctrl+K → Presupuestos) para crear uno.", innerW)))
 	return lines
 }
 

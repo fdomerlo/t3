@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/fdomerlo/t3/internal/doctor"
 	"github.com/fdomerlo/t3/internal/domain"
 	"github.com/fdomerlo/t3/internal/service"
 	"github.com/fdomerlo/t3/internal/storage/sqlite"
@@ -36,6 +38,7 @@ type appRuntime struct {
 	location       *time.Location
 	tuiRunner      TUIRunner
 	version        string
+	commit         string
 	syncConfigPath string
 	syncViewsPath  string
 	syncGitClient  *git.Client
@@ -55,9 +58,11 @@ type runtimeServices struct {
 	label       *service.LabelService
 	checklist   *service.ChecklistService
 	note        *service.NoteService
-	sync        *service.SyncService
-	syncBackup  service.SyncBackupFunc
-	dataVersion func(context.Context) (int64, error)
+	sync                *service.SyncService
+	syncBackup          service.SyncBackupFunc
+	snapshotFn          func(ctx context.Context, destPath string, overwrite bool) (int64, error)
+	migrationBackupPath string
+	dataVersion         func(context.Context) (int64, error)
 }
 
 func makeSyncBackupFunc(store *sqlite.Store) service.SyncBackupFunc {
@@ -79,9 +84,17 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		return runtimeServices{}, nil, err
 	}
 
-	store, err := sqlite.Open(ctx, dbPath)
+	var migrationBackupPath string
+	store, err := sqlite.OpenWithOptions(ctx, dbPath, sqlite.OpenOptions{
+		OnPreMigrationBackup: func(backupPath string, _ []string) {
+			migrationBackupPath = backupPath
+		},
+	})
 	if err != nil {
 		return runtimeServices{}, nil, err
+	}
+	if migrationBackupPath == "" {
+		migrationBackupPath = store.LastMigrationBackupPath()
 	}
 
 	reportSvc := service.NewReportService(store, service.WithReportClock(r.clock), service.WithReportLocation(r.location))
@@ -159,8 +172,24 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		label:       service.NewLabelService(store),
 		checklist:   service.NewChecklistService(store, store, service.WithChecklistClock(r.clock)),
 		note:        service.NewNoteService(store, store, service.WithNoteClock(r.clock)),
-		sync:        service.NewSyncService(snapStore, syncOpts...),
-		syncBackup:  makeSyncBackupFunc(store),
+		sync:                service.NewSyncService(snapStore, syncOpts...),
+		syncBackup:          makeSyncBackupFunc(store),
+		migrationBackupPath: migrationBackupPath,
+		snapshotFn: func(snapCtx context.Context, destPath string, overwrite bool) (int64, error) {
+			if err := store.CreateSnapshotWithOptions(snapCtx, destPath, sqlite.SnapshotOptions{
+				Overwrite: overwrite,
+			}); err != nil {
+				return 0, err
+			}
+			if err := sqlite.VerifyDatabaseIntegrity(snapCtx, destPath); err != nil {
+				return 0, fmt.Errorf("snapshot integrity check failed: %w", err)
+			}
+			info, err := os.Stat(destPath)
+			if err != nil {
+				return 0, nil
+			}
+			return info.Size(), nil
+		},
 		dataVersion: store.DataVersion,
 	}
 	return svcs, store.Close, nil
@@ -184,6 +213,7 @@ func NewRootCmd(opts Options) *cobra.Command {
 		location:       opts.Location,
 		tuiRunner:      runner,
 		version:        verInfo.Version,
+		commit:         verInfo.Commit,
 		syncConfigPath: opts.SyncConfigPath,
 		syncViewsPath:  opts.SyncViewsPath,
 		syncGitClient:  opts.SyncGitClient,
@@ -224,8 +254,14 @@ func NewRootCmd(opts Options) *cobra.Command {
 			if rt.syncGitClient != nil {
 				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncGitClient(rt.syncGitClient))
 			}
-			if dbPath, err := sqlite.ResolveDBPath(rt.dbFlag); err == nil && dbPath != "" {
-				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncDBPath(dbPath))
+			resolvedDBPath, _ := sqlite.ResolveDBPath(rt.dbFlag)
+			if resolvedDBPath != "" {
+				tuiSyncOpts = append(tuiSyncOpts, service.WithSyncDBPath(resolvedDBPath))
+			}
+
+			var startupNotice string
+			if svcs.migrationBackupPath != "" {
+				startupNotice = "Backup pre-migración creado: " + svcs.migrationBackupPath
 			}
 
 			cfg := tui.Config{
@@ -243,12 +279,24 @@ func NewRootCmd(opts Options) *cobra.Command {
 				NoteSvc:          svcs.note,
 				TransferSvc:      svcs.transfer,
 				SyncSvc:          service.NewSyncService(svcs.sync.Snapshot(), tuiSyncOpts...),
+				SnapshotFunc:     svcs.snapshotFn,
+				DoctorRunner: func(diagCtx context.Context) doctor.Report {
+					return doctor.Run(diagCtx, doctor.Options{
+						DBFlag:         rt.dbFlag,
+						DBPath:         resolvedDBPath,
+						SyncConfigPath: rt.syncConfigPath,
+						Version:        verInfo.Version,
+						Commit:         verInfo.Commit,
+					})
+				},
 				DataVersion:      svcs.dataVersion,
 				PomodoroDuration: rt.pomodoroDur,
 				BreakDuration:    rt.breakDur,
 				Clock:            rt.clock,
 				Location:         rt.location,
 				Version:          verInfo.Version,
+				Commit:           verInfo.Commit,
+				StartupNotice:    startupNotice,
 			}
 			return rt.tuiRunner(cmd.Context(), cfg, cmd.OutOrStdout())
 		},

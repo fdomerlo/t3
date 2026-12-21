@@ -51,8 +51,8 @@ func TestTUIReportsBudgetAndBurnDown(t *testing.T) {
 	if !strings.Contains(view, "Presupuesto y burn-down") {
 		t.Fatalf("expected budget section header in report view:\n%s", view)
 	}
-	if !strings.Contains(view, "t3 budget set") {
-		t.Fatalf("expected budget hint when no target set:\n%s", view)
+	if !strings.Contains(view, "Fijá uno con 'b'") {
+		t.Fatalf("expected budget TUI shortcut hint when no target set:\n%s", view)
 	}
 
 	// 2. Set target smaller than tracked -> over budget badge + burn-down chart rendered.

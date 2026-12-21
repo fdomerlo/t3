@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 
+	"github.com/fdomerlo/t3/internal/doctor"
 	"github.com/fdomerlo/t3/internal/domain"
 	"github.com/fdomerlo/t3/internal/service"
 	"github.com/fdomerlo/t3/internal/version"
@@ -102,6 +103,9 @@ const (
 	modeBatchLabel
 	modeBatchProject
 	modeFocusGoals
+	modeBudget
+	modeDoctor
+	modeSnapshotCreate
 	modeSyncMenu
 	modeSyncInit
 	modeProjectMenu
@@ -197,6 +201,8 @@ type Model struct {
 	noteSvc      *service.NoteService
 	transferSvc  *service.TransferService
 	syncSvc      *service.SyncService
+	doctorRunner func(context.Context) doctor.Report
+	snapshotFn   func(ctx context.Context, destPath string, overwrite bool) (int64, error)
 	dataVersion  func(context.Context) (int64, error)
 	clock        service.Clock
 	location     *time.Location
@@ -273,6 +279,20 @@ type Model struct {
 	goalWeeklyInput  textinput.Model
 	goalBreakInput   textinput.Model
 	goalFieldIdx     int
+
+	budgetScopes          []budgetScopeOption
+	budgetScopeIdx        int
+	budgetTargetInput     textinput.Model
+	budgetFieldIdx        int
+	budgetReturnToReports bool
+
+	doctorReport   *doctor.Report
+	doctorLoading  bool
+	doctorViewport viewport.Model
+
+	snapshotPathInput textinput.Model
+	snapshotOverwrite bool
+	snapshotFieldIdx  int
 
 	detailViewport viewport.Model
 	reviewViewport viewport.Model
@@ -352,6 +372,8 @@ type Model struct {
 	lastClickTime   time.Time
 	lastClickTarget string
 	version         string
+	commit          string
+	startupNotice   string
 
 	paletteInput  textinput.Model
 	paletteItems  []PaletteItem
@@ -540,6 +562,18 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	goalBreakIn.CharLimit = 20
 	goalBreakIn.Width = 24
 
+	budgetTargetIn := textinput.New()
+	budgetTargetIn.Placeholder = "2h, 90m, o 0 para borrar"
+	budgetTargetIn.Prompt = ""
+	budgetTargetIn.CharLimit = 20
+	budgetTargetIn.Width = 26
+
+	snapshotPathIn := textinput.New()
+	snapshotPathIn.Placeholder = "t3-snapshot.db"
+	snapshotPathIn.Prompt = ""
+	snapshotPathIn.CharLimit = 240
+	snapshotPathIn.Width = 48
+
 	syncRemoteIn := textinput.New()
 	syncRemoteIn.Placeholder = "git@github.com:usuario/t3-data.git"
 	syncRemoteIn.Prompt = ""
@@ -578,6 +612,9 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	agendaVP := viewport.New(96, 18)
 	agendaVP.MouseWheelEnabled = true
 
+	doctorVP := viewport.New(96, 16)
+	doctorVP.MouseWheelEnabled = true
+
 	pomoDur := cfg.PomodoroDuration
 	if pomoDur <= 0 {
 		pomoDur = DefaultPomodoroDuration
@@ -612,6 +649,8 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		noteSvc:           cfg.NoteSvc,
 		transferSvc:       cfg.TransferSvc,
 		syncSvc:           cfg.SyncSvc,
+		doctorRunner:      cfg.DoctorRunner,
+		snapshotFn:        cfg.SnapshotFunc,
 		dataVersion:       cfg.DataVersion,
 		clock:             cfg.Clock,
 		location:          loc,
@@ -643,6 +682,7 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		reportViewport:    reportVP,
 		reportPeriod:      service.PeriodToday,
 		agendaViewport:    agendaVP,
+		doctorViewport:    doctorVP,
 		agendaDate:        "today",
 		exportFormat:      service.FormatJSON,
 		importConflict:    service.ConflictSkip,
@@ -672,10 +712,14 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		goalDailyInput:    goalDailyIn,
 		goalWeeklyInput:   goalWeeklyIn,
 		goalBreakInput:    goalBreakIn,
+		budgetTargetInput: budgetTargetIn,
+		snapshotPathInput: snapshotPathIn,
 		help:              h,
 		keys:              DefaultKeyMap(),
 		styles:            styles,
 		version:           ver,
+		commit:            strings.TrimSpace(cfg.Commit),
+		startupNotice:     strings.TrimSpace(cfg.StartupNotice),
 		width:             100,
 		height:            30,
 	}
@@ -749,7 +793,7 @@ func (m Model) matchesContext(t domain.Task) bool {
 	if pid, ok := m.selectedProjectID(); ok && t.ProjectID != pid {
 		return false
 	}
-	if m.filterActiveCycle && m.activeCycle != nil {
+	if m.filterMode != FilterBacklog && m.filterActiveCycle && m.activeCycle != nil {
 		if t.CycleID == nil || *t.CycleID != m.activeCycle.ID {
 			return false
 		}

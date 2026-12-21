@@ -96,6 +96,15 @@ func (m Model) renderTopChrome(w int) []string {
 	if m.mode == modeFocusGoals {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderFocusGoalsForm(maxInt(w-6, 16))))
 	}
+	if m.mode == modeBudget {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderBudgetForm(maxInt(w-6, 16))))
+	}
+	if m.mode == modeDoctor {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderDoctorModal(maxInt(w-6, 16))))
+	}
+	if m.mode == modeSnapshotCreate {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderSnapshotCreateForm(maxInt(w-6, 16))))
+	}
 	if m.mode == modeSyncMenu {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderSyncMenu(maxInt(w-6, 16))))
 	}
@@ -373,11 +382,15 @@ func (m Model) buildContextBar(w int) (string, []contextHit) {
 	if m.activeCycle != nil {
 		cycleLabel = m.activeCycle.Name
 		if m.filterActiveCycle {
-			cycleLabel += " [ON]"
+			if m.filterMode == FilterBacklog {
+				cycleLabel += " (omitido en backlog)"
+			} else {
+				cycleLabel += " [ON]"
+			}
 		}
 	}
 	var cyclePill string
-	if m.filterActiveCycle && m.activeCycle != nil {
+	if m.filterActiveCycle && m.activeCycle != nil && m.filterMode != FilterBacklog {
 		cyclePill = m.styles.ContextActive.Render("Ciclo: " + cycleLabel)
 	} else {
 		cyclePill = m.styles.ContextPill.Render("Ciclo: " + cycleLabel)

@@ -774,10 +774,56 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case budgetListLoadedMsg:
+		if msg.err == nil && m.mode == modeBudget {
+			m.applyBudgetTargetsToScopes(msg.budgets)
+			if m.budgetTargetInput.Value() == "" {
+				m.syncBudgetTargetInput()
+			}
+		}
+		return m, nil
+
+	case budgetSavedMsg:
+		if msg.err != nil {
+			m.setFeedback("Error de presupuesto: "+msg.err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		if msg.feedback != "" {
+			m.setFeedback(msg.feedback, false)
+		}
+		m.syncWidgets()
+		if msg.reloadReports && m.reportOpen {
+			return m, m.loadReportCmd(msg.reportPeriod)
+		}
+		return m, nil
+
+	case doctorLoadedMsg:
+		m.doctorLoading = false
+		rep := msg.report
+		m.doctorReport = &rep
+		m.doctorViewport.GotoTop()
+		m.syncDoctorViewport()
+		return m, nil
+
+	case snapshotCreatedMsg:
+		if msg.err != nil {
+			m.setFeedback("Error creando snapshot: "+msg.err.Error(), true)
+			m.syncWidgets()
+			return m, nil
+		}
+		if msg.sizeBytes > 0 {
+			m.setFeedback(fmt.Sprintf("Snapshot creado: %s (%d bytes)", msg.path, msg.sizeBytes), false)
+		} else {
+			m.setFeedback("Snapshot creado: "+msg.path, false)
+		}
+		m.syncWidgets()
+		return m, nil
+
 	case syncDoneMsg:
 		m.syncBusy = false
 		if msg.err != nil {
-			m.setFeedback("Sync error: "+msg.err.Error(), true)
+			m.setFeedback(formatSyncErrorFeedback(msg.err, msg.result), true)
 			m.syncWidgets()
 			if m.syncSvc != nil {
 				return m, m.syncStatusCmd(false, false)
@@ -907,6 +953,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if msg.feedback != "" {
 			m.setFeedback(msg.feedback, false)
+		} else if m.startupNotice != "" {
+			m.setFeedback(m.startupNotice, false)
+			m.startupNotice = ""
 		}
 		m.pruneSelectedTaskIDs()
 		preferredID := msg.selectTaskID
@@ -951,6 +1000,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		m.lastActivity = m.currentTime()
+
+		if m.mode == modeBudget {
+			return m.updateBudgetMode(msg)
+		}
+		if m.mode == modeDoctor {
+			return m.updateDoctorMode(msg)
+		}
+		if m.mode == modeSnapshotCreate {
+			return m.updateSnapshotCreateMode(msg)
+		}
 
 		if m.reviewOpen {
 			return m.updateDailyReviewMode(msg)
@@ -3449,6 +3508,22 @@ func formatSyncStatusFeedback(st service.SyncStatus) string {
 	return fmt.Sprintf("Sync git (%s): %s · ↑%d ↓%d", st.Git.Branch, st.Git.State, st.Git.Ahead, st.Git.Behind)
 }
 
+func formatSyncErrorFeedback(err error, res service.SyncResult) string {
+	msg := "Sync error: " + err.Error()
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "meta.json") ||
+		strings.Contains(lower, "unsupported sync format") ||
+		strings.Contains(lower, "upgrade t3") ||
+		strings.Contains(lower, "minimum version") ||
+		strings.Contains(lower, "sync schema version") {
+		msg += " — actualizá t3 o revisá meta.json del repo sync"
+	}
+	if res.BackupPath != "" {
+		msg += " · backup: " + res.BackupPath
+	}
+	return msg
+}
+
 func formatSyncResultFeedback(res service.SyncResult) string {
 	var parts []string
 	if res.Cloned {
@@ -3473,6 +3548,9 @@ func formatSyncResultFeedback(res service.SyncResult) string {
 	}
 	if len(res.ResolvedConflicts) > 0 {
 		parts = append(parts, fmt.Sprintf("%d conflictos LWW", len(res.ResolvedConflicts)))
+	}
+	if res.BackupPath != "" {
+		parts = append(parts, "backup: "+res.BackupPath)
 	}
 	if len(parts) == 0 {
 		return "Sync OK: al día"

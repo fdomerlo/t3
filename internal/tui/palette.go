@@ -32,6 +32,9 @@ const (
 	paletteActionPlanToday     = "plan-today"
 	paletteActionPlanTomorrow  = "plan-tomorrow"
 	paletteActionReports       = "reports"
+	paletteActionBudget        = "budget"
+	paletteActionDoctor        = "doctor"
+	paletteActionSnapshot      = "snapshot-create"
 	paletteActionExport        = "export-tasks"
 	paletteActionImport        = "import-tasks"
 	paletteActionPomodoro      = "pomodoro"
@@ -107,6 +110,9 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Planificar para Hoy", Hint: "hoy", Action: paletteActionPlanToday},
 		{Title: "Planificar para Mañana", Hint: "mañana", Action: paletteActionPlanTomorrow},
 		{Title: "Reportes de tiempo", Hint: "T", Action: paletteActionReports},
+		{Title: "Presupuestos de tiempo", Hint: "b", Action: paletteActionBudget},
+		{Title: "Diagnóstico de salud (doctor)", Hint: "diag", Action: paletteActionDoctor},
+		{Title: "Snapshot: Crear copia local", Hint: "snap", Action: paletteActionSnapshot},
 		{Title: "Exportar tareas (JSON / MD)", Hint: "export", Action: paletteActionExport},
 		{Title: "Importar tareas (JSON / MD)", Hint: "import", Action: paletteActionImport},
 		{Title: "Pomodoro", Hint: "o", Action: paletteActionPomodoro},
@@ -245,6 +251,18 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		return m, m.planTasksCmd(refs, target, "")
 	case paletteActionReports:
 		return m, m.openReports("")
+	case paletteActionBudget:
+		cmd := m.startBudgetForm(false)
+		m.syncWidgets()
+		return m, cmd
+	case paletteActionDoctor:
+		cmd := m.openDoctorModal()
+		m.syncWidgets()
+		return m, cmd
+	case paletteActionSnapshot:
+		m.startSnapshotCreateForm()
+		m.syncWidgets()
+		return m, nil
 	case paletteActionExport:
 		m.startExportForm()
 		m.syncWidgets()
