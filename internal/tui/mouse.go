@@ -11,7 +11,7 @@ import (
 const doubleClickWindow = 400 * time.Millisecond
 
 func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if m.mode != modeNormal && m.mode != modeSyncMenu && m.mode != modeProjectMenu && m.mode != modeDoctor {
+	if m.mode != modeNormal && m.mode != modeSyncMenu && m.mode != modeProjectMenu && m.mode != modeDoctor && m.mode != modeEisenhower {
 		return m, nil
 	}
 
@@ -40,7 +40,7 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if hit, ok := m.hitTestHeader(msg.X); ok {
 			switch hit.kind {
 			case headerTargetFilter:
-				if m.mode == modeSyncMenu {
+				if m.mode == modeSyncMenu || m.mode == modeEisenhower {
 					m.mode = modeNormal
 				}
 				m.markUserNav()
@@ -50,17 +50,17 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				m.syncWidgets()
 				return m, m.syncSplitPreviewAfterMove()
 			case headerTargetAgenda:
-				if m.mode == modeSyncMenu {
+				if m.mode == modeSyncMenu || m.mode == modeEisenhower {
 					m.mode = modeNormal
 				}
 				return m, m.toggleAgendaView()
 			case headerTargetReview:
-				if m.mode == modeSyncMenu {
+				if m.mode == modeSyncMenu || m.mode == modeEisenhower {
 					m.mode = modeNormal
 				}
 				return m, m.toggleDailyReviewView()
 			case headerTargetReports:
-				if m.mode == modeSyncMenu {
+				if m.mode == modeSyncMenu || m.mode == modeEisenhower {
 					m.mode = modeNormal
 				}
 				return m, m.toggleReportsView()
@@ -88,6 +88,9 @@ func (m Model) updateMouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.mode == modeProjectMenu {
 		return m.handleProjectMenuMouse(msg)
+	}
+	if m.mode == modeEisenhower {
+		return m, nil
 	}
 
 	if m.agendaOpen {
@@ -382,6 +385,9 @@ func (m Model) handleDailyReviewMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleMouseWheel(msg tea.MouseMsg, up bool) (tea.Model, tea.Cmd) {
+	if m.mode == modeEisenhower {
+		return m, nil
+	}
 	if m.mode == modeDoctor {
 		if up {
 			m.doctorViewport.LineUp(3)

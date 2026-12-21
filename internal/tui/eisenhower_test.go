@@ -296,3 +296,79 @@ func TestTUIEisenhowerWidthBoundsHeightScrollAndDesync(t *testing.T) {
 		t.Fatalf("expected applySavedView to reset matrixFilter to MatrixAll, got %v", m.matrixFilter)
 	}
 }
+
+func TestTUIEisenhowerHeaderMouseClicks(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, now)
+
+	if _, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{Title: "Matrix click test", ProjectKey: "INBOX", Status: domain.StatusTodo}); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	clickHeader := func(kind headerTargetKind, filterMode FilterMode) {
+		t.Helper()
+		_, hits := m.buildHeader(m.effectiveWidth())
+		for _, h := range hits {
+			if h.kind == kind && (kind != headerTargetFilter || h.filterMode == filterMode) {
+				n, cmd := m.Update(tea.MouseMsg{X: h.startX + 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+				m = n.(Model)
+				if cmd != nil {
+					m = runModelCmd(t, m, cmd)
+				}
+				return
+			}
+		}
+		t.Fatalf("header hit not found: kind=%v filter=%v", kind, filterMode)
+	}
+
+	// Open Eisenhower via header click, then click E Matriz again to toggle off.
+	clickHeader(headerTargetEisenhower, FilterActive)
+	if m.mode != modeEisenhower {
+		t.Fatalf("expected modeEisenhower after clicking E Matriz, got %v", m.mode)
+	}
+	clickHeader(headerTargetEisenhower, FilterActive)
+	if m.mode != modeNormal {
+		t.Fatalf("expected modeNormal after toggling E Matriz off, got %v", m.mode)
+	}
+
+	// From Eisenhower, clicking Todas switches back to normal mode with FilterAll.
+	clickHeader(headerTargetEisenhower, FilterActive)
+	clickHeader(headerTargetFilter, FilterAll)
+	if m.mode != modeNormal || m.filterMode != FilterAll {
+		t.Fatalf("expected modeNormal + FilterAll from Eisenhower, mode=%v filter=%v", m.mode, m.filterMode)
+	}
+
+	// From Eisenhower, clicking Agenda / Resumen / Reportes switches to each overlay.
+	clickHeader(headerTargetEisenhower, FilterActive)
+	clickHeader(headerTargetAgenda, FilterActive)
+	if m.mode != modeNormal || !m.agendaOpen {
+		t.Fatalf("expected agendaOpen after clicking Agenda from Eisenhower, mode=%v agenda=%v", m.mode, m.agendaOpen)
+	}
+
+	clickHeader(headerTargetEisenhower, FilterActive)
+	clickHeader(headerTargetReview, FilterActive)
+	if m.mode != modeNormal || !m.reviewOpen {
+		t.Fatalf("expected reviewOpen after clicking Resumen from Eisenhower, mode=%v review=%v", m.mode, m.reviewOpen)
+	}
+
+	clickHeader(headerTargetEisenhower, FilterActive)
+	clickHeader(headerTargetReports, FilterActive)
+	if m.mode != modeNormal || !m.reportOpen {
+		t.Fatalf("expected reportOpen after clicking Reportes from Eisenhower, mode=%v report=%v", m.mode, m.reportOpen)
+	}
+
+	// Clicking the matrix body does not leak through to close or change filters.
+	clickHeader(headerTargetEisenhower, FilterActive)
+	prevFilter := m.filterMode
+	n, _ := m.Update(tea.MouseMsg{X: 10, Y: 6, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = n.(Model)
+	if m.mode != modeEisenhower || m.filterMode != prevFilter {
+		t.Fatalf("expected body click ignored in Eisenhower mode, mode=%v filter=%v", m.mode, m.filterMode)
+	}
+}
