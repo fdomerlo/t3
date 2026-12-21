@@ -1,0 +1,308 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/fdomerlo/t3/internal/doctor"
+	"github.com/fdomerlo/t3/internal/domain"
+	"github.com/fdomerlo/t3/internal/service"
+)
+
+func typeText(t *testing.T, m Model, s string) Model {
+	t.Helper()
+	for _, r := range s {
+		var cmd tea.Cmd
+		m, cmd = sendKey(t, m, tea.KeyRunes, r)
+		if cmd != nil {
+			m = runModelCmd(t, m, cmd)
+		}
+	}
+	return m
+}
+
+func TestTUIBacklogIgnoresActiveCycleFilter(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+
+	cycle, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{
+		Name:      "Sprint 9",
+		StartDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC),
+		Active:    true,
+	})
+	if err != nil {
+		t.Fatalf("Create cycle: %v", err)
+	}
+	backlogNoCycle, err := env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:      "Unassigned backlog item",
+		ProjectKey: "INBOX",
+		Status:     domain.StatusBacklog,
+	})
+	if err != nil {
+		t.Fatalf("CreateTask backlog: %v", err)
+	}
+	_, err = env.taskSvc.CreateTask(ctx, service.CreateTaskInput{
+		Title:      "Active sprint task",
+		ProjectKey: "INBOX",
+		Status:     domain.StatusTodo,
+		CycleID:    &cycle.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreateTask active: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	if !m.filterActiveCycle {
+		t.Fatalf("expected active cycle filter ON at startup")
+	}
+
+	// Switch to Backlog (3) -> unassigned backlog task must be visible and context bar notes cycle omitted.
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, '3')
+	m = runModelCmd(t, m, cmd)
+
+	found := false
+	for _, task := range m.filteredTasks {
+		if task.ID == backlogNoCycle.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected backlog task without cycle to appear in Backlog view even when active cycle filter is ON; got %+v", m.filteredTasks)
+	}
+	view := m.View()
+	if !strings.Contains(view, "omitido en backlog") {
+		t.Fatalf("expected context bar to indicate active cycle filter is omitted in backlog:\n%s", view)
+	}
+}
+
+func TestTUIBackupAndSyncMetaFeedback(t *testing.T) {
+	start := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+
+	m := env.model
+	m.startupNotice = "Backup pre-migración creado: /tmp/data.db.pre-migration.bak"
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	if !strings.Contains(m.feedback, "pre-migración") {
+		t.Fatalf("expected startup pre-migration backup notice in feedback, got %q", m.feedback)
+	}
+	if m.startupNotice != "" {
+		t.Fatalf("expected startupNotice to be cleared after displaying once")
+	}
+
+	// Subsequent reload without feedback must not repeat the startup notice.
+	m = runModelCmd(t, m, m.loadDataCmd(0, ""))
+	if strings.Contains(m.feedback, "something-else") {
+		t.Fatalf("unexpected feedback")
+	}
+
+	// Successful sync with BackupPath surfaces backup path.
+	resOK := service.SyncResult{
+		Pulled:     true,
+		BackupPath: "/tmp/data.db.pre-sync.20261220.bak",
+	}
+	msg := formatSyncResultFeedback(resOK)
+	if !strings.Contains(msg, resOK.BackupPath) {
+		t.Fatalf("expected BackupPath in sync OK feedback, got %q", msg)
+	}
+
+	// Incompatible meta.json error surfaces guidance + BackupPath.
+	errMeta := fmt.Errorf("incompatible sync schema version 99: upgrade t3")
+	errMsg := formatSyncErrorFeedback(errMeta, resOK)
+	if !strings.Contains(errMsg, "meta.json") || !strings.Contains(errMsg, resOK.BackupPath) {
+		t.Fatalf("expected meta.json guidance and backup path in sync error feedback, got %q", errMsg)
+	}
+	next, _ = m.Update(syncDoneMsg{result: resOK, err: errMeta})
+	m = next.(Model)
+	if !m.feedbackIsErr || !strings.Contains(m.feedback, "meta.json") {
+		t.Fatalf("expected error feedback with meta.json guidance, got err=%v msg=%q", m.feedbackIsErr, m.feedback)
+	}
+}
+
+func TestTUIBudgetModalCreateUpdateDelete(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+
+	cycle, err := env.cycleSvc.Create(ctx, service.CreateCycleInput{
+		Name:      "Sprint 7",
+		StartDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC),
+		Active:    true,
+	})
+	if err != nil {
+		t.Fatalf("Create cycle: %v", err)
+	}
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 34})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	// Open Reports ('T'), then press 'b' to open Budget modal.
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'T')
+	m = runModelCmd(t, m, cmd)
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'b')
+	m = runModelCmd(t, m, cmd)
+	if m.mode != modeBudget {
+		t.Fatalf("expected modeBudget after pressing 'b' in Reports, got %v", m.mode)
+	}
+
+	// Save a 2h budget on active cycle.
+	m.budgetTargetInput.SetValue("")
+	m = typeText(t, m, "2h")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	if m.mode != modeNormal || !m.reportOpen {
+		t.Fatalf("expected return to Reports after saving budget, mode=%v reportOpen=%v", m.mode, m.reportOpen)
+	}
+	if !strings.Contains(m.feedback, "2h") {
+		t.Fatalf("expected saved budget feedback, got %q", m.feedback)
+	}
+	got, err := env.budgetSvc.Summary(ctx, service.BudgetScopeInput{CycleID: &cycle.ID}, time.UTC)
+	if err != nil || !got.HasTarget || got.TargetMinutes != 120 {
+		t.Fatalf("expected persisted 120m budget, got %+v err=%v", got, err)
+	}
+
+	// Clear/delete the budget using "0".
+	m, cmd = sendKey(t, m, tea.KeyRunes, 'b')
+	m = runModelCmd(t, m, cmd)
+	m.budgetTargetInput.SetValue("0")
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+
+	if !strings.Contains(m.feedback, "eliminado") {
+		t.Fatalf("expected deleted budget feedback, got %q", m.feedback)
+	}
+	after, err := env.budgetSvc.Summary(ctx, service.BudgetScopeInput{CycleID: &cycle.ID}, time.UTC)
+	if err != nil || after.HasTarget {
+		t.Fatalf("expected budget cleared, got %+v err=%v", after, err)
+	}
+}
+
+func TestTUIDoctorModalAndSecretRedaction(t *testing.T) {
+	start := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+
+	secret := "ghp_very_secret_987654"
+	m := env.model
+	m.version = "v1.1.0"
+	m.commit = "abc1234"
+	m.doctorRunner = func(context.Context) doctor.Report {
+		return doctor.Report{
+			Status:    doctor.StatusWarn,
+			DBPath:    "/tmp/test.db",
+			WarnCount: 1,
+			Checks: []doctor.Check{
+				{Name: "db_integrity", Status: doctor.StatusOK, Message: "PRAGMA integrity_check ok"},
+				{Name: "sync_config", Status: doctor.StatusWarn, Message: "remote=https://user:" + secret + "@github.com/u/r.git"},
+			},
+		}
+	}
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	// Open via palette action.
+	var cmd tea.Cmd
+	cmd = m.openDoctorModal()
+	m = runModelCmd(t, m, cmd)
+	if m.mode != modeDoctor {
+		t.Fatalf("expected modeDoctor, got %v", m.mode)
+	}
+	view := m.View()
+	if strings.Contains(view, secret) {
+		t.Fatalf("doctor modal leaked secret:\n%s", view)
+	}
+	if !strings.Contains(view, "v1.1.0") || !strings.Contains(view, "abc1234") || !strings.Contains(view, "[WARN]") || !strings.Contains(view, "[OK]") {
+		t.Fatalf("expected version, commit, and OK/WARN badges in doctor modal:\n%s", view)
+	}
+
+	// Esc closes modal cleanly.
+	m, _ = sendKey(t, m, tea.KeyEsc)
+	if m.mode != modeNormal {
+		t.Fatalf("expected modeNormal after Esc, got %v", m.mode)
+	}
+}
+
+func TestTUISnapshotCreateModalAndErrors(t *testing.T) {
+	start := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "exists.db")
+	if err := os.WriteFile(existing, []byte("old"), 0o600); err != nil {
+		t.Fatalf("write existing: %v", err)
+	}
+
+	var gotPath string
+	var gotOverwrite bool
+	failNext := false
+
+	m := env.model
+	m.snapshotFn = func(_ context.Context, destPath string, overwrite bool) (int64, error) {
+		gotPath = destPath
+		gotOverwrite = overwrite
+		if failNext {
+			return 0, errors.New("disk full")
+		}
+		return 4096, nil
+	}
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	// 1. Existing file without overwrite -> validation error keeps modal open.
+	m.startSnapshotCreateForm()
+	m.snapshotPathInput.SetValue(existing)
+	var cmd tea.Cmd
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	if cmd != nil {
+		t.Fatalf("expected no snapshot command when file exists without overwrite")
+	}
+	if m.mode != modeSnapshotCreate || !m.feedbackIsErr || !strings.Contains(m.feedback, "ya existe") {
+		t.Fatalf("expected overwrite validation error, mode=%v err=%v msg=%q", m.mode, m.feedbackIsErr, m.feedback)
+	}
+
+	// 2. Toggle overwrite ON -> succeeds and shows path + size.
+	m, _ = sendKey(t, m, tea.KeyTab)
+	m, _ = sendKey(t, m, tea.KeySpace)
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if gotPath != existing || !gotOverwrite {
+		t.Fatalf("expected overwrite=true for %q, got path=%q overwrite=%v", existing, gotPath, gotOverwrite)
+	}
+	if m.feedbackIsErr || !strings.Contains(m.feedback, existing) || !strings.Contains(m.feedback, "4096") {
+		t.Fatalf("expected success feedback with path and size, got err=%v msg=%q", m.feedbackIsErr, m.feedback)
+	}
+
+	// 3. Snapshot error surfaces cleanly.
+	failNext = true
+	m.startSnapshotCreateForm()
+	m.snapshotPathInput.SetValue(filepath.Join(dir, "new.db"))
+	m, cmd = sendKey(t, m, tea.KeyEnter)
+	m = runModelCmd(t, m, cmd)
+	if !m.feedbackIsErr || !strings.Contains(m.feedback, "disk full") {
+		t.Fatalf("expected snapshot error feedback, got err=%v msg=%q", m.feedbackIsErr, m.feedback)
+	}
+}
