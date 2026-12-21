@@ -133,6 +133,8 @@ func (m Model) View() string {
 	sections := m.renderTopChrome(w)
 
 	switch {
+	case m.mode == modeEisenhower:
+		sections = append(sections, m.renderEisenhowerView(w))
 	case m.reviewOpen:
 		sections = append(sections, m.renderDailyReview(w))
 	case m.reportOpen:
@@ -422,6 +424,12 @@ func (m Model) buildContextBar(w int) (string, []contextHit) {
 			clickable: true,
 		})
 	}
+	if m.matrixFilter != MatrixAll {
+		pills = append(pills, pillSpec{
+			rendered:  m.styles.ContextActive.Render("Matriz: " + m.matrixFilter.String()),
+			clickable: false,
+		})
+	}
 	if len(m.selectedTaskIDs) > 0 {
 		pills = append(pills, pillSpec{
 			rendered:  m.styles.ContextActive.Render(fmt.Sprintf("☑ %d sel.", len(m.selectedTaskIDs))),
@@ -585,7 +593,7 @@ func (m Model) renderTable(w int) string {
 
 	if len(m.filteredTasks) == 0 {
 		emptyMsg := "Sin tareas en esta vista. Pulsa 'n' para crear una, 'Ctrl+K' comandos o '?' ayuda."
-		if m.searchQuery != "" || m.filterActiveCycle || m.selectedProjectKey != "" {
+		if m.searchQuery != "" || m.filterActiveCycle || m.selectedProjectKey != "" || m.matrixFilter != MatrixAll {
 			emptyMsg = "Sin tareas con los filtros actuales. Pulsa 'Esc' para limpiar o 'n' para crear."
 		}
 		lines := []string{

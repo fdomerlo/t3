@@ -360,3 +360,43 @@ func selectedPtr(t *testing.T, m Model, id int64) *domain.Task {
 	t.Fatalf("task %d not found", id)
 	return nil
 }
+
+func TestTUIAgendaRendersCalDAVEventsAndError(t *testing.T) {
+	start := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	env := setupTestTUI(t, start)
+
+	m := env.model
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 34})
+	m = next.(Model)
+	m = runModelCmd(t, m, m.Init())
+
+	m.agendaOpen = true
+	m.agendaDate = "today"
+	m.agendaData = &service.DailyAgenda{
+		Date:     start,
+		IsToday:  true,
+		Location: time.UTC,
+		CalendarEvents: []service.CalendarEvent{
+			{
+				UID:        "1",
+				Summary:    "Sprint Sync",
+				Location:   "Meet",
+				StartLocal: time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC),
+				EndLocal:   time.Date(2026, 12, 21, 10, 30, 0, 0, time.UTC),
+			},
+			{
+				UID:     "2",
+				Summary: "Company Holiday",
+				AllDay:  true,
+			},
+		},
+		CalendarError: "partial sync warning",
+	}
+	m.syncAgendaViewport()
+	view := m.View()
+	for _, want := range []string{"Calendario (CalDAV, 2 eventos)", "10:00–10:30", "Sprint Sync · Meet", "Todo el día", "Company Holiday", "partial sync warning"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected %q in agenda view:\n%s", want, view)
+		}
+	}
+}

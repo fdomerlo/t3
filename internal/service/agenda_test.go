@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -104,5 +105,73 @@ func TestAgendaServiceTimelineAndPlanning(t *testing.T) {
 	unplanned, err := agendaSvc.PlanTasks(ctx, []string{tUnscheduled.Code}, "none")
 	if err != nil || len(unplanned) != 1 || unplanned[0].DueDate != nil {
 		t.Fatalf("expected cleared due date, got %+v err=%v", unplanned, err)
+	}
+}
+
+type fakeCalendarProvider struct {
+	events []service.CalendarEvent
+	err    error
+}
+
+func (f fakeCalendarProvider) ListCalendarEvents(context.Context, time.Time, time.Time) ([]service.CalendarEvent, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.events, nil
+}
+
+func TestAgendaServiceCalendarEventsAndGracefulError(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	loc := time.FixedZone("ART", -3*3600)
+	now := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	// 1. Events localized into agenda location.
+	evStart := time.Date(2026, 12, 15, 15, 0, 0, 0, time.UTC)
+	evEnd := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	svcOK := service.NewAgendaService(
+		store, store, store, store,
+		service.WithAgendaClock(clock),
+		service.WithAgendaLocation(loc),
+		service.WithAgendaCalendarProvider(fakeCalendarProvider{
+			events: []service.CalendarEvent{{
+				UID:        "e1",
+				Summary:    "Architecture sync",
+				Location:   "Room A",
+				StartLocal: evStart,
+				EndLocal:   evEnd,
+			}},
+		}),
+	)
+	ag, err := svcOK.BuildAgenda(ctx, service.AgendaInput{Date: "today"})
+	if err != nil {
+		t.Fatalf("BuildAgenda ok: %v", err)
+	}
+	if ag.CalendarError != "" || len(ag.CalendarEvents) != 1 {
+		t.Fatalf("expected 1 calendar event without error, got events=%+v err=%q", ag.CalendarEvents, ag.CalendarError)
+	}
+	if ag.CalendarEvents[0].StartLocal.Hour() != 12 || ag.CalendarEvents[0].EndLocal.Hour() != 13 {
+		t.Fatalf("expected UTC 15:00-16:00 converted to ART 12:00-13:00, got %s-%s", ag.CalendarEvents[0].StartLocal, ag.CalendarEvents[0].EndLocal)
+	}
+
+	// 2. Provider error degrades gracefully instead of failing local agenda.
+	svcErr := service.NewAgendaService(
+		store, store, store, store,
+		service.WithAgendaClock(clock),
+		service.WithAgendaLocation(loc),
+		service.WithAgendaCalendarProvider(fakeCalendarProvider{err: errors.New("caldav timeout")}),
+	)
+	agErr, err := svcErr.BuildAgenda(ctx, service.AgendaInput{Date: "today"})
+	if err != nil {
+		t.Fatalf("expected graceful fallback, got error: %v", err)
+	}
+	if agErr.CalendarError != "caldav timeout" {
+		t.Fatalf("expected CalendarError='caldav timeout', got %q", agErr.CalendarError)
 	}
 }

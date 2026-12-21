@@ -339,6 +339,16 @@ func (m Model) activeHelpMap() help.KeyMap {
 			short: []key.Binding{k.Up, k.Down, k.OpenDetail, k.Clear},
 			full:  [][]key.Binding{{k.Up, k.Down, k.OpenDetail, k.Clear}},
 		}
+	case m.mode == modeEisenhower:
+		mNav := key.NewBinding(key.WithKeys("h", "j", "k", "l"), key.WithHelp("h/j/k/l", "mover"))
+		mTab := key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "cuadrante"))
+		mFilt := key.NewBinding(key.WithKeys("1", "2", "3", "4"), key.WithHelp("1-4", "filtrar"))
+		mCur := key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "filtrar foco"))
+		mClr := key.NewBinding(key.WithKeys("0", "c"), key.WithHelp("0", "limpiar"))
+		return contextualHelpMap{
+			short: []key.Binding{mNav, mTab, mFilt, mCur, mClr, k.OpenDetail, k.Clear},
+			full:  [][]key.Binding{{mNav, mTab, mFilt, mCur, mClr, k.OpenDetail, k.Clear, k.Quit}},
+		}
 	case m.reportOpen:
 		repToday := key.NewBinding(key.WithKeys("1"), key.WithHelp("1", "hoy"))
 		repYest := key.NewBinding(key.WithKeys("2"), key.WithHelp("2", "ayer"))

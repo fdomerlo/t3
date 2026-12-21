@@ -1049,6 +1049,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == modeRelation {
 			return m.updateRelationMode(msg)
 		}
+		if m.mode == modeEisenhower {
+			return m.updateEisenhowerMode(msg)
+		}
 		if m.mode == modeSnapshotCreate {
 			return m.updateSnapshotCreateMode(msg)
 		}
@@ -2530,6 +2533,10 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else if len(m.selectedTaskIDs) > 0 {
 			m.clearTaskSelection()
 			m.syncWidgets()
+		} else if m.matrixFilter != MatrixAll {
+			m.matrixFilter = MatrixAll
+			m.applyFilter(0)
+			m.setFeedback("Filtro de matriz limpiado", false)
 		} else if m.searchQuery != "" {
 			m.searchQuery = ""
 			m.searchInput.Reset()
@@ -2577,6 +2584,11 @@ func (m Model) updateNormalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Agenda):
 		return m, m.toggleAgendaView()
+
+	case msg.String() == "E":
+		m.openEisenhower()
+		m.syncWidgets()
+		return m, nil
 
 	case key.Matches(msg, m.keys.OpenDetail):
 		task, ok := m.SelectedTask()

@@ -107,6 +107,7 @@ const (
 	modeDoctor
 	modeSnapshotCreate
 	modeRelation
+	modeEisenhower
 	modeSyncMenu
 	modeSyncInit
 	modeProjectMenu
@@ -233,6 +234,9 @@ type Model struct {
 	startupDefaultsApplied bool
 	dueFilter              domain.DueFilter
 	labelFilter            string
+	matrixFilter           EisenhowerQuadrant
+	matrixQuadIdx          int
+	matrixRowCursor        int
 	searchQuery            string
 	mode                   InputMode
 
@@ -838,6 +842,9 @@ func (m *Model) applyFilter(preferredTaskID int64) {
 			continue
 		}
 		if m.labelFilter != "" && !hasLabel(t, m.labelFilter) {
+			continue
+		}
+		if m.matrixFilter != MatrixAll && (t.Status == domain.StatusDone || t.Status == domain.StatusCanceled || classifyEisenhower(t, m.now, m.location) != m.matrixFilter) {
 			continue
 		}
 		if query != "" && !matchesSearch(t, query) {

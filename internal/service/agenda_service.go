@@ -37,6 +37,20 @@ type TimelineBlock struct {
 	Active     bool
 }
 
+type CalendarEvent struct {
+	UID        string
+	Summary    string
+	Location   string
+	StartLocal time.Time
+	EndLocal   time.Time
+	AllDay     bool
+}
+
+// CalendarProvider supplies optional read-only calendar events overlapping [from, to).
+type CalendarProvider interface {
+	ListCalendarEvents(ctx context.Context, from, to time.Time) ([]CalendarEvent, error)
+}
+
 type DailyAgenda struct {
 	Date             time.Time
 	IsToday          bool
@@ -49,6 +63,8 @@ type DailyAgenda struct {
 	UnscheduledTasks []AgendaTaskItem
 	CompletedTasks   []domain.Task
 	Timeline         []TimelineBlock
+	CalendarEvents   []CalendarEvent
+	CalendarError    string
 }
 
 type AgendaService struct {
@@ -56,6 +72,7 @@ type AgendaService struct {
 	timers   domain.TimeEntryRepository
 	projects domain.ProjectRepository
 	reports  domain.ReportRepository
+	calendar CalendarProvider
 	now      Clock
 	loc      *time.Location
 }
@@ -75,6 +92,12 @@ func WithAgendaLocation(loc *time.Location) AgendaOption {
 		if loc != nil {
 			s.loc = loc
 		}
+	}
+}
+
+func WithAgendaCalendarProvider(provider CalendarProvider) AgendaOption {
+	return func(s *AgendaService) {
+		s.calendar = provider
 	}
 }
 
@@ -237,6 +260,28 @@ func (s *AgendaService) BuildAgenda(ctx context.Context, input AgendaInput) (Dai
 	sortAgendaTasks(plannedTasks)
 	sortAgendaTasks(unscheduledTasks)
 
+	var (
+		calEvents []CalendarEvent
+		calErr    string
+	)
+	if s.calendar != nil {
+		evs, err := s.calendar.ListCalendarEvents(ctx, fromUTC, toUTC)
+		if err != nil {
+			calErr = err.Error()
+		} else {
+			calEvents = make([]CalendarEvent, 0, len(evs))
+			for _, ev := range evs {
+				if ev.AllDay {
+					calEvents = append(calEvents, ev)
+					continue
+				}
+				ev.StartLocal = ev.StartLocal.In(loc)
+				ev.EndLocal = ev.EndLocal.In(loc)
+				calEvents = append(calEvents, ev)
+			}
+		}
+	}
+
 	return DailyAgenda{
 		Date:             targetDate,
 		IsToday:          isToday,
@@ -249,6 +294,8 @@ func (s *AgendaService) BuildAgenda(ctx context.Context, input AgendaInput) (Dai
 		UnscheduledTasks: unscheduledTasks,
 		CompletedTasks:   completed,
 		Timeline:         timeline,
+		CalendarEvents:   calEvents,
+		CalendarError:    calErr,
 	}, nil
 }
 

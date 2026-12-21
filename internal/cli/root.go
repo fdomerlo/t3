@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/fdomerlo/t3/internal/calendar"
 	"github.com/fdomerlo/t3/internal/doctor"
 	"github.com/fdomerlo/t3/internal/domain"
 	"github.com/fdomerlo/t3/internal/service"
@@ -21,27 +23,56 @@ import (
 type TUIRunner func(ctx context.Context, cfg tui.Config, out io.Writer) error
 
 type Options struct {
-	Clock          service.Clock
-	Location       *time.Location
-	TUIRunner      TUIRunner
-	Version        *version.Info
-	SyncConfigPath string
-	SyncViewsPath  string
-	SyncGitClient  *git.Client
+	Clock            service.Clock
+	Location         *time.Location
+	TUIRunner        TUIRunner
+	Version          *version.Info
+	SyncConfigPath   string
+	SyncViewsPath    string
+	SyncGitClient    *git.Client
+	CalDAVConfigPath string
 }
 
 type appRuntime struct {
-	dbFlag         string
-	pomodoroDur    time.Duration
-	breakDur       time.Duration
-	clock          service.Clock
-	location       *time.Location
-	tuiRunner      TUIRunner
-	version        string
-	commit         string
-	syncConfigPath string
-	syncViewsPath  string
-	syncGitClient  *git.Client
+	dbFlag           string
+	pomodoroDur      time.Duration
+	breakDur         time.Duration
+	clock            service.Clock
+	location         *time.Location
+	tuiRunner        TUIRunner
+	version          string
+	commit           string
+	syncConfigPath   string
+	syncViewsPath    string
+	syncGitClient    *git.Client
+	caldavConfigPath string
+}
+
+type caldavAgendaAdapter struct {
+	client *calendar.Client
+	err    error
+}
+
+func (a caldavAgendaAdapter) ListCalendarEvents(ctx context.Context, from, to time.Time) ([]service.CalendarEvent, error) {
+	if a.err != nil {
+		return nil, a.err
+	}
+	evs, err := a.client.Events(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]service.CalendarEvent, 0, len(evs))
+	for _, ev := range evs {
+		out = append(out, service.CalendarEvent{
+			UID:        ev.UID,
+			Summary:    ev.Summary,
+			Location:   ev.Location,
+			StartLocal: ev.Start,
+			EndLocal:   ev.End,
+			AllDay:     ev.AllDay,
+		})
+	}
+	return out, nil
 }
 
 type runtimeServices struct {
@@ -107,13 +138,21 @@ func (r *appRuntime) openServices(ctx context.Context) (runtimeServices, func() 
 		service.WithReviewClock(r.clock),
 		service.WithReviewLocation(r.location),
 	)
+	agendaOpts := []service.AgendaOption{
+		service.WithAgendaClock(r.clock),
+		service.WithAgendaLocation(r.location),
+	}
+	if calClient, _, calErr := calendar.NewClientFromConfigFile(r.caldavConfigPath); calErr == nil {
+		agendaOpts = append(agendaOpts, service.WithAgendaCalendarProvider(caldavAgendaAdapter{client: calClient}))
+	} else if !errors.Is(calErr, calendar.ErrNotConfigured) {
+		agendaOpts = append(agendaOpts, service.WithAgendaCalendarProvider(caldavAgendaAdapter{err: calErr}))
+	}
 	agendaSvc := service.NewAgendaService(
 		store,
 		store,
 		store,
 		store,
-		service.WithAgendaClock(r.clock),
-		service.WithAgendaLocation(r.location),
+		agendaOpts...,
 	)
 	goalSvc := service.NewGoalService(
 		store,
@@ -210,16 +249,17 @@ func NewRootCmd(opts Options) *cobra.Command {
 	}
 
 	rt := &appRuntime{
-		pomodoroDur:    tui.DefaultPomodoroDuration,
-		breakDur:       tui.DefaultBreakDuration,
-		clock:          opts.Clock,
-		location:       opts.Location,
-		tuiRunner:      runner,
-		version:        verInfo.Version,
-		commit:         verInfo.Commit,
-		syncConfigPath: opts.SyncConfigPath,
-		syncViewsPath:  opts.SyncViewsPath,
-		syncGitClient:  opts.SyncGitClient,
+		pomodoroDur:      tui.DefaultPomodoroDuration,
+		breakDur:         tui.DefaultBreakDuration,
+		clock:            opts.Clock,
+		location:         opts.Location,
+		tuiRunner:        runner,
+		version:          verInfo.Version,
+		commit:           verInfo.Commit,
+		syncConfigPath:   opts.SyncConfigPath,
+		syncViewsPath:    opts.SyncViewsPath,
+		syncGitClient:    opts.SyncGitClient,
+		caldavConfigPath: opts.CalDAVConfigPath,
 	}
 
 	rootCmd := &cobra.Command{

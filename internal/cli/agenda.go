@@ -124,6 +124,15 @@ type jsonAgendaTimelineBlock struct {
 	Active          bool   `json:"active"`
 }
 
+type jsonAgendaCalendarEvent struct {
+	UID      string `json:"uid"`
+	Summary  string `json:"summary"`
+	Location string `json:"location,omitempty"`
+	Start    string `json:"start"`
+	End      string `json:"end"`
+	AllDay   bool   `json:"all_day"`
+}
+
 func writeAgendaJSON(w io.Writer, a service.DailyAgenda) error {
 	toJSONTasks := func(items []service.AgendaTaskItem) []jsonAgendaTask {
 		out := make([]jsonAgendaTask, 0, len(items))
@@ -164,6 +173,18 @@ func writeAgendaJSON(w io.Writer, a service.DailyAgenda) error {
 		completed = append(completed, t.Code)
 	}
 
+	calEvents := make([]jsonAgendaCalendarEvent, 0, len(a.CalendarEvents))
+	for _, ev := range a.CalendarEvents {
+		calEvents = append(calEvents, jsonAgendaCalendarEvent{
+			UID:      ev.UID,
+			Summary:  ev.Summary,
+			Location: ev.Location,
+			Start:    ev.StartLocal.Format("2006-01-02T15:04:05Z07:00"),
+			End:      ev.EndLocal.Format("2006-01-02T15:04:05Z07:00"),
+			AllDay:   ev.AllDay,
+		})
+	}
+
 	payload := struct {
 		Date                string                    `json:"date"`
 		IsToday             bool                      `json:"is_today"`
@@ -175,6 +196,8 @@ func writeAgendaJSON(w io.Writer, a service.DailyAgenda) error {
 		PlannedTasks        []jsonAgendaTask          `json:"planned_tasks"`
 		CompletedCodes      []string                  `json:"completed_codes"`
 		Timeline            []jsonAgendaTimelineBlock `json:"timeline"`
+		CalendarEvents      []jsonAgendaCalendarEvent `json:"calendar_events,omitempty"`
+		CalendarError       string                    `json:"calendar_error,omitempty"`
 	}{
 		Date:                a.Date.Format("2006-01-02"),
 		IsToday:             a.IsToday,
@@ -186,6 +209,8 @@ func writeAgendaJSON(w io.Writer, a service.DailyAgenda) error {
 		PlannedTasks:        toJSONTasks(a.PlannedTasks),
 		CompletedCodes:      completed,
 		Timeline:            timeline,
+		CalendarEvents:      calEvents,
+		CalendarError:       a.CalendarError,
 	}
 
 	enc := json.NewEncoder(w)
@@ -243,6 +268,24 @@ func writeAgendaTable(w io.Writer, a service.DailyAgenda) error {
 		_, _ = fmt.Fprintln(w, "\nPlanned (0): none")
 	} else if err := printTaskSection("Planned", a.PlannedTasks); err != nil {
 		return err
+	}
+
+	if len(a.CalendarEvents) > 0 || a.CalendarError != "" {
+		_, _ = fmt.Fprintf(w, "\nCalendar (%d):\n", len(a.CalendarEvents))
+		if a.CalendarError != "" {
+			_, _ = fmt.Fprintf(w, "  warning: %s\n", a.CalendarError)
+		}
+		for _, ev := range a.CalendarEvents {
+			when := fmt.Sprintf("%s-%s", ev.StartLocal.Format("15:04"), ev.EndLocal.Format("15:04"))
+			if ev.AllDay {
+				when = "all-day    "
+			}
+			loc := ""
+			if strings.TrimSpace(ev.Location) != "" {
+				loc = " · " + ev.Location
+			}
+			_, _ = fmt.Fprintf(w, "  %s  %s%s\n", when, ev.Summary, loc)
+		}
 	}
 
 	_, _ = fmt.Fprintf(w, "\nTimeline (%d):\n", len(a.Timeline))

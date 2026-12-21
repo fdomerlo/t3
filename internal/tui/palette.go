@@ -32,6 +32,7 @@ const (
 	paletteActionPlanToday     = "plan-today"
 	paletteActionPlanTomorrow  = "plan-tomorrow"
 	paletteActionReports       = "reports"
+	paletteActionEisenhower    = "eisenhower"
 	paletteActionBudget        = "budget"
 	paletteActionDoctor        = "doctor"
 	paletteActionSnapshot      = "snapshot-create"
@@ -112,6 +113,7 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Planificar para Hoy", Hint: "hoy", Action: paletteActionPlanToday},
 		{Title: "Planificar para Mañana", Hint: "mañana", Action: paletteActionPlanTomorrow},
 		{Title: "Reportes de tiempo", Hint: "T", Action: paletteActionReports},
+		{Title: "Matriz Eisenhower (2×2)", Hint: "E", Action: paletteActionEisenhower},
 		{Title: "Presupuestos de tiempo", Hint: "b", Action: paletteActionBudget},
 		{Title: "Diagnóstico de salud (doctor)", Hint: "diag", Action: paletteActionDoctor},
 		{Title: "Snapshot: Crear copia local", Hint: "snap", Action: paletteActionSnapshot},
@@ -255,6 +257,10 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		return m, m.planTasksCmd(refs, target, "")
 	case paletteActionReports:
 		return m, m.openReports("")
+	case paletteActionEisenhower:
+		m.openEisenhower()
+		m.syncWidgets()
+		return m, nil
 	case paletteActionBudget:
 		cmd := m.startBudgetForm(false)
 		m.syncWidgets()
@@ -439,6 +445,7 @@ func (m *Model) clearFilters() {
 	m.selectedProjectKey = ""
 	m.filterActiveCycle = false
 	m.labelFilter = ""
+	m.matrixFilter = MatrixAll
 	m.searchQuery = ""
 	m.searchInput.Reset()
 	m.applyFilter(0)

@@ -488,6 +488,26 @@ func (m Model) buildAgendaContent(innerW int) agendaContentLayout {
 	}
 	renderGroup("Planificadas para "+ag.Date.Format("02/01"), "Sin tareas planificadas para este día (pulsa 'h' sobre una tarea para moverla a Hoy).", ag.PlannedTasks, false)
 
+	if len(ag.CalendarEvents) > 0 || ag.CalendarError != "" {
+		lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
+		lines = append(lines, m.styles.SectionTitle.Render(fmt.Sprintf("Calendario (CalDAV, %d eventos)", len(ag.CalendarEvents))))
+		if ag.CalendarError != "" {
+			lines = append(lines, m.styles.StatusInProgress.Render(truncateText("  ⚠ "+ag.CalendarError, innerW)))
+		}
+		for _, ev := range ag.CalendarEvents {
+			timeRange := fmt.Sprintf("%s–%s", ev.StartLocal.Format("15:04"), ev.EndLocal.Format("15:04"))
+			if ev.AllDay {
+				timeRange = "Todo el día"
+			}
+			locSuffix := ""
+			if strings.TrimSpace(ev.Location) != "" {
+				locSuffix = " · " + ev.Location
+			}
+			row := fmt.Sprintf("  %s  %s%s", timeRange, ev.Summary, locSuffix)
+			lines = append(lines, m.styles.Muted.Render(truncateText(row, innerW)))
+		}
+	}
+
 	lines = append(lines, m.styles.Divider.Render(strings.Repeat("─", innerW)))
 	lines = append(lines, m.styles.SectionTitle.Render(fmt.Sprintf("Timeline del día (%d bloques)", len(ag.Timeline))))
 	if len(ag.Timeline) == 0 {
