@@ -172,24 +172,3 @@ func scanRelations(rows *sql.Rows) ([]domain.TaskRelation, error) {
 	}
 	return out, nil
 }
-
-func scanRelationRow(row *sql.Row) (domain.TaskRelation, error) {
-	var (
-		r         domain.TaskRelation
-		kindRaw   string
-		createdAt string
-	)
-	if err := row.Scan(&r.ID, &r.SyncID, &r.SourceTaskID, &r.TargetTaskID, &kindRaw, &createdAt); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.TaskRelation{}, domain.ErrRelationNotFound
-		}
-		return domain.TaskRelation{}, fmt.Errorf("scan task relation row: %w", err)
-	}
-	r.Kind = domain.RelationKind(kindRaw)
-	t, err := parseTime(createdAt)
-	if err != nil {
-		return domain.TaskRelation{}, fmt.Errorf("parse relation created_at: %w", err)
-	}
-	r.CreatedAt = t
-	return r, nil
-}

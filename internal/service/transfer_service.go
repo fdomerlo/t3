@@ -652,7 +652,7 @@ func (s *TransferService) Import(ctx context.Context, input ImportInput) (Import
 			continue
 		}
 
-		startDate := now
+		var startDate time.Time
 		if strings.TrimSpace(ec.StartDate) != "" {
 			parsed, err := time.Parse(time.DateOnly, strings.TrimSpace(ec.StartDate))
 			if err != nil {

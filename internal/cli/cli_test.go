@@ -512,7 +512,7 @@ func TestCLIMoveEditDeleteAndProjectCycleCRUD(t *testing.T) {
 	}
 
 	// Cycle create + update.
-	out, err = execCLI(t, opts, "--db", dbPath, "cycle", "add", "Sprint One", "--start", "2026-12-01", "--end", "2026-12-14", "--active")
+	_, err = execCLI(t, opts, "--db", dbPath, "cycle", "add", "Sprint One", "--start", "2026-12-01", "--end", "2026-12-14", "--active")
 	if err != nil {
 		t.Fatalf("cycle add: %v", err)
 	}
@@ -908,7 +908,7 @@ func TestCLIDueDatesLabelsAndResume(t *testing.T) {
 		t.Fatalf("unexpected add output: %q", out)
 	}
 
-	out, err = execCLI(t, opts, "--db", dbPath, "add", "No", "due", "task")
+	_, err = execCLI(t, opts, "--db", dbPath, "add", "No", "due", "task")
 	if err != nil {
 		t.Fatalf("add plain task: %v", err)
 	}

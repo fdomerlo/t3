@@ -2083,7 +2083,6 @@ func TestTUIMouseClickMultiSelectDoubleClickAndWheel(t *testing.T) {
 	// Double-click row 2 within 400ms -> opens detail view on INBOX-2.
 	nxt, _ = m.Update(tea.MouseMsg{X: 10, Y: topY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
-	now = now.Add(150 * time.Millisecond)
 	nxt, cmd := m.Update(tea.MouseMsg{X: 10, Y: topY + 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = runModelCmd(t, nxt.(Model), cmd)
 	if !m.detailOpen || m.detailTaskID != t2.ID {
@@ -2456,7 +2455,6 @@ func TestTUIAgendaMouseSelectionMultiAndBatchActions(t *testing.T) {
 	y1 = findScreenLineY(m.View(), "INBOX-1")
 	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
-	now = now.Add(120 * time.Millisecond)
 	nxt, cmd = m.Update(tea.MouseMsg{X: 8, Y: y1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = runModelCmd(t, nxt.(Model), cmd)
 	if m.agendaOpen || !m.detailOpen || m.detailTaskID != t1.ID {
@@ -2728,7 +2726,6 @@ func TestTUIDailyReviewMouseSelectionAndBatchActions(t *testing.T) {
 		t.Fatalf("expected reviewCursor=1 on click, got %d", m.reviewCursor)
 	}
 	initialAction := m.ReviewAction(t2.ID)
-	now = now.Add(100 * time.Millisecond)
 	nxt, _ = m.Update(tea.MouseMsg{X: 8, Y: y2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
 	if m.ReviewAction(t2.ID) != initialAction.Next() {
@@ -2887,7 +2884,6 @@ func TestTUITaskOrderingAndDetailMouseInteraction(t *testing.T) {
 	if m.detailSection != detailSecEntries || m.detailEntryCursor != 0 {
 		t.Fatalf("expected detailSection=%d after clicking entry, got sec=%d cur=%d", detailSecEntries, m.detailSection, m.detailEntryCursor)
 	}
-	now = now.Add(120 * time.Millisecond)
 	nxt, _ = m.Update(tea.MouseMsg{X: entryX + 1, Y: entryY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	m = nxt.(Model)
 	if m.mode != modeEditEntry {

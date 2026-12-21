@@ -106,13 +106,13 @@ func (m Model) createSnapshotCmd(destPath string, overwrite bool) tea.Cmd {
 			if info.IsDir() {
 				return snapshotCreatedMsg{
 					keepModal: true,
-					err:       fmt.Errorf("El destino es un directorio: %s", destPath),
+					err:       fmt.Errorf("el destino es un directorio: %s", destPath),
 				}
 			}
 			if !overwrite {
 				return snapshotCreatedMsg{
 					keepModal: true,
-					err:       fmt.Errorf("El archivo ya existe: activá 'Sobrescribir' (Tab → Espacio) o elegí otra ruta"),
+					err:       fmt.Errorf("el archivo ya existe: activá 'Sobrescribir' (Tab → Espacio) o elegí otra ruta"),
 				}
 			}
 		}

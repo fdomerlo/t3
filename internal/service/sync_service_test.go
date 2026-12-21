@@ -335,6 +335,9 @@ func TestSyncServiceTwoDevicesChecklistsRecurrenceAndFocusConflict(t *testing.T)
 		t.Fatalf("expected focus_settings LWW winner 240 on both devices, got A=%+v B=%+v", finalFocusA, finalFocusB)
 	}
 	itemsB, _, err := checkB.List(ctx, created.Code)
+	if err != nil {
+		t.Fatalf("checkB.List: %v", err)
+	}
 	_ = itemsB
 	gotB, _ := storeB.GetTaskBySyncID(ctx, created.SyncID)
 	if gotB.Checklist.Done != 1 || gotB.Checklist.Total != 1 {
