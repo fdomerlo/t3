@@ -351,8 +351,8 @@ func (m Model) activeHelpMap() help.KeyMap {
 		mCur := key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "filtrar foco"))
 		mClr := key.NewBinding(key.WithKeys("0", "c"), key.WithHelp("0", "limpiar"))
 		return contextualHelpMap{
-			short: []key.Binding{mNav, mTab, mFilt, mCur, mClr, k.OpenDetail, k.Clear},
-			full:  [][]key.Binding{{mNav, mTab, mFilt, mCur, mClr, k.OpenDetail, k.Clear, k.Quit}},
+			short: []key.Binding{mNav, mTab, mFilt, mCur, mClr, k.OpenDetail, k.Palette, k.Clear},
+			full:  [][]key.Binding{{mNav, mTab, mFilt, mCur, mClr, k.OpenDetail, k.Palette, k.Clear, k.Quit}},
 		}
 	case m.reportOpen:
 		repToday := key.NewBinding(key.WithKeys("1"), key.WithHelp("1", "hoy"))
@@ -360,28 +360,29 @@ func (m Model) activeHelpMap() help.KeyMap {
 		repWeek := key.NewBinding(key.WithKeys("3"), key.WithHelp("3", "semana"))
 		repPrev := key.NewBinding(key.WithKeys("left", "h"), key.WithHelp("←/h", "período ant."))
 		repNext := key.NewBinding(key.WithKeys("right", "l"), key.WithHelp("→/l", "período sig."))
+		repExport := key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "exportar"))
 		repBudget := key.NewBinding(key.WithKeys("b"), key.WithHelp("b", "presupuesto"))
 		return contextualHelpMap{
-			short: []key.Binding{k.Up, k.Down, repToday, repYest, repWeek, repPrev, repNext, repBudget, k.Clear, k.Quit},
+			short: []key.Binding{k.Up, k.Down, repToday, repYest, repWeek, repExport, repBudget, k.Palette, k.Clear, k.Quit},
 			full: [][]key.Binding{
 				{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown},
-				{repToday, repYest, repWeek, repPrev, repNext, repBudget, k.Clear, k.Quit},
+				{repToday, repYest, repWeek, repPrev, repNext, repExport, repBudget, k.Palette, k.Clear, k.Quit},
 			},
 		}
 	case m.agendaOpen:
 		return contextualHelpMap{
-			short: []key.Binding{k.Up, k.Down, k.OpenDetail, k.ToggleTimer, k.MarkDone, k.Clear, k.Quit},
+			short: []key.Binding{k.Up, k.Down, k.OpenDetail, k.ToggleTimer, k.MarkDone, k.Palette, k.Clear, k.Quit},
 			full: [][]key.Binding{
 				{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown},
-				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.OpenDetail, k.ToggleTimer, k.MarkDone, k.Clear, k.Quit},
+				{k.FilterActive, k.FilterAll, k.FilterBacklog, k.OpenDetail, k.ToggleTimer, k.MarkDone, k.Palette, k.Clear, k.Quit},
 			},
 		}
 	case m.reviewOpen:
 		return contextualHelpMap{
-			short: []key.Binding{k.Up, k.Down, k.ReviewCycle, k.MarkDone, k.ReviewBacklog, k.ReviewClose, k.Clear},
+			short: []key.Binding{k.Up, k.Down, k.ReviewCycle, k.MarkDone, k.ReviewBacklog, k.ReviewClose, k.Palette, k.Clear},
 			full: [][]key.Binding{
 				{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown},
-				{k.ReviewCycle, k.MarkDone, k.ReviewBacklog, k.ReviewClose, k.Clear, k.Quit},
+				{k.ReviewCycle, k.MarkDone, k.ReviewBacklog, k.ReviewClose, k.Palette, k.Clear, k.Quit},
 			},
 		}
 	case m.detailOpen && (!m.isSplitView() || m.detailFocused):

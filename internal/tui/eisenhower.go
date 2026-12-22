@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -143,6 +144,10 @@ func (m Model) updateEisenhowerMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case msg.Type == tea.KeyCtrlC:
 		return m, tea.Quit
+	case key.Matches(msg, m.keys.Palette):
+		cmd := m.openPalette()
+		m.syncWidgets()
+		return m, cmd
 	case msg.Type == tea.KeyEsc:
 		m.mode = modeNormal
 		m.syncWidgets()

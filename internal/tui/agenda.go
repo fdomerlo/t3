@@ -225,6 +225,10 @@ func (m Model) updateAgendaMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
+	case key.Matches(msg, m.keys.Palette):
+		cmd := m.openPalette()
+		m.syncWidgets()
+		return m, cmd
 	case key.Matches(msg, m.keys.Help):
 		m.showFullHelp = !m.showFullHelp
 		m.help.ShowAll = m.showFullHelp

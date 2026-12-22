@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -19,11 +21,13 @@ func newReportCmd(rt *appRuntime) *cobra.Command {
 		projectKey string
 		cycleRaw   string
 		asJSON     bool
+		formatRaw  string
+		outputPath string
 	)
 
 	cmd := &cobra.Command{
 		Use:   "report",
-		Short: "Show time tracking report by period, project, cycle, and task",
+		Short: "Show or export time tracking and work report (completed, pending, time, budgets)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			svcs, closeFn, err := rt.openServices(cmd.Context())
@@ -37,14 +41,63 @@ func newReportCmd(rt *appRuntime) *cobra.Command {
 				return err
 			}
 
-			report, err := svcs.report.Generate(cmd.Context(), service.ReportInput{
+			input := service.ReportInput{
 				Period:     period,
 				From:       fromDate,
 				To:         toDate,
 				ProjectKey: projectKey,
 				CycleID:    cycleID,
 				Location:   rt.location,
-			})
+			}
+
+			if strings.TrimSpace(outputPath) != "" || strings.TrimSpace(formatRaw) != "" {
+				format, err := resolveWorkReportFormat(formatRaw, outputPath, asJSON)
+				if err != nil {
+					return err
+				}
+				wr, err := service.BuildWorkReport(cmd.Context(), service.WorkReportDeps{
+					Report:   svcs.report,
+					Tasks:    svcs.task,
+					Timers:   svcs.timer,
+					Projects: svcs.project,
+					Cycles:   svcs.cycle,
+					Budget:   svcs.budget,
+					Now:      rt.clock,
+				}, input)
+				if err != nil {
+					return err
+				}
+				payload, err := service.EncodeWorkReport(wr, format)
+				if err != nil {
+					return err
+				}
+				outPath := strings.TrimSpace(outputPath)
+				if outPath == "" || outPath == "-" {
+					_, err = cmd.OutOrStdout().Write(payload)
+					return err
+				}
+				if parent := filepath.Dir(outPath); parent != "" && parent != "." {
+					if err := os.MkdirAll(parent, 0o755); err != nil {
+						return fmt.Errorf("create report output dir %q: %w", parent, err)
+					}
+				}
+				if err := os.WriteFile(outPath, payload, 0o644); err != nil {
+					return fmt.Errorf("write report file %q: %w", outPath, err)
+				}
+				_, err = fmt.Fprintf(
+					cmd.OutOrStdout(),
+					"Exported work report (%s, completed=%d, pending=%d, budgets=%d) to %s (%d bytes)\n",
+					format,
+					len(wr.Report.CompletedTasks),
+					len(wr.PendingTasks),
+					len(wr.Budgets),
+					outPath,
+					len(payload),
+				)
+				return err
+			}
+
+			report, err := svcs.report.Generate(cmd.Context(), input)
 			if err != nil {
 				return err
 			}
@@ -72,8 +125,27 @@ func newReportCmd(rt *appRuntime) *cobra.Command {
 	cmd.Flags().StringVarP(&projectKey, "project", "p", "", "Filter by project key")
 	cmd.Flags().StringVar(&cycleRaw, "cycle", "", "Filter by cycle (active|<id>)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output report as JSON")
+	cmd.Flags().StringVarP(&formatRaw, "format", "f", "", "Work report export format (md|json; auto-detected from --output, defaults to md)")
+	cmd.Flags().StringVarP(&outputPath, "output", "o", "", "Export full work report to file (or '-' for stdout)")
 
 	return cmd
+}
+
+func resolveWorkReportFormat(formatRaw, outputPath string, asJSON bool) (service.TransferFormat, error) {
+	if strings.TrimSpace(formatRaw) != "" {
+		return service.ParseTransferFormat(formatRaw)
+	}
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(outputPath)))
+	switch ext {
+	case ".json":
+		return service.FormatJSON, nil
+	case ".md", ".markdown":
+		return service.FormatMarkdown, nil
+	}
+	if asJSON {
+		return service.FormatJSON, nil
+	}
+	return service.FormatMarkdown, nil
 }
 
 type jsonProjectReportItem struct {

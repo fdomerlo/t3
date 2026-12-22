@@ -87,6 +87,9 @@ func (m Model) renderTopChrome(w int) []string {
 	if m.mode == modeExport {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderExportForm(maxInt(w-6, 16))))
 	}
+	if m.mode == modeReportExport {
+		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderReportExportForm(maxInt(w-6, 16))))
+	}
 	if m.mode == modeImport {
 		sections = append(sections, m.styles.ModalBox.Width(maxInt(w-2, 20)).Render(m.renderImportForm(maxInt(w-6, 16))))
 	}

@@ -100,6 +100,7 @@ const (
 	modeSaveView
 	modeIdlePrompt
 	modeExport
+	modeReportExport
 	modeImport
 	modeBatchStatus
 	modeBatchPriority
@@ -350,9 +351,10 @@ type Model struct {
 	commit          string
 	startupNotice   string
 
-	paletteInput  textinput.Model
-	paletteItems  []PaletteItem
-	paletteCursor int
+	paletteInput      textinput.Model
+	paletteItems      []PaletteItem
+	paletteCursor     int
+	paletteReturnMode InputMode
 
 	saveViewInput textinput.Model
 
@@ -360,6 +362,12 @@ type Model struct {
 	exportFormat       service.TransferFormat
 	exportOnlyFiltered bool
 	exportFieldIdx     int
+
+	reportExportPathInput  textinput.Model
+	reportExportFormat     service.TransferFormat
+	reportExportPeriod     string
+	reportExportOnlyScoped bool
+	reportExportFieldIdx   int
 
 	importPathInput textinput.Model
 	importConflict  service.ConflictStrategy
@@ -488,6 +496,12 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 	exportPathIn.Prompt = ""
 	exportPathIn.CharLimit = 200
 	exportPathIn.Width = 44
+
+	reportExportPathIn := textinput.New()
+	reportExportPathIn.Placeholder = "t3-reporte-today.md"
+	reportExportPathIn.Prompt = ""
+	reportExportPathIn.CharLimit = 240
+	reportExportPathIn.Width = 44
 
 	importPathIn := textinput.New()
 	importPathIn.Placeholder = "ruta/al/archivo.json o .md"
@@ -663,8 +677,10 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		agendaViewport:      agendaVP,
 		doctorViewport:      doctorVP,
 		agendaDate:          "today",
-		exportFormat:        service.FormatJSON,
-		importConflict:      service.ConflictSkip,
+		exportFormat:          service.FormatJSON,
+		reportExportFormat:    service.FormatMarkdown,
+		reportExportPeriod:    service.PeriodToday,
+		importConflict:        service.ConflictSkip,
 		newTaskInput:        newTaskIn,
 		searchInput:         searchIn,
 		editTitleInput:      editTitleIn,
@@ -685,8 +701,9 @@ func NewModel(ctx context.Context, cfg Config, opts ...Option) Model {
 		syncIncludeViews:    true,
 		paletteInput:        paletteIn,
 		saveViewInput:       saveViewIn,
-		exportPathInput:     exportPathIn,
-		importPathInput:     importPathIn,
+		exportPathInput:       exportPathIn,
+		reportExportPathInput: reportExportPathIn,
+		importPathInput:       importPathIn,
 		batchLabelPicker:    labelPickerState{input: newLabelPickerInput("filtrar o crear (coma para varios)...")},
 		goalDailyInput:      goalDailyIn,
 		goalWeeklyInput:     goalWeeklyIn,
@@ -984,6 +1001,10 @@ func (m Model) visibleTaskRows() int {
 	if m.mode == modeExport {
 		// Modal box: 5 content lines + 2 border lines.
 		reserved += 7
+	}
+	if m.mode == modeReportExport {
+		// Modal box: 6 content lines + 2 border lines.
+		reserved += 8
 	}
 	if m.mode == modeImport {
 		// Modal box: 4 content lines + 2 border lines.

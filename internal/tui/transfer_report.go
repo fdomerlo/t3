@@ -103,6 +103,10 @@ func (m Model) updateReportsMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
+	case key.Matches(msg, m.keys.Palette):
+		cmd := m.openPalette()
+		m.syncWidgets()
+		return m, cmd
 	case key.Matches(msg, m.keys.Help):
 		m.showFullHelp = !m.showFullHelp
 		m.help.ShowAll = m.showFullHelp
@@ -150,6 +154,11 @@ func (m Model) updateReportsMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd := m.startBudgetForm(true)
 		m.syncWidgets()
 		return m, cmd
+	case "e":
+		scoped := m.selectedProjectKey != "" || (m.filterActiveCycle && m.activeCycle != nil)
+		m.startReportExportForm(m.reportPeriod, scoped)
+		m.syncWidgets()
+		return m, nil
 	}
 	return m, nil
 }
@@ -171,7 +180,7 @@ func (m Model) renderReportsView(w int) string {
 	boxW := maxInt(w-2, 24)
 	innerW := maxInt(boxW-2, 20)
 
-	hint := "1 Hoy · 2 Ayer · 3 Semana · ←/→ período · b presupuesto · ↑↓ scroll · Esc volver"
+	hint := "1 Hoy · 2 Ayer · 3 Semana · ←/→ período · e exportar · b presupuesto · Ctrl+K comandos · Esc volver"
 	if m.reportViewport.TotalLineCount() > m.reportViewport.VisibleLineCount() {
 		hint = fmt.Sprintf("%3.0f%% · %s", m.reportViewport.ScrollPercent()*100, hint)
 	}
@@ -486,6 +495,214 @@ func (m Model) renderProgressBar(pct float64, width int, fillStyle, emptyStyle l
 	}
 	empty := width - filled
 	return "[" + fillStyle.Render(strings.Repeat("█", filled)) + emptyStyle.Render(strings.Repeat("░", empty)) + "]"
+}
+
+func (m *Model) startReportExportForm(period string, scoped bool) {
+	m.mode = modeReportExport
+	m.reportExportFieldIdx = 0
+	if period == "" {
+		period = m.reportPeriod
+	}
+	if period == "" {
+		period = service.PeriodToday
+	}
+	m.reportExportPeriod = period
+	if m.reportExportFormat == "" {
+		m.reportExportFormat = service.FormatMarkdown
+	}
+	m.reportExportOnlyScoped = scoped
+	m.reportExportPathInput.SetValue(defaultReportExportPath(m.reportExportPeriod, m.reportExportFormat))
+	m.reportExportPathInput.CursorEnd()
+	m.focusReportExportField(2)
+}
+
+func defaultReportExportPath(period string, format service.TransferFormat) string {
+	if period == "" {
+		period = service.PeriodToday
+	}
+	ext := "md"
+	if format == service.FormatJSON {
+		ext = "json"
+	}
+	return fmt.Sprintf("t3-reporte-%s.%s", period, ext)
+}
+
+func (m *Model) focusReportExportField(idx int) {
+	m.reportExportFieldIdx = idx
+	if idx == 2 {
+		m.reportExportPathInput.Focus()
+	} else {
+		m.reportExportPathInput.Blur()
+	}
+}
+
+func (m Model) updateReportExportMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	const fieldCount = 4
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.mode = modeNormal
+		m.focusReportExportField(-1)
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyTab, tea.KeyDown:
+		m.focusReportExportField((m.reportExportFieldIdx + 1) % fieldCount)
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyShiftTab, tea.KeyUp:
+		m.focusReportExportField((m.reportExportFieldIdx + fieldCount - 1) % fieldCount)
+		m.syncWidgets()
+		return m, nil
+	case tea.KeyLeft, tea.KeyRight, tea.KeySpace:
+		step := 1
+		if msg.Type == tea.KeyLeft {
+			step = -1
+		}
+		switch m.reportExportFieldIdx {
+		case 0:
+			prevDefault := defaultReportExportPath(m.reportExportPeriod, m.reportExportFormat)
+			m.reportExportPeriod = stepReportPeriod(m.reportExportPeriod, step)
+			curPath := strings.TrimSpace(m.reportExportPathInput.Value())
+			if curPath == "" || curPath == prevDefault {
+				m.reportExportPathInput.SetValue(defaultReportExportPath(m.reportExportPeriod, m.reportExportFormat))
+				m.reportExportPathInput.CursorEnd()
+			}
+			m.syncWidgets()
+			return m, nil
+		case 1:
+			prevDefault := defaultReportExportPath(m.reportExportPeriod, m.reportExportFormat)
+			if m.reportExportFormat == service.FormatMarkdown {
+				m.reportExportFormat = service.FormatJSON
+			} else {
+				m.reportExportFormat = service.FormatMarkdown
+			}
+			curPath := strings.TrimSpace(m.reportExportPathInput.Value())
+			if curPath == "" || curPath == prevDefault {
+				m.reportExportPathInput.SetValue(defaultReportExportPath(m.reportExportPeriod, m.reportExportFormat))
+				m.reportExportPathInput.CursorEnd()
+			}
+			m.syncWidgets()
+			return m, nil
+		case 3:
+			m.reportExportOnlyScoped = !m.reportExportOnlyScoped
+			m.syncWidgets()
+			return m, nil
+		}
+	case tea.KeyEnter:
+		outPath := strings.TrimSpace(m.reportExportPathInput.Value())
+		if outPath == "" {
+			m.setFeedback("Indicá una ruta de destino", true)
+			m.syncWidgets()
+			return m, nil
+		}
+		period := m.reportExportPeriod
+		format := m.reportExportFormat
+		onlyScoped := m.reportExportOnlyScoped
+		m.mode = modeNormal
+		m.focusReportExportField(-1)
+		m.syncWidgets()
+		return m, m.exportWorkReportCmd(period, format, outPath, onlyScoped)
+	}
+
+	if m.reportExportFieldIdx == 2 {
+		var cmd tea.Cmd
+		m.reportExportPathInput, cmd = m.reportExportPathInput.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m Model) renderReportExportForm(innerW int) string {
+	field := func(idx int, label, val string) string {
+		prefix := "  "
+		if m.reportExportFieldIdx == idx {
+			prefix = "▶ "
+		}
+		return truncateText(fmt.Sprintf("%s%s: %s", prefix, label, val), innerW)
+	}
+	periodLabel := m.reportExportPeriod
+	switch periodLabel {
+	case service.PeriodToday:
+		periodLabel = "today (Hoy)"
+	case service.PeriodYesterday:
+		periodLabel = "yesterday (Ayer)"
+	case service.PeriodWeek:
+		periodLabel = "week (Semana)"
+	}
+	scopeLabel := "Todo (proyectos y ciclos)"
+	if m.reportExportOnlyScoped {
+		parts := []string{}
+		if m.selectedProjectKey != "" {
+			parts = append(parts, "proyecto "+m.selectedProjectKey)
+		}
+		if m.filterActiveCycle && m.activeCycle != nil {
+			parts = append(parts, "ciclo "+m.activeCycle.Name)
+		}
+		if len(parts) > 0 {
+			scopeLabel = "Contexto actual (" + strings.Join(parts, ", ") + ")"
+		} else {
+			scopeLabel = "Contexto actual (sin filtro)"
+		}
+	}
+	lines := []string{
+		m.styles.ModalTitle.Render("Exportar reporte de trabajo"),
+		field(0, "Período", periodLabel+"  (←/→)"),
+		field(1, "Formato", string(m.reportExportFormat)+"  (←/→ md|json)"),
+		field(2, "Archivo", m.reportExportPathInput.View()),
+		field(3, "Alcance", scopeLabel+"  (←/→)"),
+		m.styles.ModalHint.Render(truncateText("Incluye completadas, pendientes, tiempos y presupuestos · Tab/↑↓ mover · Enter exportar · Esc cancelar", innerW)),
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) exportWorkReportCmd(period string, format service.TransferFormat, outPath string, onlyScoped bool) tea.Cmd {
+	input := service.ReportInput{
+		Period:   period,
+		Location: m.location,
+	}
+	if onlyScoped {
+		input.ProjectKey = m.selectedProjectKey
+		if m.filterActiveCycle && m.activeCycle != nil {
+			id := m.activeCycle.ID
+			input.CycleID = &id
+		}
+	}
+	deps := service.WorkReportDeps{
+		Report:   m.reportSvc,
+		Tasks:    m.taskSvc,
+		Timers:   m.timerSvc,
+		Projects: m.projectSvc,
+		Cycles:   m.cycleSvc,
+		Budget:   m.budgetSvc,
+		Now:      m.clock,
+	}
+	return func() tea.Msg {
+		wr, err := service.BuildWorkReport(m.ctx, deps, input)
+		if err != nil {
+			return transferDoneMsg{err: err}
+		}
+		payload, err := service.EncodeWorkReport(wr, format)
+		if err != nil {
+			return transferDoneMsg{err: err}
+		}
+		if parent := filepath.Dir(outPath); parent != "" && parent != "." {
+			if err := os.MkdirAll(parent, 0o755); err != nil {
+				return transferDoneMsg{err: fmt.Errorf("create report export directory: %w", err)}
+			}
+		}
+		if err := os.WriteFile(outPath, payload, 0o644); err != nil {
+			return transferDoneMsg{err: fmt.Errorf("write report export file: %w", err)}
+		}
+		return transferDoneMsg{
+			feedback: fmt.Sprintf(
+				"Reporte exportado (%s, %d comp., %d pend., %d presup.) → %s",
+				format,
+				len(wr.Report.CompletedTasks),
+				len(wr.PendingTasks),
+				len(wr.Budgets),
+				outPath,
+			),
+		}
+	}
 }
 
 func (m *Model) startExportForm() {

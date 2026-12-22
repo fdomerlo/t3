@@ -48,6 +48,7 @@ const (
 	paletteActionSnapshotRestore = "snapshot-restore"
 	paletteActionRelAdd          = "relation-add"
 	paletteActionRelDel        = "relation-delete"
+	paletteActionReportExport  = "export-report"
 	paletteActionExport        = "export-tasks"
 	paletteActionImport        = "import-tasks"
 	paletteActionPomodoro      = "pomodoro"
@@ -82,6 +83,7 @@ const paletteMaxVisible = 8
 
 // openPalette switches the model into palette mode and resets its state.
 func (m *Model) openPalette() tea.Cmd {
+	m.paletteReturnMode = m.mode
 	m.mode = modePalette
 	m.paletteCursor = 0
 	m.paletteInput.SetValue("")
@@ -90,9 +92,10 @@ func (m *Model) openPalette() tea.Cmd {
 	return m.paletteInput.Focus()
 }
 
-// closePalette returns to the previous (normal) mode.
+// closePalette returns to the previous mode.
 func (m *Model) closePalette() {
-	m.mode = modeNormal
+	m.mode = m.paletteReturnMode
+	m.paletteReturnMode = modeNormal
 	m.paletteInput.Blur()
 	m.paletteItems = nil
 }
@@ -135,6 +138,7 @@ func (m Model) buildPaletteItems() []PaletteItem {
 		{Title: "Relación: quitar vínculo", Hint: "unlink", Action: paletteActionRelDel},
 		{Title: "Exportar tareas (JSON / MD)", Hint: "export", Action: paletteActionExport},
 		{Title: "Importar tareas (JSON / MD)", Hint: "import", Action: paletteActionImport},
+		{Title: "Exportar reporte de trabajo (MD / JSON)", Hint: "rep", Action: paletteActionReportExport},
 		{Title: "Pomodoro", Hint: "o", Action: paletteActionPomodoro},
 		{Title: "Metas de foco y pausas", Hint: "O", Action: paletteActionGoals},
 		{Title: "Nuevo ciclo", Hint: "C", Action: paletteActionNewCycle},
@@ -222,6 +226,7 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 
 	switch item.Action {
 	case paletteActionNewTask:
+		m.closeViewOverlays()
 		m.mode = modeNewTask
 		m.newTaskInput.Reset()
 		cmd := m.newTaskInput.Focus()
@@ -231,6 +236,7 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, m.resumeLastTimerCmd()
 	case paletteActionSearch:
+		m.closeViewOverlays()
 		m.mode = modeSearch
 		m.searchInput.SetValue(m.searchQuery)
 		m.searchInput.CursorEnd()
@@ -262,11 +268,15 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 	case paletteActionReview:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		m.reviewOpen = true
 		m.reviewViewport.GotoTop()
 		m.syncReviewViewport(false)
 		return m, m.loadDailyReviewCmd()
 	case paletteActionAgenda:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		return m, m.openAgenda("")
 	case paletteActionPlanToday, paletteActionPlanTomorrow:
 		target := "today"
@@ -284,17 +294,25 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 			m.syncWidgets()
 			return m, nil
 		}
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		m.clearTaskSelection()
 		m.syncWidgets()
 		return m, m.planTasksCmd(refs, target, "")
 	case paletteActionReports:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		return m, m.openReports("")
+	case paletteActionReportExport:
+		m.startReportExportForm(m.reportPeriod, m.selectedProjectKey != "" || (m.filterActiveCycle && m.activeCycle != nil))
+		m.syncWidgets()
+		return m, nil
 	case paletteActionEisenhower:
 		m.openEisenhower()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionBudget:
-		cmd := m.startBudgetForm(false)
+		cmd := m.startBudgetForm(m.reportOpen)
 		m.syncWidgets()
 		return m, cmd
 	case paletteActionDoctor:
@@ -322,26 +340,33 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 	case paletteActionBatchStatus:
+		m.closeViewOverlays()
 		m.startBatchStatusMode()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionBatchPrio:
+		m.closeViewOverlays()
 		m.startBatchPriorityMode()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionBatchCycle:
+		m.closeViewOverlays()
 		m.startBatchCycleMode()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionBatchLabel:
+		m.closeViewOverlays()
 		cmd := m.startBatchLabelMode()
 		m.syncWidgets()
 		return m, cmd
 	case paletteActionMoveProject:
+		m.closeViewOverlays()
 		m.startMoveProjectMode()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionBatchDone:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		refs := m.selectedTaskRefs()
 		m.clearTaskSelection()
 		m.syncWidgets()
@@ -355,6 +380,7 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		if len(refs) == 0 {
 			return m, nil
 		}
+		m.closeViewOverlays()
 		m.mode = modeConfirmDeleteTask
 		m.deletingTaskRefs = refs
 		m.deletingTaskID = 0
@@ -362,6 +388,8 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 	case paletteActionBatchClear:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		m.clearTaskSelection()
 		m.syncWidgets()
 		return m, nil
@@ -374,6 +402,8 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 	case paletteActionDue:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		m.dueFilter = m.dueFilter.Next()
 		m.applyFilter(0)
 		if m.dueFilter == domain.DueAny {
@@ -384,18 +414,25 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 	case paletteActionLabel:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		m.cycleLabelFilter()
 		m.applyFilter(0)
 		m.syncWidgets()
 		return m, nil
 	case paletteActionProject:
-		m.closePalette()
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		return m.openProjectMenu()
 	case paletteActionCycle:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		m.toggleActiveCycleFilter()
 		m.syncWidgets()
 		return m, nil
 	case paletteActionClearFilter:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		m.clearFilters()
 		m.syncWidgets()
 		return m, nil
@@ -419,6 +456,7 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 	case paletteActionSaveView:
+		m.closeViewOverlays()
 		m.mode = modeSaveView
 		m.saveViewInput.SetValue("")
 		m.saveViewInput.CursorEnd()
@@ -426,6 +464,8 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, cmd
 	case paletteActionView:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		m.applySavedView(item.ViewName)
 		m.syncWidgets()
 		return m, nil
@@ -434,6 +474,8 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 			if !strings.EqualFold(task.Code, item.Target) {
 				continue
 			}
+			m.closeViewOverlays()
+			m.mode = modeNormal
 			m.filterMode = FilterAll
 			m.dueFilter = domain.DueAny
 			m.labelFilter = ""
@@ -448,6 +490,8 @@ func (m Model) executePaletteItem() (Model, tea.Cmd) {
 		m.syncWidgets()
 		return m, nil
 	case paletteActionGotoProject:
+		m.closeViewOverlays()
+		m.mode = modeNormal
 		m.selectedProjectKey = item.Target
 		m.applyFilter(0)
 		m.setFeedback("Proyecto: "+item.Target, false)

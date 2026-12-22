@@ -684,6 +684,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncRemoteInput.Width = maxInt(minInt(msg.Width-16, 60), 12)
 		m.syncBranchInput.Width = maxInt(minInt(msg.Width-16, 40), 12)
 		m.exportPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
+		m.reportExportPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.importPathInput.Width = maxInt(minInt(msg.Width-18, 60), 14)
 		m.batchLabelPicker.setWidth(maxInt(minInt(msg.Width-22, 56), 12))
 		m.budgetTargetInput.Width = maxInt(minInt(msg.Width-24, 30), 12)
@@ -1132,6 +1133,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.lastActivity = m.currentTime()
 
+		if m.mode == modePalette {
+			return m.updatePaletteMode(msg)
+		}
 		if m.mode == modeBudget {
 			return m.updateBudgetMode(msg)
 		}
@@ -1141,14 +1145,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == modeRelation {
 			return m.updateRelationMode(msg)
 		}
-		if m.mode == modeEisenhower {
-			return m.updateEisenhowerMode(msg)
-		}
 		if m.mode == modeSnapshotCreate {
 			return m.updateSnapshotCreateMode(msg)
 		}
 		if m.mode == modeSnapshotRestore {
 			return m.updateSnapshotRestoreMode(msg)
+		}
+		if m.mode == modeReportExport {
+			return m.updateReportExportMode(msg)
+		}
+		if m.mode == modeExport {
+			return m.updateExportMode(msg)
+		}
+		if m.mode == modeImport {
+			return m.updateImportMode(msg)
+		}
+		if m.mode != modeNormal && m.mode != modeEisenhower {
+			return m.updateModalMode(msg)
+		}
+		if m.mode == modeEisenhower {
+			return m.updateEisenhowerMode(msg)
 		}
 
 		if m.reviewOpen {
@@ -1160,79 +1176,87 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.agendaOpen {
 			return m.updateAgendaMode(msg)
 		}
-
-		switch m.mode {
-		case modeNewTask:
-			return m.updateNewTaskMode(msg)
-		case modeSearch:
-			return m.updateSearchMode(msg)
-		case modeEditTask:
-			return m.updateEditTaskMode(msg)
-		case modeAddEntry, modeEditEntry:
-			return m.updateEntryFormMode(msg)
-		case modeConfirmDeleteEntry:
-			return m.updateConfirmDeleteMode(msg)
-		case modeAddChecklist:
-			return m.updateAddChecklistMode(msg)
-		case modeConfirmDeleteChecklist:
-			return m.updateConfirmDeleteChecklistMode(msg)
-		case modeAddNote:
-			return m.updateAddNoteMode(msg)
-		case modeConfirmDeleteNote:
-			return m.updateConfirmDeleteNoteMode(msg)
-		case modeConfirmDeleteTask:
-			return m.updateConfirmDeleteTaskMode(msg)
-		case modeNewCycle:
-			return m.updateNewCycleMode(msg)
-		case modeCycleManager:
-			return m.updateCycleManagerMode(msg)
-		case modeEditCycle:
-			return m.updateEditCycleMode(msg)
-		case modeDeleteLabel:
-			return m.updateDeleteLabelMode(msg)
-		case modeDeleteView:
-			return m.updateDeleteViewMode(msg)
-		case modeNewProject:
-			return m.updateNewProjectMode(msg)
-		case modeDeleteProject:
-			return m.updateDeleteProjectMode(msg)
-		case modeRenameProject:
-			return m.updateRenameProjectMode(msg)
-		case modePalette:
-			return m.updatePaletteMode(msg)
-		case modeSaveView:
-			return m.updateSaveViewMode(msg)
-		case modeExport:
-			return m.updateExportMode(msg)
-		case modeImport:
-			return m.updateImportMode(msg)
-		case modeBatchStatus:
-			return m.updateBatchStatusMode(msg)
-		case modeBatchPriority:
-			return m.updateBatchPriorityMode(msg)
-		case modeBatchCycle:
-			return m.updateBatchCycleMode(msg)
-		case modeBatchLabel:
-			return m.updateBatchLabelMode(msg)
-		case modeBatchProject:
-			return m.updateBatchProjectMode(msg)
-		case modeFocusGoals:
-			return m.updateFocusGoalsMode(msg)
-		case modeSyncMenu:
-			return m.updateSyncMenuMode(msg)
-		case modeSyncInit:
-			return m.updateSyncInitMode(msg)
-		case modeProjectMenu:
-			return m.updateProjectMenuMode(msg)
-		default:
-			if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
-				return m.updateDetailBrowseMode(msg)
-			}
-			return m.updateNormalMode(msg)
+		if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
+			return m.updateDetailBrowseMode(msg)
 		}
+		return m.updateNormalMode(msg)
 	}
 
 	return m, nil
+}
+
+func (m Model) updateModalMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch m.mode {
+	case modeNewTask:
+		return m.updateNewTaskMode(msg)
+	case modeSearch:
+		return m.updateSearchMode(msg)
+	case modeEditTask:
+		return m.updateEditTaskMode(msg)
+	case modeAddEntry, modeEditEntry:
+		return m.updateEntryFormMode(msg)
+	case modeConfirmDeleteEntry:
+		return m.updateConfirmDeleteMode(msg)
+	case modeAddChecklist:
+		return m.updateAddChecklistMode(msg)
+	case modeConfirmDeleteChecklist:
+		return m.updateConfirmDeleteChecklistMode(msg)
+	case modeAddNote:
+		return m.updateAddNoteMode(msg)
+	case modeConfirmDeleteNote:
+		return m.updateConfirmDeleteNoteMode(msg)
+	case modeConfirmDeleteTask:
+		return m.updateConfirmDeleteTaskMode(msg)
+	case modeNewCycle:
+		return m.updateNewCycleMode(msg)
+	case modeCycleManager:
+		return m.updateCycleManagerMode(msg)
+	case modeEditCycle:
+		return m.updateEditCycleMode(msg)
+	case modeDeleteLabel:
+		return m.updateDeleteLabelMode(msg)
+	case modeDeleteView:
+		return m.updateDeleteViewMode(msg)
+	case modeNewProject:
+		return m.updateNewProjectMode(msg)
+	case modeDeleteProject:
+		return m.updateDeleteProjectMode(msg)
+	case modeRenameProject:
+		return m.updateRenameProjectMode(msg)
+	case modePalette:
+		return m.updatePaletteMode(msg)
+	case modeSaveView:
+		return m.updateSaveViewMode(msg)
+	case modeExport:
+		return m.updateExportMode(msg)
+	case modeReportExport:
+		return m.updateReportExportMode(msg)
+	case modeImport:
+		return m.updateImportMode(msg)
+	case modeBatchStatus:
+		return m.updateBatchStatusMode(msg)
+	case modeBatchPriority:
+		return m.updateBatchPriorityMode(msg)
+	case modeBatchCycle:
+		return m.updateBatchCycleMode(msg)
+	case modeBatchLabel:
+		return m.updateBatchLabelMode(msg)
+	case modeBatchProject:
+		return m.updateBatchProjectMode(msg)
+	case modeFocusGoals:
+		return m.updateFocusGoalsMode(msg)
+	case modeSyncMenu:
+		return m.updateSyncMenuMode(msg)
+	case modeSyncInit:
+		return m.updateSyncInitMode(msg)
+	case modeProjectMenu:
+		return m.updateProjectMenuMode(msg)
+	default:
+		if m.detailOpen && (!m.isSplitView() || m.detailFocused) {
+			return m.updateDetailBrowseMode(msg)
+		}
+		return m.updateNormalMode(msg)
+	}
 }
 
 func (m Model) reviewPendingIDs() []int64 {
@@ -1272,6 +1296,10 @@ func (m Model) updateDailyReviewMode(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
+	case key.Matches(msg, m.keys.Palette):
+		cmd := m.openPalette()
+		m.syncWidgets()
+		return m, cmd
 	case key.Matches(msg, m.keys.DailyReview):
 		m.reviewOpen = false
 		m.reviewReport = nil
